@@ -176,7 +176,7 @@ pub fn post(mut m: Outgoing) {
             for (f, alt) in &m.files {
                 update(m.id, &|x| x.uploading = Some(f.name()));
                 let data = f.read_bytes().await.map_err(|_| Error::Invalid("file", "the file could not be read"))?;
-                let mime = f.content_type().filter(|t| !t.is_empty()).unwrap_or_else(|| "application/octet-stream".into());
+                let mime = platform::mime(&f);
                 attachments.push(c.upload(m.channel, &f.name(), &mime, Some(alt.trim().to_owned()).filter(|a| !a.is_empty()), data.to_vec()).await?);
             }
             c.send(m.channel, Content::Text { body: m.text.clone(), reply_to: m.reply_to, mentions: m.mentions.clone(), attachments }).await

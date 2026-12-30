@@ -32,12 +32,12 @@ fn main() {
             .with_menu(None)
             .with_disable_context_menu(!cfg!(debug_assertions))
             .with_root_name("root")
-            .with_custom_head(head());
+            .with_custom_index(page());
         if let Some(d) = platform::folder() { c = c.with_data_directory(d.join("window")); }
         LaunchBuilder::desktop().with_cfg(c).launch(App);
     }
     #[cfg(all(feature = "mobile", not(feature = "desktop"), not(target_arch = "wasm32")))]
-    LaunchBuilder::mobile().with_cfg(dioxus::mobile::Config::new().with_root_name("root").with_custom_head(head())).launch(App);
+    LaunchBuilder::mobile().with_cfg(dioxus::mobile::Config::new().with_root_name("root").with_custom_index(page())).launch(App);
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
         console_error_panic_hook::set_once();
@@ -46,11 +46,15 @@ fn main() {
     #[cfg(not(any(all(feature = "web", target_arch = "wasm32"), all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))))]
     panic!("choose a platform: --features web, desktop or mobile");
 }
-/// Functions of `dom.js`, and a policy that lets the window load pictures only from inside the app.
+/// The page of the window: the functions of `dom.js`, and a policy that lets it load pictures only
+/// from inside the app. Unlike the page Dioxus brings along, this one can be zoomed.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))]
-fn head() -> String {
+fn page() -> String {
     format!(
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'; img-src 'self' data: blob: dioxus: http://dioxus.index.html; media-src data: blob:\"><script>{}</script>",
+        r#"<!doctype html><html lang="{}"><head><meta charset="utf-8"><title>Relay</title><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'; img-src 'self' data: blob: dioxus: http://dioxus.index.html; media-src data: blob:">
+<script>{}</script></head><body><div id="root"></div></body></html>"#,
+        platform::language().get(..2).unwrap_or("en"),
         dom::script()
     )
 }
@@ -82,9 +86,10 @@ fn App() -> Element {
             (Phase::Out, _) => rsx! { auth::Auth {} },
             (Phase::Loading, _) => rsx! { auth::Page { title: "Relay", p { role: "status", {t("app.loading")} } } },
             (Phase::Elsewhere, _) => rsx! {
-                auth::Page { title: t("app.elsewhere"),
-                    p { {t("app.elsewhere_text")} }
+                auth::Page { title: t(if platform::WEB { "app.elsewhere" } else { "app.running" }),
+                    p { {t(if platform::WEB { "app.elsewhere_text" } else { "app.running_text" })} }
                     if platform::WEB { button { class: "primary", onclick: move |_| boot(true), {t("app.use_here")} } }
+                    else { button { class: "primary", onclick: move |_| boot(false), {t("app.reload")} } }
                 }
             },
             (Phase::Broken, _) => rsx! {

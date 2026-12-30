@@ -389,7 +389,7 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                 ul { class: "plain-list files",
                     for (i, (f, _)) in files().into_iter().enumerate() {
                         li { key: "{i}{f.name()}",
-                            if f.content_type().is_some_and(|t| ["image/", "video/", "audio/"].iter().any(|k| t.starts_with(k))) { Alt { label: tv("write.alt", &[("name", &f.name())]), onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.1 = v } } }
+                            if ["image/", "video/", "audio/"].iter().any(|k| platform::mime(&f).starts_with(k)) { Alt { label: tv("write.alt", &[("name", &f.name())]), onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.1 = v } } }
                             else { span { {f.name()} } }
                             button { r#type: "button", class: "plain", onclick: move |_| { files.write().remove(i); }, {tv("write.remove_file", &[("name", &f.name())])} }
                         }
@@ -421,7 +421,7 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                 span { class: "quiet small level-note {level}", {t(&format!("level.{level}"))} ": " {t(&format!("level.{level}_short"))} }
                 if edit.is_none() {
                     label { class: "button", {t("write.attach")}
-                        input { class: "sr", r#type: "file", multiple: true, onchange: move |e| files.write().extend(e.files().into_iter().map(|f| (f, String::new()))) }
+                        input { class: "sr", r#type: "file", name: "files", multiple: true, onchange: move |e| files.write().extend(e.files().into_iter().map(|f| (f, String::new()))) }
                     }
                 }
                 button { class: "primary", if edit.is_some() { {t("common.save")} } else { {t("write.send")} } }

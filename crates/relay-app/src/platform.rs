@@ -157,15 +157,32 @@ mod imp {
     pub async fn lock(_: bool, _: impl FnMut() + 'static) -> bool {
         static LOCK: Mutex<Option<std::fs::File>> = Mutex::new(None);
         let Some(d) = folder() else { return true };
-        let open = std::fs::create_dir_all(&d).and_then(|()| std::fs::File::options().create(true).append(true).open(d.join("lock")));
+        let open = std::fs::create_dir_all(&d).and_then(|()| std::fs::File::options().create(true).write(true).truncate(false).open(d.join("lock")));
         let Ok(f) = open else { return true };
-        let ok = f.try_lock().is_ok();
+        // Some network folders cannot lock at all. That is no sign of a second app.
+        let ok = !matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock));
         if ok { *LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(f); }
         ok
     }
     pub fn restart() {}
 }
 pub use imp::*;
+
+/// The type of a chosen file. Outside browsers Dioxus takes nearly everything for a web page, so
+/// there the ending of the name decides.
+pub fn mime(f: &dioxus::html::FileData) -> String {
+    let given = f.content_type().filter(|t| !t.is_empty());
+    let t = if WEB { given } else { mime_of(&f.name()).map(Into::into) };
+    t.unwrap_or_else(|| "application/octet-stream".into())
+}
+fn mime_of(name: &str) -> Option<&'static str> {
+    Some(match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "avif" => "image/avif",
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mp3" => "audio/mpeg", "m4a" => "audio/mp4", "ogg" | "oga" | "opus" => "audio/ogg", "wav" => "audio/wav",
+        "pdf" => "application/pdf", "txt" => "text/plain", "csv" => "text/csv", "zip" => "application/zip",
+        _ => return None,
+    })
+}
 
 /// A name people recognise in the list of their devices.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -198,6 +215,12 @@ mod tests {
         assert_eq!(file_name("C:\\x\\y.txt"), "Cxy.txt");
         assert_eq!(file_name("bild\u{202e}gpj.exe"), "bildgpj.exe");
         assert_eq!(file_name(" .. "), "file");
+    }
+    #[test]
+    fn types_of_files() {
+        assert_eq!(mime_of("Bild.PNG"), Some("image/png"));
+        assert_eq!(mime_of("seite.html"), None);
+        assert_eq!(mime_of("png"), None);
     }
     #[test]
     fn browsers() {

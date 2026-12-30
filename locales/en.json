@@ -5,6 +5,8 @@
   "app.offline": "No connection. Relay keeps trying; new messages appear as soon as it works.",
   "app.elsewhere": "Relay is open in another tab",
   "app.elsewhere_text": "Only one tab at a time can use the keys of this browser.",
+  "app.running": "Relay is already running",
+  "app.running_text": "Only one window at a time can use the keys on this device. Close the other one first.",
   "app.use_here": "Use here",
   "app.broken": "Relay could not start",
   "app.reload": "Try again",
