@@ -10,7 +10,7 @@ publish.workspace = true
 
 # On every other system this crate is empty.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 ndk-context = "0.1"
 
 # Not the lints of the workspace: they forbid `unsafe`, and the two handles of the running app
