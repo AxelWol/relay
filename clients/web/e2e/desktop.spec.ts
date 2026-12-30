@@ -2,8 +2,8 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, expect, type Page, test } from '@playwright/test';
-import { a11y, PASSWORD, pdf, PNG, unique, write } from './help';
+import { chromium, expect, type Page } from '@playwright/test';
+import { a11y, PASSWORD, pdf, PNG, unique, write, test } from './help';
 
 // The installed Windows app shows its interface in WebView2, which can be driven like Edge.
 // RELAY_DESKTOP is the path of relay-app.exe.

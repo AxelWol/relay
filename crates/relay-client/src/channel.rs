@@ -107,6 +107,10 @@ impl Client {
                     self.join_alone(st, id).await?;
                 }
             }
+            if st.device.epoch(id).is_some() {
+                // Also when somebody else let this device in.
+                st.chans.entry(id).or_default().waiting = false;
+            }
             st.learn_current(id)?;
             st.unroll(id);
             if info.level == SecurityLevel::Protected {

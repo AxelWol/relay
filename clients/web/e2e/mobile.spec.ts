@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { a11y, register, unique, write } from './help';
+import { expect } from '@playwright/test';
+import { a11y, register, unique, write, test } from './help';
 
 test('phone: one column, back button, nothing wider than the screen', async ({ page }) => {
   await register(page, unique('kim'), 'Kim');

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { a11y, person, startChat, strict, unique, write, PASSWORD, START } from './help';
+import { expect } from '@playwright/test';
+import { a11y, person, startChat, strict, unique, write, PASSWORD, START, test } from './help';
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`every screen follows WCAG 2.2 AA (${scheme})`, async ({ browser, page: start }) => {

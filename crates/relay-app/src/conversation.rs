@@ -82,12 +82,11 @@ fn Row(c: ChannelView, m: MessageView, head: bool, answer: Option<(String, Strin
         let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
         return rsx! { li { id: "m-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
     }
-    let react = move |emoji: String, remove: bool| task.run(async move {
+    let mut react = move |emoji: String, remove: bool| { open.set(false); task.run(async move {
         client()?.send(channel, Content::Reaction { target: id, emoji, remove }).await?;
         refresh().await;
-        if let Ok(mut o) = open.try_write() { *o = false; }
         Ok(())
-    });
+    }) };
     let names = |users: &[UserAddr]| users.iter().map(|u| c.info.members.iter().find(|x| x.user == *u).map_or_else(|| short(u), |x| x.display_name.clone())).collect::<Vec<_>>().join(", ");
     let readable = matches!(m.state, MessageState::Ok | MessageState::IdentityChanged);
     let status = match m.state { MessageState::Deleted => Some("msg.deleted"), MessageState::NoKey => Some("msg.no_key"), MessageState::Forged => Some("msg.forged"), _ => None };

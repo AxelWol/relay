@@ -72,10 +72,10 @@ All clients use the same Rust library for encryption, sync and search.
 | Web, at `/` | React, TypeScript, Vite | Tested in Chromium and Edge |
 | Web, at `/app-rs/` | Rust, WebAssembly | Tested in Chromium and Edge |
 | Windows | Rust | Tested |
-| Linux | Rust | @LINUX@ |
-| macOS, Apple Silicon | Rust | @MAC@ |
-| Android 10 and newer | Rust | @ANDROID@ |
-| iPhone and iPad, version 27 | Rust | @IOS@ |
+| Linux | Rust | Builds and starts on Ubuntu 24.04; not tested by hand |
+| macOS, Apple Silicon | Rust | Written, not yet built or tested |
+| Android 10 and newer | Rust | Code compiles; not yet run on a device |
+| iPhone and iPad, version 27 | Rust | Written, not yet built or tested |
 
 There are no signed packages yet. [Development](docs/development.md#build-the-apps) shows how to build them. Passkeys work only in the React client.
 

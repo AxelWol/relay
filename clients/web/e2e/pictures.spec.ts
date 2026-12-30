@@ -1,5 +1,4 @@
-import { test } from '@playwright/test';
-import { pdf, person, startChat } from './help';
+import { pdf, person, startChat, test } from './help';
 
 // Makes the pictures of the documentation: PICTURES=../../docs/images npx playwright test pictures
 const dir = process.env['PICTURES'];

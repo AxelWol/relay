@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { expect, type Page, test } from '@playwright/test';
-import { PASSWORD, person, START } from './help';
+import { expect, type Page } from '@playwright/test';
+import { PASSWORD, person, START, test } from './help';
 
 async function signOut(page: Page) {
   await page.getByRole('button', { name: 'Settings' }).click();

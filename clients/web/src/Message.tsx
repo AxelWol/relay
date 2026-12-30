@@ -60,7 +60,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply
     return <li id={`m-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
   }
   const readable = m.state === 'ok' || m.state === 'identity_changed';
-  const react = (emoji: string, remove: boolean) => void task.run(async () => { await act(core.send(c.id, { type: 'reaction', target: m.id, emoji, remove })); setOpen(false); });
+  const react = (emoji: string, remove: boolean) => { setOpen(false); void task.run(() => act(core.send(c.id, { type: 'reaction', target: m.id, emoji, remove }))); };
   const names = (users: string[]) => users.map((u) => c.info.members.find((x) => x.user === u)?.display_name ?? short(u)).join(', ');
   const status = { deleted: 'msg.deleted', no_key: 'msg.no_key', forged: 'msg.forged' }[m.state as string];
   return (

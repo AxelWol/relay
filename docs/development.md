@@ -35,10 +35,10 @@ The browser tests are the same for both clients, so buttons and labels must be t
 | System | Command | State |
 |---|---|---|
 | Windows | `dx bundle --desktop --release -p relay-app --package-types msi` | tested |
-| Linux | the same with `deb`; packages in `deploy/app-linux.Dockerfile` | see below |
-| macOS (Apple Silicon) | the same with `dmg`, on a Mac | see below |
-| Android 10 and newer | `dx build --android --release -p relay-app --target aarch64-linux-android`, with SDK and NDK | see below |
-| iOS and iPadOS 27 | `dx build --ios --release -p relay-app`, on a Mac with Xcode 27 | see below |
+| Linux | the same with `deb`; packages in `deploy/app-linux.Dockerfile` | builds and starts on Ubuntu 24.04 |
+| macOS (Apple Silicon) | the same with `dmg`, on a Mac | not yet built or tested |
+| Android 10 and newer | `dx build --android --release -p relay-app --target aarch64-linux-android`, with SDK and NDK | code compiles; not yet run on a device |
+| iOS and iPadOS 27 | `dx build --ios --release -p relay-app`, on a Mac with Xcode 27 | not yet built or tested |
 
 `.github/workflows/apps.yml` builds all of them. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
 
@@ -46,5 +46,5 @@ The browser tests are the same for both clients, so buttons and labels must be t
 
 * Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.
 * No text in code. Add each text to `locales/en.json` and `locales/de.json`; a test compares them.
-* No `unsafe`, except in `relay-android`.
+* No `unsafe`, except in `relay-android` and in one function of `relay-plugin-sdk`.
 * No request to other servers, no fonts or scripts from outside.

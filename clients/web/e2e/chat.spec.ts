@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { person, PNG, startChat, strict, write } from './help';
+import { expect } from '@playwright/test';
+import { person, PNG, startChat, strict, write, test } from './help';
 
 
 test('two people write, answer, react, edit, delete, send a picture and search', async ({ browser }) => {
@@ -109,7 +109,6 @@ test('channels with levels, members, a public channel and a reload', async ({ br
   await expect(ben.page.locator('.body', { hasText: 'Heute gibt es Suppe' })).toBeVisible();
 
   // A web service gets a secret address, and loses it again.
-  await anna.page.getByRole('button', { name: /^Postcard/ }).click();
   await anna.page.getByText('Connect a web service').first().click();
   await anna.page.getByLabel('Name of the service').fill('Kasse');
   await anna.page.getByRole('button', { name: 'Connect a web service' }).click();

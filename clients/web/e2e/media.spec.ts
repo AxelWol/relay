@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { a11y, pdf, person, PNG, startChat, video, write } from './help';
+import { expect } from '@playwright/test';
+import { a11y, pdf, person, PNG, startChat, video, write, test } from './help';
 
 // The trace recorder reads blob URLs itself, which the policy of the page rightly blocks.
 test.use({ trace: 'off' });

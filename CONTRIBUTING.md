@@ -59,7 +59,7 @@ npm run e2e && RELAY_CLIENT=rust npm run e2e
 
 ### Rules for code
 
-* Cryptography only in `relay-crypto`, rights only in `relay-proto::policy`. `unsafe` only in `relay-android`.
+* Cryptography only in `relay-crypto`, rights only in `relay-proto::policy`. `unsafe` only in `relay-android` and in one function of `relay-plugin-sdk`.
 * A change visible in one client belongs into the other too, with the same labels. The browser tests are shared.
 * Each text goes into `locales/en.json` **and** `locales/de.json`, in short and plain words. If you do not speak one of the languages, write a draft and say so.
 * No requests to other servers, and no fonts, scripts or statistics from outside.

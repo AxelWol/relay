@@ -1,5 +1,12 @@
 import { AxeBuilder } from '@axe-core/playwright';
-import { type Browser, expect, type Page } from '@playwright/test';
+import { type Browser, type BrowserContext, expect, type Page, test as base } from '@playwright/test';
+
+const windows: BrowserContext[] = [];
+/** Closes the windows of `person` after each test, so they do not slow down the next ones. */
+export const test = base.extend<{ tidy: void }>({
+  // eslint-disable-next-line no-empty-pattern
+  tidy: [async ({}, use) => { await use(); await Promise.all(windows.splice(0).map((w) => w.close())); }, { auto: true }],
+});
 
 /** The same tests check both clients: `RELAY_CLIENT=rust` for the one written in Rust. */
 export const START = process.env['RELAY_CLIENT'] === 'rust' ? '/app-rs/' : '/';
@@ -29,6 +36,7 @@ export async function register(page: Page, user: string, name: string): Promise<
 }
 export async function person(browser: Browser, name: string) {
   const context = await browser.newContext();
+  windows.push(context);
   const page = await context.newPage();
   const check = strict(page);
   const user = unique(name.toLowerCase());

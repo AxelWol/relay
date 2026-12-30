@@ -85,7 +85,8 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     else if (e.key === 'Escape' && (edit || reply)) cancel();
   };
   const cancel = () => { if (edit) setText(''); onDone(); };
-  const add = (list: FileList | null) => { if (list) setFiles((f) => [...f, ...[...list].map((file) => ({ file, alt: '' }))]); };
+  // Copied at once: the list becomes empty when the input is cleared, and React may call the function later.
+  const add = (list: FileList | null) => { const added = [...(list ?? [])].map((file) => ({ file, alt: '' })); setFiles((f) => [...f, ...added]); };
   const paste = (e: ClipboardEvent) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } };
 
   if (c.info.archived) return <p className="composer quiet">{t('chat.archived')}</p>;

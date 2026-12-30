@@ -278,6 +278,7 @@ async fn restart_lost_devices_and_late_arrivals() {
     texts(&ben, ch).await;
     ben.send(ch, Content::text("Willkommen")).await.unwrap();
     eventually("Carl reads everything", async || texts(&carl, ch).await.len() == 4).await;
+    assert!(!carl.snapshot().await.channels[0].waiting, "the notice goes away");
 
     // Comparing safety numbers: the same on both sides.
     let (x, y) = (anna.person(&ben.me().await).await.unwrap(), ben.person(&anna.me().await).await.unwrap());
