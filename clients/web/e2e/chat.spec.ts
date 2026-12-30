@@ -106,6 +106,14 @@ test('channels with levels, members, a public channel and a reload', async ({ br
   await ben.page.getByRole('button', { name: 'Find channels' }).click();
   await ben.page.getByLabel('Name or topic').fill(name);
   await ben.page.getByRole('button', { name: `Join ${name}` }).click();
+  await expect(ben.page.getByRole('heading', { name })).toBeVisible();
+  // Somebody who is already in the channel finds it, too. Others are told why they may miss one.
+  await ben.page.getByRole('button', { name: 'Find channels' }).click();
+  await ben.page.getByLabel('Name or topic').fill('gibt es nicht');
+  await expect(ben.page.getByText('Private channels appear here only for their members')).toBeVisible();
+  await ben.page.getByLabel('Name or topic').fill(name);
+  await ben.page.getByRole('button', { name: `Open ${name}` }).click();
+  await expect(ben.page.getByRole('dialog')).toBeHidden();
   await expect(ben.page.locator('.body', { hasText: 'Heute gibt es Suppe' })).toBeVisible();
 
   // What was not sent yet is still there after looking at another conversation.

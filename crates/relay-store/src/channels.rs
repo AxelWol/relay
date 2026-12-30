@@ -427,15 +427,12 @@ impl Store {
         }
         Ok(v)
     }
-    /// Channels somebody could join.
+    /// Channels somebody could join, and those they are in. Other private channels stay unknown.
     pub async fn discover(&self, a: &Actor, query: &str) -> Result<Vec<ChannelInfo>> {
-        if a.role == ServerRole::Guest {
-            return Ok(vec![]);
-        }
-        let like = format!("%{}%", query.replace(['\\', '%', '_'], ""));
-        sqlx::query("SELECT c.* FROM channels c WHERE NOT archived AND kind = 'channel' AND name ILIKE $2 AND NOT EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.member = $1)
-             AND (visibility = 'public' AND hub = $4 OR visibility = 'team' AND team_id IN (SELECT team_id FROM team_members t JOIN users u ON u.id = t.user_id WHERE u.username = $3)) ORDER BY name LIMIT 100")
-            .bind(a.addr.to_string()).bind(like).bind(a.addr.name()).bind(&self.server).fetch_all(&self.pool).await?.iter().map(channel_row).collect()
+        let like = format!("%{}%", query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        sqlx::query("SELECT c.* FROM channels c WHERE NOT archived AND kind = 'channel' AND (name ILIKE $2 OR topic ILIKE $2) AND (EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.member = $1)
+             OR $5 AND (visibility = 'public' AND hub = $4 OR visibility = 'team' AND team_id IN (SELECT team_id FROM team_members t JOIN users u ON u.id = t.user_id WHERE u.username = $3))) ORDER BY lower(name) LIMIT 100")
+            .bind(a.addr.to_string()).bind(like).bind(a.addr.name()).bind(&self.server).bind(a.role != ServerRole::Guest).fetch_all(&self.pool).await?.iter().map(channel_row).collect()
     }
     pub async fn set_read(&self, channel: ChannelId, user: &UserAddr, seq: i64) -> Result<()> {
         let mut c = self.pool.acquire().await?;

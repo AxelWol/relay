@@ -95,8 +95,18 @@ async fn channel_permissions() {
     assert_eq!(s.send(private.id, &m, &actor(&ben)).await.unwrap().seq, s.send(private.id, &m, &actor(&ben)).await.unwrap().seq);
 
     let public = s.create_channel(&channel(SecurityLevel::Open, Visibility::Public), &actor(&anna)).await.unwrap();
-    assert_eq!(s.discover(&actor(&ben), "").await.unwrap().len(), 1);
-    assert!(s.discover(&actor(&guest), "").await.unwrap().is_empty());
+    // Finding shows what somebody can join and what they are in, but no other private channel.
+    let named = |name: &str, topic: &str| CreateChannel { name: name.into(), topic: topic.into(), ..channel(SecurityLevel::Open, Visibility::Public) };
+    let plan = s.create_channel(&named("plan_2027", "Beete und 100 % Teich"), &actor(&anna)).await.unwrap();
+    let found = async |u: &User, q: &str| s.discover(&actor(u), q).await.unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>();
+    let all = found(&ben, "").await;
+    assert!(all.len() == 3 && [private.id, public.id, plan.id].iter().all(|c| all.contains(c)));
+    assert_eq!(found(&root, "").await.len(), 2);
+    for q in ["PLAN_2", " teich ", "100 %", "n_2"] {
+        assert_eq!(found(&ben, q).await, [plan.id], "{q}");
+    }
+    assert!(found(&ben, "plan%2027").await.is_empty() && found(&ben, "\\").await.is_empty());
+    assert!(found(&guest, "").await.is_empty());
     assert!(s.change_member(public.id, &add(&guest, Role::Member), &actor(&guest)).await.is_err());
     s.change_member(public.id, &add(&ben, Role::Member), &actor(&ben)).await.unwrap();
     assert!(s.create_channel(&channel(SecurityLevel::Open, Visibility::Private), &actor(&guest)).await.is_err());

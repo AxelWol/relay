@@ -92,6 +92,9 @@ async fn fill(s: &TestServer) -> Result<()> {
     let talk = anna.create_channel(direct).await?;
     say(anna, talk, "Hi Carla, can you bring the drill on Saturday?").await?;
     say(carla, talk, "Of course. See you at 10!").await?;
+    // Only Ben is in here, so that the others have something to find and join.
+    let tools = ben.create_channel(channel("tool_shed", "Who has which tool", Visibility::Public, SecurityLevel::Open)).await?;
+    say(ben, tools, "I have the wheelbarrow until Sunday.").await?;
     for p in &people {
         catch_up(p).await?;
     }

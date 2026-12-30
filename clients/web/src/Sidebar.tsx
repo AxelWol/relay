@@ -139,17 +139,24 @@ function Discover({ onClose }: { onClose: () => void }) {
   const task = useTask();
   const { run } = task;
   useEffect(() => {
-    const timer = setTimeout(() => void run(async () => setList(await core.api('GET', `/v1/channels/discover?q=${encodeURIComponent(q)}`, undefined) as ChannelInfo[])), 200);
-    return () => clearTimeout(timer);
+    let old = false;
+    const timer = setTimeout(() => void run(async () => {
+      const found = await core.api('GET', `/v1/channels/discover?q=${encodeURIComponent(q)}`, undefined) as ChannelInfo[];
+      if (!old) setList(found);
+    }), 200);
+    return () => { old = true; clearTimeout(timer); };
   }, [q, run]);
+  const mine = new Set(snapshot?.channels.map((c) => c.info.id));
   const join = (c: ChannelInfo) => void run(async () => { await act(core.add_member(c.id, snapshot?.me.user ?? '', 'member')); await core.poll(0); onClose(); await open(c.id); });
   return (
     <Dialog title={t('discover.title')} onClose={onClose}>
       <Field label={t('discover.label')} value={q} onChange={setQ} focus />
       <Problem text={task.error} />
-      <p role="status" className="hint">{list?.length === 0 ? t('common.none') : ''}</p>
+      <p role="status" className="hint">{list?.length === 0 ? t('discover.none') : ''}</p>
       <ul className="plain-list">
-        {list?.map((c) => <li key={c.id} className="row"><LevelIcon level={c.level} /><span className="grow"><strong>{c.name}</strong><br /><span className="quiet">{c.topic}</span></span><button onClick={() => join(c)}>{t('discover.join', { name: c.name })}</button></li>)}
+        {list?.map((c) => <li key={c.id} className="row"><LevelIcon level={c.level} /><span className="grow"><strong>{c.name}</strong><br /><span className="quiet">{c.topic}</span></span>{mine.has(c.id)
+          ? <button onClick={() => { onClose(); void open(c.id); }}>{t('discover.open', { name: c.name })}</button>
+          : <button onClick={() => join(c)}>{t('discover.join', { name: c.name })}</button>}</li>)}
       </ul>
     </Dialog>
   );

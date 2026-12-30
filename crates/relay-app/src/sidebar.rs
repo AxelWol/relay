@@ -155,18 +155,23 @@ fn Discover(onclose: EventHandler<()>) -> Element {
     let found = list.read();
     let error = match &*found { Some(Err(e)) => Some(crate::texts::error(e)), _ => (task.error)() };
     let found: Vec<ChannelInfo> = match &*found { Some(Ok(v)) => v.clone(), _ => vec![] };
-    let none = list.read().is_some() && found.is_empty();
+    let none = matches!(&*list.read(), Some(Ok(v)) if v.is_empty());
+    let mine: Vec<ChannelId> = SNAPSHOT.read().iter().flat_map(|s| s.channels.iter().map(|c| c.info.id)).collect();
     rsx! {
         Dialog { title: t("discover.title"), onclose,
             Field { label: t("discover.label"), value: q, focus: true }
             Problem { text: error }
-            p { role: "status", class: "hint", if none { {t("common.none")} } }
+            p { role: "status", class: "hint", if none { {t("discover.none")} } }
             ul { class: "plain-list",
                 for c in found {
                     li { key: "{c.id}", class: "row",
                         LevelIcon { level: word(c.level) }
                         span { class: "grow", strong { "{c.name}" } br {} span { class: "quiet", "{c.topic}" } }
-                        button { onclick: move |_| join(c.id), {tv("discover.join", &[("name", &c.name)])} }
+                        if mine.contains(&c.id) {
+                            button { onclick: move |_| { onclose.call(()); go(open(Some(c.id))) }, {tv("discover.open", &[("name", &c.name)])} }
+                        } else {
+                            button { onclick: move |_| join(c.id), {tv("discover.join", &[("name", &c.name)])} }
+                        }
                     }
                 }
             }

@@ -190,6 +190,8 @@
   "discover.title": "Find channels",
   "discover.label": "Name or topic",
   "discover.join": "Join {name}",
+  "discover.open": "Open {name}",
+  "discover.none": "Nothing found. Private channels appear here only for their members. Ask one of them to add you.",
   "teams.title": "Teams",
   "teams.none": "You are not in a team yet.",
   "teams.create": "Create team",

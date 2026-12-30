@@ -16,7 +16,7 @@ Your organisation may ask whether it may restore your account. You can say no. I
 ## Write
 
 * **To somebody:** *New message*, type a name, *Start conversation*. For people on another server type the full address, such as `@kim:chat.example.org`.
-* **In a channel:** choose it on the left, or *Find channels*.
+* **In a channel:** choose it on the left, or *Find channels*. There you find the channels you are in and those you can join. Other private channels do not appear; ask a member to add you.
 * Enter sends, Shift+Enter starts a new line. `@` mentions somebody.
 * `**bold**`, `*italic*` and `` `code` `` are formatted.
 * At each message you can reply, react, edit and delete. Deleting erases it for everybody.

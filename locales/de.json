@@ -190,6 +190,8 @@
   "discover.title": "Kanäle finden",
   "discover.label": "Name oder Thema",
   "discover.join": "{name} beitreten",
+  "discover.open": "{name} öffnen",
+  "discover.none": "Nichts gefunden. Private Kanäle erscheinen hier nur für ihre Mitglieder. Bitten Sie ein Mitglied, Sie hinzuzufügen.",
   "teams.title": "Teams",
   "teams.none": "Sie sind noch in keinem Team.",
   "teams.create": "Team anlegen",
