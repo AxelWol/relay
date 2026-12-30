@@ -5,12 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       apple: { description: "Also build for macOS, iPhone and iPad", type: boolean, default: true }
+      others: { description: "Build for Windows, Linux and Android", type: boolean, default: true }
 permissions: { contents: read }
 env: { CARGO_TERM_COLOR: always, RUST: "1.101.0", DX: "dioxus-cli@0.7.10" }
 
 jobs:
   windows:
     name: Windows
+    if: github.event_name == 'push' || inputs.others
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -27,6 +29,7 @@ jobs:
 
   linux:
     name: Linux
+    if: github.event_name == 'push' || inputs.others
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -46,6 +49,7 @@ jobs:
 
   android:
     name: Android
+    if: github.event_name == 'push' || inputs.others
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -71,6 +75,17 @@ jobs:
       - run: rustup toolchain install $RUST --profile minimal -t aarch64-apple-ios,aarch64-apple-ios-sim && rustup default $RUST
       - *dx
       - run: dx bundle --desktop --release -p relay-app --package-types dmg --out-dir out
+      - name: It starts on macOS
+        timeout-minutes: 5
+        run: |
+          mkdir -p mac && hdiutil attach -nobrowse -mountpoint mac out/*.dmg
+          bin=$(find mac -path '*.app/Contents/MacOS/*' -type f | head -1)
+          RELAY_DATA="$RUNNER_TEMP/relay" "$bin" > out/mac.log 2>&1 &
+          pid=$!
+          sleep 20
+          screencapture -x out/mac.png || true
+          kill -0 $pid || { cat out/mac.log; find ~/Library/Logs/DiagnosticReports -name '*elay*' -exec head -c 6000 {} \;; exit 1; }
+          kill $pid; sleep 1; hdiutil detach -force mac
       - run: dx build --ios --release -p relay-app --target aarch64-apple-ios-sim
       - name: It starts on iPhone and iPad
         timeout-minutes: 45
@@ -83,9 +98,15 @@ jobs:
             sim=$(xcrun simctl list devices available -j | jq -r --arg k "$kind" '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith($k))][0].udid')
             limit 420 xcrun simctl bootstatus "$sim" -b
             limit 480 xcrun simctl install "$sim" "$app"
-            limit 300 xcrun simctl launch "$sim" "$id"
-            sleep 15
-            limit 120 xcrun simctl spawn "$sim" launchctl list | grep "$id"
+            pid=$(limit 300 xcrun simctl launch --stdout="$PWD/out/$kind.log" --stderr="$PWD/out/$kind.err" "$sim" "$id" | awk '{print $NF}')
+            sleep 20
+            # Processes of the simulator are ordinary processes of the Mac.
+            if ! ps -p "$pid" > /dev/null; then
+              cat "out/$kind.log" "out/$kind.err"
+              find ~/Library/Logs/DiagnosticReports -name '*elay*' -exec head -c 12000 {} \;
+              limit 60 xcrun simctl spawn "$sim" log show --last 3m --style compact --predicate 'process == "RelayApp" OR eventMessage CONTAINS "org.relaychat.app"' | tail -60
+              exit 1
+            fi
             limit 120 xcrun simctl io "$sim" screenshot "out/$kind.png"
             limit 120 xcrun simctl shutdown "$sim"
           done
