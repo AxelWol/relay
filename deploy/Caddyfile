@@ -1,0 +1,60 @@
+# The only container that is reachable from outside: it ends TLS, serves both web clients and
+# passes everything else to the server.
+{
+	http_port 8080
+	https_port 8443
+	# HTTP/3 would announce the port inside the container.
+	servers {
+		protocols h1 h2
+	}
+	{$RELAY_ACME}
+}
+
+{$RELAY_SERVER_NAME} {
+	tls {$RELAY_TLS} {
+		protocols tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+		-Via
+	}
+
+	@server path /v1/* /fed/* /hooks/* /.well-known/relay
+	handle @server {
+		reverse_proxy server:8080 {
+			# Long polling: an answer may take almost a minute.
+			transport http {
+				response_header_timeout 90s
+			}
+		}
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		# The same as clients/web/security-headers.json; a test compares them.
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types relay relay-pdf"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Embedder-Policy "require-corp"
+			Cross-Origin-Resource-Policy "same-origin"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options "nosniff"
+		}
+		# Names of files with a hash never change their content.
+		@hashed path /assets/* /app-rs/assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@other not path /assets/* /app-rs/assets/*
+		header @other Cache-Control "no-cache"
+		redir /app-rs /app-rs/ permanent
+		file_server {
+			hide .*
+		}
+	}
+	log {
+		# Neither addresses nor invitations end up in a log that nobody needs.
+		output discard
+	}
+}

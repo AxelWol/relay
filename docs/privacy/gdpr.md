@@ -1,0 +1,92 @@
+# Data protection
+
+For organisations that run Relay in the EU. It explains what Relay stores and what remains your task. It is **no legal advice**; have your data protection
+officer check it.
+
+You are the *controller*. Relay is software, not a service: the developers receive no data. There is no telemetry and nothing is loaded from other servers.
+
+## What is stored
+
+| Data | Purpose | Readable for the operator | Until |
+|---|---|---|---|
+| User name, displayed name, role | Account | yes | erasure |
+| Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
+| Devices, last use | Security | yes | signed out or erasure |
+| Sessions | Sign-in | yes, without token | end or expiry |
+| Teams, members, names and topics of channels | Organisation | yes | deletion |
+| Messages and files in *Postcard* channels | Communication | **yes** | deletion or storage period |
+| Messages and files in *Letter* and *Sealed letter* channels | Communication | no; sender, time and size: yes | deletion or storage period |
+| Reports | Moderation | yes | by you |
+| Audit log | Proof | yes | 365 days, `RELAY_AUDIT_DAYS` |
+| Network addresses | Limits against attacks | in memory only | minutes |
+
+No e-mail addresses, no phone numbers, no log of requests.
+
+## Principles
+
+| Article | Built in | Your task |
+|---|---|---|
+| 5 (1) c, data minimisation | See above | Do not put unnecessary data into names and topics |
+| 5 (1) e, storage limitation | Storage period per channel, hourly cleanup | **Decide on periods.** "Forever" needs a reason |
+| 6, legal basis | | Usually contract or legitimate interest; for employees see § 26 BDSG and your works council |
+| 13, information | Links to imprint and privacy notice before signing in | Write the notice |
+| 15, 20, access and portability | *Settings → Download my data*, `relay-admin privacy export` | Answer within a month |
+| 16, rectification | Name and messages can be changed | |
+| 17, erasure | *Settings → Erase account*, `relay-admin privacy erase` | Check whether you have a duty to keep something |
+| 25, by design and default | Private and encrypted by default, federation off | |
+| 28, processors | | Contract with your hosting company |
+| 30, records | Template below | Keep it |
+| 32, security | [Threat model](../security/threat-model.md) | Updates, backups, access to the machine |
+| 33, 34, breaches | Audit log | Report within 72 hours; encrypted contents can lower the risk |
+| 35, impact assessment | Template below | Decide if you need one |
+
+## "Keep everything forever" and erasure
+
+Relay keeps messages until somebody deletes them, as requested by many organisations. That is a technical default and not a legal basis. The European data protection authorities looked closely at erasure in
+[their joint review of 2025](https://www.edpb.europa.eu/system/files/2026-02/edpb_cef-report_2025_right-to-erasure_en.pdf), including missing rules for periods and backups. We suggest a period for each kind of channel, in writing.
+
+**What erasing does.** Text, keys and files are removed from database and disk, and a marker without content remains so that all devices and other servers erase their copies too. Erasing an account
+removes the profile and keys, erases messages and files, and replaces the name everywhere. With `--keep-messages` the messages stay under a pseudonym, for example if the law requires you to keep them.
+
+**What it cannot do.**
+
+* *Backups* contain the data until they expire. Choose a period (we suggest 30 days) and repeat erasures after a restore.
+* *Other servers* get the order to delete, but you cannot check that they obey. Regulate it in a contract.
+* *Files that people saved* are outside of Relay.
+* *The export* contains encrypted messages in encrypted form, because the server cannot read them. People see them in clear in the app.
+
+## Federation
+
+A copy of all messages of a shared channel is stored on the servers of all participants. Before you connect a server, clarify: who is responsible (joint controllers, Article 26, or separate ones), in which country the server is (chapter V), and what
+happens at the end. The details of a channel show to everybody where copies are.
+
+## Employees
+
+A chat can be used to monitor performance. In Germany the works council has a say (§ 87 (1) no. 6 BetrVG). Relay helps: no presence, no "last seen" for others, no statistics on persons, and administrators cannot read encrypted
+channels. If you switch on recovery by the organisation, regulate who may use it and when; every use is in the audit log.
+
+## Template: record of processing (Article 30)
+
+| | |
+|---|---|
+| Name | Internal and external communication by chat (Relay) |
+| Controller, data protection officer | … |
+| Purposes | Communication, cooperation, documentation of decisions |
+| Persons | Employees, guests, partners |
+| Categories of data | See *What is stored*; contents may contain special categories (Article 9) |
+| Recipients | Members of the channels; operators of connected servers: …; hosting: … |
+| Third countries | none / … |
+| Erasure | Accounts: … after leaving. Channels: … Backups: 30 days. Audit log: 365 days |
+| Measures | End-to-end encryption, TLS 1.3, roles, second factor, audit log, separate storage of the master key, encrypted disk |
+
+## Template: impact assessment (Article 35)
+
+| Risk | Without measures | Measures | Afterwards |
+|---|---|---|---|
+| Strangers read confidential messages | high | End-to-end encryption, safety numbers | low |
+| Operator reads messages | medium | Letter and Sealed letter channels | low; web client: trust in the operator |
+| Backup is stolen | high | Encrypted contents, master key kept separately, encrypted disk | low |
+| Account is taken over | high | Second factor, passkeys, lockout, end sessions | medium |
+| Data are kept too long | medium | Storage periods | low, if they are set |
+| Monitoring of employees | medium | No evaluation, rules with the works council | low |
+| Access is lost | medium | Recovery code, passkeys, optional recovery | low |

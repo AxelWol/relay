@@ -12,3 +12,4 @@ dist
 /data
 .DS_Store
 /crates/relay-app/assets
+/deploy/backups

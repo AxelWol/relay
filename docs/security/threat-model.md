@@ -1,0 +1,119 @@
+# Attack surface and threat model
+
+## What we protect
+
+1. Contents of protected and confidential channels, also from the operator.
+2. Accounts and keys.
+3. Contents of open channels, from everybody without access.
+4. Who talks to whom, from everybody except the operator.
+5. Availability and the traceability of administrative actions.
+
+## Who might attack
+
+| | Can | Wants |
+|---|---|---|
+| **Stranger** | Reach the web address | Get in, disturb |
+| **Listener** | Record network traffic, perhaps for decades | Read |
+| **Member** | Everything their account allows | See more, pretend to be someone else |
+| **Thief of a device** | Unlocked or locked device | Read |
+| **Thief of a backup** | Database and files, without master key | Read, guess passwords |
+| **Operator or intruder on the server** | All of the server | Read, slip into groups, change code |
+| **Other server** | Speak the federation protocol | Read more than it should, forge |
+| **Author of a plugin** | Run code on the server | Reach data, network |
+| **Supplier** | Change a library | Anything |
+
+## Trust boundaries
+
+```mermaid
+flowchart LR
+  A[Client] ---|1 public HTTPS| B[Caddy]
+  B ---|2| C[Server]
+  C ---|3| D[(Database)]
+  C ---|4 federation| E[Other server]
+  C ---|5 WebAssembly| F[Plugin]
+  A ---|6 content of others| G[Message, picture, PDF]
+  H[Administrator] ---|7 command line| C
+```
+
+## Attack surface and measures
+
+### 1. Public HTTPS
+
+| Attack | Measure |
+|---|---|
+| Listening, downgrade | TLS 1.3 only, HSTS |
+| Guessing passwords | Argon2id on the client; limits per network; the account locks for a growing time after 5 failures; second factor |
+| Finding out who has an account | Sign-in answers for unknown names look the same, with a made-up but stable salt |
+| Stolen session | Cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite`; only a hash of the token is stored; devices can be signed out |
+| Requests from other sites (CSRF) | Required header that other sites cannot set |
+| Injected script (XSS) | Messages are data, never HTML; `Content-Security-Policy` without inline scripts, with Trusted Types; HTML and SVG files are only saved |
+| Clickjacking | `frame-ancestors 'none'` |
+| SQL injection | Parameters everywhere; no text of users in SQL |
+| Overload | Limits per person and network, for request sizes and uploads |
+| Mass registration | Invitation needed by default |
+
+### 2. and 3. Containers and database
+
+Not root, read-only file system, no capabilities, no new privileges. The server image has no shell. The database has no way out and cannot be reached from outside; Relay's
+database user is no superuser. A trigger in the database refuses readable text in encrypted channels even if the server has a bug. The audit log is
+chained with hashes and protected against changes.
+
+### 4. Federation
+
+| Attack | Measure |
+|---|---|
+| Forged or repeated request | Signature with receiver, time, random number, body; memory of seen requests |
+| Unknown server | Refused; administrators connect servers with a fingerprint |
+| Server speaks for people of others | The address must belong to the signing server |
+| Server asks for foreign channels | It gets only channels in which its people are members |
+| Huge answers | Limited size and time |
+| Requests into the internal network (SSRF) | Only addresses that an administrator has entered |
+
+### 5. Plugins
+
+No functions of the host, a new instance per call, limited time and memory, open channels only, off until enabled. A plugin can answer nonsense, but not
+reach anything.
+
+### 6. Content from others
+
+| Attack | Measure |
+|---|---|
+| Deceptive links | The real address is always shown |
+| Dangerous PDF | Own renderer without unsafe code; in browsers in a worker without keys, ended after 30 seconds; limits for pages and size |
+| Picture or video with an exploit | Left to the decoder of the browser, which has its own sandbox; only known types |
+| Tracking by external pictures | Nothing is loaded from other servers; no link previews |
+| Forged sender | Signature; a message that fails is not shown |
+
+### 7. Administrators
+
+Can block accounts, end sessions, install plugins, connect servers. Cannot read encrypted channels. All this is recorded. Somebody with root rights on the machine can
+read open channels, and change the server or the web client.
+
+## The operator as an attacker
+
+| Attempt | Result |
+|---|---|
+| Read the database | Encrypted channels stay closed. Open channels, names and times are readable. |
+| Add a silent listener | Clients refuse devices without certificate and people nobody asked for. |
+| Turn a protected channel into an open one | Clients remember the level and stop with a warning. |
+| Present a false key for somebody new | **Works** until safety numbers are compared. |
+| Guess passwords | **Works for weak passwords**, slowly. |
+| Deliver a changed web client | **Works.** Use installed apps if that is a risk for you. |
+| Hold back messages | **Works**, and clients do not warn. They cannot be altered. |
+
+## Supply chain
+
+Versions are fixed in `Cargo.lock` and `package-lock.json`; downloaded build tools are checked with SHA-256; actions of GitHub are fixed to a commit. `cargo audit` and `npm audit` run
+with each change and each week.
+
+## Remaining risks, by importance
+
+1. No external audit.
+2. The web client depends on an honest server.
+3. First contact without key transparency.
+4. No forward secrecy in the archive.
+5. Metadata on the server.
+6. Hybrid suite from a draft.
+7. No protection against a compromised device. No program can offer that.
+
+Please report weaknesses as described in [SECURITY.md](../../SECURITY.md).

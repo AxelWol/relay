@@ -1,0 +1,41 @@
+# Accessibility
+
+Goal: WCAG 2.2, levels A and AA. This is also the basis of [EN 301 549 V4.1.1](https://www.deque.com/blog/en-301-549-v4-1-1-is-final-what-changed-what-it-means-and-what-you-should-do/) and, through it, of the German BITV 2.0.
+
+**State:** built and tested for this goal by the developers. There was **no test by people with disabilities and none by an independent body**. Public bodies need both for their own statement.
+
+## What we do
+
+| Need | Solution | WCAG |
+|---|---|---|
+| Keyboard only | Everything, including resizing the preview window | 2.1.1, 2.5.7 |
+| Visible focus | Thick ring, never covered | 2.4.7, 2.4.11 |
+| Screen reader | Landmarks, headings, lists; new messages are announced; errors are linked to their field | 1.3.1, 4.1.3 |
+| Low vision | Contrast at least 4.5 : 1, usable at 400 percent, own zoom allowed, light and dark | 1.4.3, 1.4.10, 1.4.12 |
+| Colour blindness | Levels have a sign and a word, not only a colour | 1.4.1 |
+| Reading difficulties | Short words, [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) | 3.1.5 (AAA) |
+| Motor difficulties | Targets of at least 24, usually 44 pixels; no dragging needed | 2.5.8 |
+| Sensitivity to motion | Follows the setting of the device | 2.3.3 (AAA) |
+| Signing in | Passwords can be pasted and shown, passkeys, no puzzles | 3.3.8 |
+| Pictures from others | The app asks for a description and says if there is none | 1.1.1 |
+| PDF | The text of each page is available to screen readers | 1.1.1 |
+| Languages | German and English, each marked in the code | 3.1.1 |
+
+## How we test
+
+* [axe](https://github.com/dequelabs/axe-core) checks each screen in light and dark, in both clients and in the Windows app, with every change. Such tools find only a part of all problems.
+* A test goes through signing in, writing and settings with the keyboard alone.
+* A test checks that new messages are announced.
+* A test checks a narrow screen without scrolling sideways.
+
+## Known gaps
+
+* Videos: Relay shows subtitles only if they are part of the file; there is no field for a transcript apart from the description.
+* PDF: headings, tables and descriptions of pictures in the file are lost, only plain text remains. Save the file for full access.
+* Scanned PDF pages have no text; the app says so.
+* Real-time text, clause 6 of EN 301 549, does not apply because Relay has no calls. With calls it would become a duty.
+* Not tested yet with NVDA, JAWS, VoiceOver or TalkBack by hand.
+
+## Your own statement
+
+Public bodies in the EU must publish a statement with a way to give feedback. Use this page as a source, add your contact, the arbitration board and the date of your own test.

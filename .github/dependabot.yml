@@ -1,0 +1,6 @@
+version: 2
+updates:
+  - { package-ecosystem: cargo, directory: /, schedule: { interval: weekly }, groups: { rust: { patterns: ["*"], update-types: [minor, patch] } } }
+  - { package-ecosystem: npm, directory: /clients/web, schedule: { interval: weekly }, groups: { npm: { patterns: ["*"], update-types: [minor, patch] } } }
+  - { package-ecosystem: docker, directory: /deploy, schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, groups: { actions: { patterns: ["*"] } } }

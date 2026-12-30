@@ -1,0 +1,13 @@
+**/target
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+.git
+deploy/.env
+deploy/secrets
+deploy/backups
+docs
+crates/relay-app/assets
+clients/web/src/wasm
+clients/web/public/pdf/relay_pdf*

@@ -1,0 +1,50 @@
+# Development
+
+## Tools
+
+Rust 1.94 or newer with `wasm32-unknown-unknown`, Node.js 26, PostgreSQL 18, `wasm-bindgen-cli` 0.2.131, `dioxus-cli` 0.7.10.
+
+Tests need a PostgreSQL user that may create databases: `postgres://postgres:postgres@127.0.0.1:5432`, or set `RELAY_TEST_DATABASE_URL`. Each test creates a database of its own and removes it.
+
+## Run
+
+```bash
+cd clients/web && npm ci && npm run wasm
+cargo run -p relay-server --features testing --example dev     # throw-away server on port 8080, prints an invitation
+npm run dev                                                    # http://localhost:5173
+```
+
+The Rust client: `dx serve --desktop -p relay-app` from the root of the repository.
+
+## Test
+
+| What | Command |
+|---|---|
+| Libraries, server, command line | `cargo test --workspace --exclude relay-android` |
+| Checks | `cargo clippy --workspace --all-targets`, `npm run check` |
+| React components | `npm test` |
+| React client in the browser | `npm run build && npm run rust-app && npm run e2e` |
+| Rust client in the browser | `RELAY_CLIENT=rust npm run e2e` |
+| Windows app | `RELAY_DESKTOP=path/to/relay-app.exe npx playwright test desktop` |
+| Containers, backup, restore | `deploy/test.sh` |
+
+The browser tests are the same for both clients, so buttons and labels must be the same too. They run with the security headers of the container.
+
+## Build the apps
+
+| System | Command | State |
+|---|---|---|
+| Windows | `dx bundle --desktop --release -p relay-app --package-types msi` | tested |
+| Linux | the same with `deb`; packages in `deploy/app-linux.Dockerfile` | see below |
+| macOS (Apple Silicon) | the same with `dmg`, on a Mac | see below |
+| Android 10 and newer | `dx build --android --release -p relay-app --target aarch64-linux-android`, with SDK and NDK | see below |
+| iOS and iPadOS 27 | `dx build --ios --release -p relay-app`, on a Mac with Xcode 27 | see below |
+
+`.github/workflows/apps.yml` builds all of them. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
+
+## Rules
+
+* Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.
+* No text in code. Add each text to `locales/en.json` and `locales/de.json`; a test compares them.
+* No `unsafe`, except in `relay-android`.
+* No request to other servers, no fonts or scripts from outside.

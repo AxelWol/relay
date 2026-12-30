@@ -1,0 +1,164 @@
+# Architecture
+
+Relay is a chat server for organisations with end-to-end encryption that people can use without
+knowing what a key is. This page describes the parts, how they work together and why they are the
+way they are. The [critique](critique.md) questions these decisions.
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph people [Devices of people]
+    react[Web client<br>React, TypeScript]
+    rust[Rust client<br>browser, Windows, macOS,<br>Linux, Android, iOS]
+    bot[Bots]
+  end
+  subgraph server [Your server, three containers]
+    web[web<br>Caddy, TLS 1.3,<br>both web clients]
+    api[server<br>Rust, axum]
+    db[(db<br>PostgreSQL 18)]
+    files[(files)]
+  end
+  peer[Other Relay servers]
+  react & rust & bot -- HTTPS --> web
+  web --> api
+  api --> db & files
+  api <-- signed requests over HTTPS --> peer
+```
+
+The database sits in a network of its own that has no way out. Only the `web` container can be
+reached from outside.
+
+## The repository
+
+| Path | What it is |
+|---|---|
+| `crates/relay-proto` | Types that travel between client and server, and the rules who may do what. The server enforces exactly the functions that clients use to decide which buttons to show. |
+| `crates/relay-crypto` | All cryptography: accounts, devices, groups (MLS), messages, files, recovery. |
+| `crates/relay-client` | Everything a client does except drawing: sync, keys, sending, search. |
+| `crates/relay-wasm` | `relay-client` for TypeScript. |
+| `crates/relay-pdf` | Turns PDF pages into pictures and text. |
+| `crates/relay-app` | The Rust client (Dioxus): one source for browser, Windows, macOS, Linux, Android, iPhone and iPad. |
+| `crates/relay-android` | The few calls into Android, such as its key store. |
+| `crates/relay-store` | PostgreSQL: schema and all queries. |
+| `crates/relay-federation` | How servers talk to each other. |
+| `crates/relay-plugin-host`, `crates/relay-plugin-sdk`, `plugins/poll` | Runs plugins, helps to write them, and an example. |
+| `crates/relay-server` | The server. |
+| `crates/relay-admin` | The command line tool for administrators. |
+| `clients/web` | The React client. |
+| `design`, `locales` | Colours, type and texts (English and German) that both clients share. |
+| `deploy` | Containers, setup, backup and restore. |
+
+Both clients use the same `relay-client`, `relay-crypto`, style sheet and texts, and the same browser
+tests run against both. A flaw in the encryption has to be fixed only once.
+
+## Conversations
+
+A **server** has people, teams and channels. A **team** groups people. A **channel** may belong to a
+team. A **direct conversation** has 2 to 10 people and is always private and end-to-end encrypted.
+
+Two properties describe a channel:
+
+* **Visibility**, who can find and join it: *private* (people are added), *team*, or *public* (everybody
+  on the server except guests).
+* **Level**, who can read it. It is chosen once and never changes, because a promise that can be taken
+  back is none:
+
+| Level | In the app | Server can read | Joining | Guests, bots | Other servers | New members see the past |
+|---|---|---|---|---|---|---|
+| `open` | Postcard | yes | by visibility | yes | optional | yes |
+| `protected` | Letter | no | is added | yes, as members with keys | optional | yes |
+| `confidential` | Sealed letter | no | is added by a channel administrator | no | never | no |
+
+Encrypted channels are always private. A channel that anybody may join has no secrets, and showing a
+lock there would mislead people. The database checks these rules a second time.
+
+## How a message travels
+
+1. The client writes the message, signs it with the key of the device and encrypts both with the
+   key of the channel ([details](security/cryptography.md)). In open channels it is sent as text.
+2. The server checks membership and the epoch, gives the message the next number of the channel and
+   stores it. If the membership has changed meanwhile, it answers `stale_epoch`; the client catches up
+   and tries again. So nobody who has just been removed receives a message that was sent after that.
+3. PostgreSQL notifies all server processes (`LISTEN/NOTIFY`), and waiting clients get the event.
+4. Clients decrypt, check signature and sender, and show the message.
+
+Clients wait for news with a long request (`GET /v1/sync?since=…&wait=…`) instead of a WebSocket. It
+passes through every company proxy, works with the ordinary rate limits and sign-in, and a lost connection
+needs no special case.
+
+Every channel numbers its events without gaps. A client that was away asks for everything after the last
+number it knows.
+
+## Federation
+
+Servers can exchange messages. Each channel has one **hub**, the server where it was created. The hub puts
+events in order and passes copies to the servers of all members; these keep a copy and can be read even if
+the hub is not reachable. Writing needs the hub.
+
+```mermaid
+sequenceDiagram
+  participant K as Kim, b.example
+  participant B as Server b.example
+  participant A as Hub a.example
+  participant L as Lee, a.example
+  K->>B: message (encrypted)
+  B->>A: act (signed, ECDSA P-384)
+  A->>A: check member, give number
+  A-->>L: sync
+  A->>B: push (signed)
+  B-->>K: sync
+```
+
+Matrix chose the opposite: all servers are equal and merge their histories. That survives the loss of any
+server, but needs *state resolution*, the part of Matrix that is hardest to implement and has caused
+security problems. With a hub there is one place that decides who is a member. The price is honest and easy
+to explain: if the hub is down, its channels are read-only elsewhere.
+
+Administrators connect servers explicitly and compare a fingerprint. There is no open federation with
+strangers, and so no spam from it. The IETF works on a common standard,
+[MIMI](https://datatracker.ietf.org/doc/draft-ietf-mimi-protocol), which also has a hub and MLS. Relay's
+model is close to it on purpose, so that a later bridge does not need a new design.
+
+## Files, pictures, videos, PDF
+
+Files are encrypted in chunks on the device and uploaded separately; the key travels inside the message.
+Pictures, videos and PDF files appear as thumbnails. A click opens a window that does not block the
+conversation, can be moved, resized and closed, and leads through all media and pages of the conversation.
+
+A PDF from somebody else is dangerous input. Relay does not use the browser's viewer, but a renderer written
+in Rust without unsafe code. In browsers it runs in a separate worker that has no keys and is ended if it
+takes too long. Only pictures and text come out. HTML and SVG files are never shown, only saved.
+
+## Plugins and bots
+
+* A **plugin** is a WebAssembly file on the server. It gets no functions from the host: no network, no
+  files, no clock. It receives a command or message as JSON and answers with what it wants to do; the server
+  checks that. Time and memory are limited. Plugins see open channels only, since the server cannot
+  read the others.
+* A **webhook** is a secret address with which a web service posts into an open channel.
+* A **bot** is an account with a role of its own that runs `relay-client`. In a protected channel it is a visible
+  member with its own keys. That is the honest way to have a bot in an encrypted channel.
+
+See [plugins](plugins.md).
+
+## Data
+
+PostgreSQL holds accounts, channels, events and sealed keys; files are in a folder. Everything is kept until
+somebody deletes it, unless a channel has a storage period. Deleting removes text, keys and files and leaves
+only a marker. Open channels are searched by the server, encrypted ones on the device.
+
+The server process keeps no state, except for rate limits and the plugins it has loaded. Relay is
+tested with one server process per database.
+
+## Choices
+
+| Choice | Instead of | Because |
+|---|---|---|
+| Rust everywhere except the React client | Go, Node | One implementation of cryptography and rules for server and all clients; no memory errors |
+| MLS (RFC 9420) through OpenMLS | Signal sender keys, Olm/Megolm | A standard, scales to large groups, [recommended by the BSI](security/bsi.md) |
+| PostgreSQL for search and notifications | Elasticsearch, Redis, Kafka | Three containers can be run by one person |
+| Dioxus | Tauri, Flutter, native apps | The Rust client was required for all platforms; this has one source for all |
+| Long polling | WebSocket | See above |
+| Caddy | nginx | Gets and renews certificates by itself |
+| No e-mail address or phone number | Sign-up by e-mail | Not collected means not lost |

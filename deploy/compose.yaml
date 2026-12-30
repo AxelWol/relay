@@ -1,0 +1,91 @@
+# Relay on one Linux machine. Start it with ./setup.sh, which writes .env and secrets/.
+name: relay
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  db:
+    <<: *hardened
+    image: postgres:18-trixie
+    # The image starts as root to set up its folder, then changes to the user "postgres".
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    secrets: [postgres_password, relay_db_password]
+    volumes:
+      - db:/var/lib/postgresql
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-relay.sh:ro
+    tmpfs: [/tmp, /var/run/postgresql]
+    shm_size: 256m
+    networks: [inside]
+    healthcheck:
+      # Over TCP: during the first start the database listens only locally, and is not ready yet.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "relay"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+  server:
+    <<: *hardened
+    image: ${RELAY_SERVER_IMAGE:-relay-server}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: server }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      RELAY_SERVER_NAME: ${RELAY_SERVER_NAME:?run ./setup.sh first}
+      RELAY_DISPLAY_NAME: ${RELAY_DISPLAY_NAME:-}
+      RELAY_DATABASE_URL_FILE: /run/secrets/relay_database_url
+      RELAY_MASTER_KEY_FILE: /run/secrets/relay_master_key
+      RELAY_CRYPTO_PROFILE: ${RELAY_CRYPTO_PROFILE:-hybrid-pq}
+      RELAY_OPEN_REGISTRATION: ${RELAY_OPEN_REGISTRATION:-false}
+      RELAY_MAX_UPLOAD_MB: ${RELAY_MAX_UPLOAD_MB:-200}
+      RELAY_IMPRINT_URL: ${RELAY_IMPRINT_URL:-}
+      RELAY_PRIVACY_URL: ${RELAY_PRIVACY_URL:-}
+      RELAY_AUDIT_DAYS: ${RELAY_AUDIT_DAYS:-365}
+      RELAY_REQUESTS_PER_MINUTE: ${RELAY_REQUESTS_PER_MINUTE:-2400}
+      RELAY_SIGN_UPS_PER_HOUR: ${RELAY_SIGN_UPS_PER_HOUR:-120}
+    secrets: [relay_database_url, relay_master_key]
+    volumes:
+      - files:/data
+      - ./plugins:/plugins/own:ro
+    tmpfs: [/tmp]
+    # "inside" for the database, "outside" to reach other Relay servers.
+    networks: [inside, outside]
+    stop_grace_period: 20s
+
+  web:
+    <<: *hardened
+    image: ${RELAY_WEB_IMAGE:-relay-web}
+    build: { context: .., dockerfile: deploy/Dockerfile, target: web }
+    depends_on: { server: { condition: service_healthy } }
+    environment:
+      RELAY_SERVER_NAME: ${RELAY_SERVER_NAME:?run ./setup.sh first}
+      RELAY_TLS: ${RELAY_TLS:-}
+      RELAY_ACME: ${RELAY_ACME:-}
+    ports:
+      - "${RELAY_BIND:-0.0.0.0}:${RELAY_HTTP_PORT:-80}:8080"
+      - "${RELAY_BIND:-0.0.0.0}:${RELAY_HTTPS_PORT:-443}:8443"
+    volumes: [certificates:/data, caddy:/config]
+    tmpfs: [/tmp]
+    networks: [outside]
+
+networks:
+  inside: { internal: true }
+  outside:
+
+volumes:
+  db:
+  files:
+  certificates:
+  caddy:
+
+secrets:
+  postgres_password: { file: secrets/postgres_password }
+  relay_db_password: { file: secrets/relay_db_password }
+  relay_database_url: { file: secrets/relay_database_url }
+  relay_master_key: { file: secrets/relay_master_key }
