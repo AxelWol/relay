@@ -115,6 +115,8 @@ impl Client {
         }
         st.crypto_seq.insert(id, after.max(applied));
         self.take_in(st, id, fresh);
+        // Keys that just arrived may open earlier messages.
+        st.retry_locked(id);
         let locked = st.chans[&id].items.values().filter(|i| i.problem == Some(crate::state::Problem::NoKey)).count();
         if e2ee && locked != st.chans[&id].locked {
             // Another device of ours may have archived the key in the meantime.

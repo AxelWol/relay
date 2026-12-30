@@ -3,7 +3,6 @@
 
 use js_sys::{Object, Reflect};
 use relay_client::{Client, Error, Login, Register, Secret, client, web::WebStorage};
-use relay_proto::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_wasm_bindgen::Serializer;
 use std::sync::Arc;
