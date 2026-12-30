@@ -4,7 +4,7 @@ All of them work only where people can see them.
 
 ## Webhook: a service posts into a channel
 
-*Details → Connect a web service* in an open channel gives a secret address.
+*Details → Connect a web service* in an open channel gives a secret address. Whoever knows it can post, so remove it there if it became known.
 
 ```bash
 curl -X POST https://chat.example.org/hooks/SECRET -H 'content-type: application/json' -d '{"text":"Build finished"}'

@@ -199,6 +199,15 @@ async fn webhooks_and_plugins() {
     let (_, v) = anna.get(&format!("/v1/channels/{ch}/events")).await;
     let e = v.as_array().unwrap().last().unwrap();
     assert_eq!((e["payload"]["via"].as_str(), e["sender"].as_str()), (Some("CI"), Some("@relay.integration:a.test")), "an integration never looks like a person");
+    let hooks = format!("/v1/channels/{ch}/webhooks");
+    let (_, list) = anna.get(&hooks).await;
+    assert_eq!((list.as_array().unwrap().len(), list[0]["name"].as_str()), (1, Some("CI")));
+    assert!(!hook.contains(list[0]["id"].as_str().unwrap()), "the list does not contain the secret");
+    let one = format!("{hooks}/{}", list[0]["id"].as_str().unwrap());
+    assert_eq!(ben.get(&hooks).await.0, 404);
+    assert_eq!(ben.call(Method::DELETE, &one, json!({})).await.0, 404);
+    assert_eq!(anna.call(Method::DELETE, &one, json!({})).await.0, 204);
+    assert_eq!(Client::new().post(format!("{}{hook}", s.url)).json(&json!({ "text": "x" })).send().await.unwrap().status(), 404, "a removed address stops working");
 
     // The real example plugin, compiled to WebAssembly.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

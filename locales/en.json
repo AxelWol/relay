@@ -214,6 +214,8 @@
   "details.servers": "Copies are kept on: {servers}",
   "details.webhook": "Connect a web service",
   "details.webhook_text": "The service can post here by calling a secret address.",
+  "details.webhooks": "Connected web services",
+  "details.webhook_ask": "Remove {name}? Its secret address stops working at once.",
   "details.webhook_name": "Name of the service",
   "details.webhook_done": "Secret address, shown only once",
   "role.reader": "Reader",

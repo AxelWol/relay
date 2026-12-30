@@ -184,11 +184,25 @@ impl Store {
         Ok(())
     }
 
-    pub async fn create_webhook(&self, channel: ChannelId, name: &str, a: &Actor) -> Result<String> {
+    async fn channel_with_webhooks(&self, channel: ChannelId, a: &Actor) -> Result<ChannelInfo> {
         let ch = self.channel_for(channel, a).await?;
         if !policy::allowed(&ch, a.role, ch.role_of(&a.addr), policy::Action::ChangeSettings) || ch.hub != self.server {
-            return Err(StoreError::Forbidden("only channel administrators can create webhooks"));
+            return Err(StoreError::Forbidden("only channel administrators can manage webhooks"));
         }
+        Ok(ch)
+    }
+    /// The id is the hash of the secret, so it can be shown without giving the secret away.
+    pub async fn webhooks(&self, channel: ChannelId, a: &Actor) -> Result<Vec<Value>> {
+        self.channel_with_webhooks(channel, a).await?;
+        Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',encode(token_hash,'hex'),'name',name,'created_by',created_by,'created_at',created_at) FROM webhooks WHERE channel_id = $1 ORDER BY created_at").bind(channel.0).fetch_all(&self.pool).await?)
+    }
+    pub async fn remove_webhook(&self, channel: ChannelId, id: &str, a: &Actor) -> Result<()> {
+        self.channel_with_webhooks(channel, a).await?;
+        let n = sqlx::query("DELETE FROM webhooks WHERE channel_id = $1 AND encode(token_hash,'hex') = $2").bind(channel.0).bind(id).execute(&self.pool).await?.rows_affected();
+        if n == 0 { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    pub async fn create_webhook(&self, channel: ChannelId, name: &str, a: &Actor) -> Result<String> {
+        let ch = self.channel_with_webhooks(channel, a).await?;
         if ch.level.is_e2ee() {
             return Err(StoreError::invalid("webhooks cannot encrypt, so they only work in open channels"));
         }

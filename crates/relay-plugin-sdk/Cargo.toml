@@ -15,5 +15,6 @@ doctest = false
 serde.workspace = true
 serde_json.workspace = true
 
-[lints]
-workspace = true
+# One function reads memory that the host wrote. Everything else stays without unsafe code.
+[lints.rust]
+unsafe_code = "deny"

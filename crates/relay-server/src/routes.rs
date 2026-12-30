@@ -52,7 +52,8 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/channels/{id}/links", get(links))
         .route("/v1/channels/{id}/read", put(set_read))
         .route("/v1/channels/{id}/typing", post(typing))
-        .route("/v1/channels/{id}/webhooks", post(create_webhook))
+        .route("/v1/channels/{id}/webhooks", get(webhooks).post(create_webhook))
+        .route("/v1/channels/{id}/webhooks/{hook}", delete(remove_webhook))
         .route("/v1/channels/{id}/files", post(blobs::upload).layer(DefaultBodyLimit::disable()))
         .route("/v1/files/{id}", get(blobs::download))
         .route("/v1/sync", get(sync::sync))
@@ -429,6 +430,14 @@ async fn report(State(app): S, auth: Auth, Input(r): Input<Report>) -> Done {
     DONE
 }
 
+async fn webhooks(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<Vec<Value>>> {
+    Ok(Json(app.store.webhooks(c, &auth.actor()).await?))
+}
+async fn remove_webhook(State(app): S, auth: Auth, Path((c, hook)): Path<(ChannelId, String)>) -> Done {
+    app.store.remove_webhook(c, &hook, &auth.actor()).await?;
+    app.store.audit(&auth.0.user.info.user.to_string(), "webhook.removed", &c.to_string(), json!({})).await?;
+    DONE
+}
 #[derive(Deserialize)]
 struct NewWebhook {
     name: String,

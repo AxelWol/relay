@@ -214,6 +214,8 @@
   "details.servers": "Kopien liegen auf: {servers}",
   "details.webhook": "Webdienst verbinden",
   "details.webhook_text": "Der Dienst kann hier schreiben, indem er eine geheime Adresse aufruft.",
+  "details.webhooks": "Verbundene Webdienste",
+  "details.webhook_ask": "{name} entfernen? Die geheime Adresse funktioniert dann sofort nicht mehr.",
   "details.webhook_name": "Name des Dienstes",
   "details.webhook_done": "Geheime Adresse, wird nur einmal gezeigt",
   "role.reader": "Leser",

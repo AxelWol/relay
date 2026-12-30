@@ -80,7 +80,7 @@ fn use_media(channel: ChannelId, a: &Attachment, on: bool) -> Option<Result<Load
 /// until then. `Err` when the page cannot be drawn.
 fn use_page(pdf: Option<Pdf>, page: usize, width: u32) -> Option<Result<String, ()>> {
     let mut url = use_signal(|| None::<Result<String, ()>>);
-    let _ = use_resource(use_reactive!(|(pdf, page, width)| async move {
+    use_resource(use_reactive!(|(pdf, page, width)| async move {
         let Some(pdf) = pdf.filter(|_| width > 0) else { return };
         let new = platform::pdf_page(&pdf, page, width).await.ok_or(());
         let old = url.replace(Some(new));

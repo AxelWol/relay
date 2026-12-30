@@ -42,8 +42,8 @@ flowchart LR
 | Attack | Measure |
 |---|---|
 | Listening, downgrade | TLS 1.3 only, HSTS |
-| Guessing passwords | Argon2id on the client; limits per network; the account locks for a growing time after 5 failures; second factor |
-| Finding out who has an account | Sign-in answers for unknown names look the same, with a made-up but stable salt |
+| Guessing passwords | Argon2id on the client; limits per network; sign-in to the account locks for a growing time, at most an hour, after 5 failures; second factor. A stranger can use this to delay the sign-in of somebody; devices that are signed in are not affected |
+| Finding out who has an account | Sign-in answers for unknown names look like those of an account with password and code, with a made-up but stable salt. Accounts with a passkey can be recognised |
 | Stolen session | Cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite`; only a hash of the token is stored; devices can be signed out |
 | Requests from other sites (CSRF) | Required header that other sites cannot set |
 | Injected script (XSS) | Messages are data, never HTML; `Content-Security-Policy` without inline scripts, with Trusted Types; HTML and SVG files are only saved |
@@ -63,6 +63,7 @@ chained with hashes and protected against changes.
 | Attack | Measure |
 |---|---|
 | Forged or repeated request | Signature with receiver, time, random number, body; memory of seen requests |
+| Dishonest hub | In *Postcard* channels it can forge, change and hold back messages, also in the name of people from other servers. In encrypted channels only hold back. Create important shared channels as *Letter* |
 | Unknown server | Refused; administrators connect servers with a fingerprint |
 | Server speaks for people of others | The address must belong to the signing server |
 | Server asks for foreign channels | It gets only channels in which its people are members |

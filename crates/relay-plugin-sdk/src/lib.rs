@@ -97,6 +97,7 @@ pub fn alloc(len: u32) -> u32 {
 }
 #[doc(hidden)]
 #[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
 pub fn unpack(ptr: u32, len: u32) -> Input {
     // SAFETY: the host wrote `len` bytes to memory it got from `alloc(len)` in this instance.
     let b = unsafe { std::slice::from_raw_parts(ptr as usize as *const u8, len as usize) };

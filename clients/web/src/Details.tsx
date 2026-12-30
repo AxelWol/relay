@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, useRelay } from './relay';
 import type { ChannelView, Role } from './types';
@@ -77,13 +77,26 @@ function Edit({ c }: { c: ChannelView }) {
 function Webhook({ c }: { c: ChannelView }) {
   const [name, setName] = useState('');
   const [path, setPath] = useState<string>();
+  const [hooks, setHooks] = useState<{ id: string; name: string }[]>([]);
   const task = useTask();
+  const ask = useAsk();
+  const url = `/v1/channels/${c.id}/webhooks`;
+  const load = useCallback(() => core.api('GET', url, null).then((h) => setHooks(h as typeof hooks), () => {}), [url]);
+  useEffect(() => void load(), [load]);
   return (
     <details>
       <summary>{t('details.webhook')}</summary>
       <p>{t('details.webhook_text')}</p>
+      {hooks.length > 0 && <ul className="plain-list" aria-label={t('details.webhooks')}>
+        {hooks.map((h) => (
+          <li key={h.id} className="row">
+            <span className="grow">{h.name}</span>
+            <button className="plain" aria-label={t('details.remove', { name: h.name })} onClick={async () => { if (await ask(t('details.webhook_ask', { name: h.name }), t('common.remove'))) void task.run(async () => { await core.api('DELETE', `${url}/${h.id}`, {}); await load(); }); }}>{t('common.remove')}</button>
+          </li>
+        ))}
+      </ul>}
       {path ? <><p>{t('details.webhook_done')}</p><p className="code">{path}</p><Copy text={path} /></> : (
-        <Form task={task} submit={t('details.webhook')} onSubmit={async () => { const r = await core.api('POST', `/v1/channels/${c.id}/webhooks`, { name }) as { path: string }; setPath(location.origin + r.path); }}>
+        <Form task={task} submit={t('details.webhook')} onSubmit={async () => { const r = await core.api('POST', url, { name }) as { path: string }; setPath(location.origin + r.path); await load(); }}>
           <Field label={t('details.webhook_name')} value={name} onChange={setName} required />
         </Form>
       )}

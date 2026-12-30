@@ -102,15 +102,32 @@ fn Edit(c: ChannelView) -> Element {
     }
 }
 
+#[derive(Clone, PartialEq, serde::Deserialize)]
+struct Hook { id: String, name: String }
+
 #[component]
 fn Webhook(ch: ChannelId) -> Element {
     let name = use_signal(String::new);
     let mut path = use_signal(|| None::<String>);
     let task = use_task();
+    let mut hooks = use_resource(move || async move { get::<Vec<Hook>>(&format!("/v1/channels/{ch}/webhooks")).await.unwrap_or_default() });
     rsx! {
         details {
             summary { {t("details.webhook")} }
             p { {t("details.webhook_text")} }
+            if hooks().is_some_and(|h| !h.is_empty()) {
+            ul { class: "plain-list", aria_label: t("details.webhooks"),
+                for h in hooks().unwrap_or_default() {
+                    li { key: "{h.id}", class: "row",
+                        span { class: "grow", "{h.name}" }
+                        button { class: "plain", aria_label: tv("details.remove", &[("name", &h.name)]),
+                            onclick: move |_| { let id = h.id.clone(); ask(tv("details.webhook_ask", &[("name", &h.name)]), t("common.remove"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/channels/{ch}/webhooks/{id}"), json!({})).await?; hooks.restart(); Ok(()) }) }) },
+                            {t("common.remove")}
+                        }
+                    }
+                }
+            }
+            }
             match path() {
                 Some(p) => rsx! { p { {t("details.webhook_done")} } p { class: "code", "{p}" } CopyButton { text: p } },
                 None => rsx! {
@@ -119,6 +136,7 @@ fn Webhook(ch: ChannelId) -> Element {
                             let r = api("POST", &format!("/v1/channels/{ch}/webhooks"), json!({ "name": val(name) })).await?;
                             let base = platform::server().or_else(|| platform::setting("server")).unwrap_or_default();
                             path.set(r["path"].as_str().map(|p| format!("{base}{p}")));
+                            hooks.restart();
                             Ok(())
                         }),
                         Field { label: t("details.webhook_name"), value: name, required: true }
