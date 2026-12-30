@@ -1,0 +1,16 @@
+[package]
+name = "relay-plugin-poll"
+description = "Example plugin: simple polls in open channels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+relay-plugin-sdk.workspace = true

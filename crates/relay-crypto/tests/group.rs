@@ -1,0 +1,206 @@
+//! Whole-group scenarios, run with every algorithm profile.
+
+use relay_crypto::{
+    CryptoError, Key,
+    group::Device,
+    identity::Account,
+    message::{open_content, open_link, seal_content, seal_link},
+    suite::Suite,
+};
+use relay_proto::*;
+
+const PROFILES: [CryptoProfile; 2] = [CryptoProfile::HybridPq, CryptoProfile::BsiC1];
+
+fn account(name: &str, p: CryptoProfile) -> Account {
+    Account::create(format!("@{name}:a.org").parse().unwrap(), Suite(p)).unwrap()
+}
+fn device(a: &Account) -> Device {
+    Device::create(a, DeviceId::new()).unwrap()
+}
+fn claim(a: &Account, devices: &[&Device]) -> ClaimedKeys {
+    ClaimedKeys {
+        user: a.user.clone(),
+        identity_key: a.identity.public.clone().into(),
+        devices: devices.iter().map(|d| ClaimedDevice { device: d.id(), key_package: d.key_package(false).unwrap() }).collect(),
+    }
+}
+fn never(_: &DeviceCertificate) -> bool {
+    false
+}
+
+#[test]
+fn members_share_a_key_and_leavers_lose_it() {
+    for p in PROFILES {
+        let ch = ChannelId::new();
+        let (anna, bob, carl) = (account("anna", p), account("bob", p), account("carl", p));
+        let (a, b1, b2, c) = (device(&anna), device(&bob), device(&bob), device(&carl));
+        a.create_group(ch).unwrap();
+        let add = a.change(ch, &[claim(&bob, &[&b1, &b2]), claim(&carl, &[&c])], never).unwrap();
+        a.confirm(ch).unwrap();
+        assert_eq!(add.welcome_for.len(), 3);
+        for d in [&b1, &b2, &c] {
+            d.join(ch, add.welcome.as_ref().unwrap()).unwrap();
+            assert_eq!(d.epoch_key(ch).unwrap(), a.epoch_key(ch).unwrap());
+        }
+        assert_eq!(a.people(ch).unwrap().len(), 3);
+
+        let old = c.epoch_key(ch).unwrap();
+        let rm = b1.change(ch, &[], |m| m.user == carl.user).unwrap();
+        b1.confirm(ch).unwrap();
+        let seen = a.apply(ch, &rm.commit).unwrap();
+        assert_eq!(seen.removed.iter().map(|m| &m.user).collect::<Vec<_>>(), [&carl.user]);
+        b2.apply(ch, &rm.commit).unwrap();
+        assert!(c.apply(ch, &rm.commit).unwrap().evicted);
+        assert_eq!(a.epoch_key(ch).unwrap(), b2.epoch_key(ch).unwrap());
+        assert_ne!(a.epoch_key(ch).unwrap(), old, "the key must change when somebody leaves");
+        assert!(matches!(c.epoch_key(ch), Err(CryptoError::NoGroup)));
+    }
+}
+
+#[test]
+fn second_device_joins_with_nobody_online() {
+    for p in PROFILES {
+        let ch = ChannelId::new();
+        let (anna, bob) = (account("anna", p), account("bob", p));
+        let (a, b) = (device(&anna), device(&bob));
+        a.create_group(ch).unwrap();
+        let add = a.change(ch, &[claim(&bob, &[&b])], never).unwrap();
+        a.confirm(ch).unwrap();
+        b.join(ch, add.welcome.as_ref().unwrap()).unwrap();
+
+        let a2 = device(&anna);
+        let j = a2.join_by_itself(ch, &add.group_info).unwrap();
+        let r = b.apply(ch, &j.commit).unwrap();
+        assert!(r.joined_by_itself);
+        assert_eq!(r.added[0].user, anna.user);
+        a.apply(ch, &j.commit).unwrap();
+        assert_eq!(a.epoch_key(ch).unwrap(), a2.epoch_key(ch).unwrap());
+        assert_eq!(b.epoch_key(ch).unwrap(), a2.epoch_key(ch).unwrap());
+    }
+}
+
+/// The attack that matters most: a hostile server knows the public group state and tries to add a listener.
+#[test]
+fn a_stranger_cannot_join_even_with_help_from_the_server() {
+    for p in PROFILES {
+        let ch = ChannelId::new();
+        let (anna, eve) = (account("anna", p), account("eve", p));
+        let a = device(&anna);
+        let made = a.create_group(ch).unwrap();
+        let e = device(&eve);
+        assert!(matches!(e.join_by_itself(ch, &made.group_info), Err(CryptoError::NoGroup)));
+
+        // Same name, but an identity the server made up.
+        let fake = device(&account("anna", p));
+        assert!(fake.join_by_itself(ch, &made.group_info).is_err());
+        assert_eq!(a.members(ch).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn key_packages_of_the_wrong_person_are_refused() {
+    let p = CryptoProfile::HybridPq;
+    let ch = ChannelId::new();
+    let (anna, bob, eve) = (account("anna", p), account("bob", p), account("eve", p));
+    let (a, e) = (device(&anna), device(&eve));
+    a.create_group(ch).unwrap();
+    let mut forged = claim(&eve, &[&e]);
+    forged.user = bob.user.clone();
+    assert!(matches!(a.change(ch, &[forged.clone()], never), Err(CryptoError::UntrustedMember(_))));
+    forged.identity_key = bob.identity.public.clone().into();
+    assert!(a.change(ch, &[forged], never).is_err());
+}
+
+#[test]
+fn messages_are_bound_to_sender_place_and_epoch() {
+    for p in PROFILES {
+        let (ch, id, key) = (ChannelId::new(), EventId::new(), Key::generate());
+        let anna = account("anna", p);
+        let a = device(&anna);
+        let s = Suite(p);
+        let c = Content::text("Treffen um 9?");
+        let sealed = seal_content(&a, &key, ch, 3, id, &c).unwrap();
+        assert_eq!(sealed.ciphertext.0.len() % 256, 80, "length is padded");
+        let (got, cert) = open_content(s, &key, ch, id, &sealed).unwrap();
+        assert_eq!((got, cert.user), (c, anna.user.clone()));
+        assert!(open_content(s, &key, ChannelId::new(), id, &sealed).is_err());
+        assert!(open_content(s, &key, ch, EventId::new(), &sealed).is_err());
+        assert!(open_content(s, &key, ch, id, &EncryptedPayload { epoch: 4, ..sealed.clone() }).is_err());
+        assert!(open_content(s, &Key::generate(), ch, id, &sealed).is_err());
+        assert!(!String::from_utf8_lossy(&sealed.ciphertext.0).contains("Treffen"));
+    }
+}
+
+#[test]
+fn a_member_cannot_write_in_another_members_name() {
+    let p = CryptoProfile::HybridPq;
+    let (ch, id, key) = (ChannelId::new(), EventId::new(), Key::generate());
+    let (anna, eve) = (account("anna", p), account("eve", p));
+    let mut e = device(&eve);
+    e.certificate = device(&anna).certificate; // Eve knows the key and Anna's public certificate.
+    let sealed = seal_content(&e, &key, ch, 1, id, &Content::text("I quit")).unwrap();
+    assert!(matches!(open_content(Suite(p), &key, ch, id, &sealed), Err(CryptoError::Signature)));
+}
+
+#[test]
+fn links_open_earlier_history_step_by_step() {
+    let ch = ChannelId::new();
+    let k: Vec<Key> = (0..4).map(|_| Key::generate()).collect();
+    let links: Vec<_> = (1..4).map(|e| EpochLinkPayload { epoch: e, sealed: seal_link(ch, e, &k[e as usize], &k[e as usize - 1]) }).collect();
+    let mut cur = k[3].clone();
+    for l in links.iter().rev() {
+        cur = open_link(ch, &cur, l).unwrap();
+    }
+    assert_eq!(cur, k[0]);
+    assert!(open_link(ch, &k[1], &links[2]).is_err());
+}
+
+#[test]
+fn state_survives_a_restart_even_with_a_change_in_flight() {
+    for p in PROFILES {
+        let ch = ChannelId::new();
+        let (anna, bob) = (account("anna", p), account("bob", p));
+        let (a, b) = (device(&anna), device(&bob));
+        a.create_group(ch).unwrap();
+        let add = a.change(ch, &[claim(&bob, &[&b])], never).unwrap();
+        let a = Device::import(&a.export().unwrap()).unwrap();
+        a.confirm(ch).unwrap();
+        let b = Device::import(&b.export().unwrap()).unwrap();
+        b.join(ch, add.welcome.as_ref().unwrap()).unwrap();
+        assert_eq!(a.epoch_key(ch).unwrap(), b.epoch_key(ch).unwrap());
+        assert!(Device::import(b"{}").is_err());
+    }
+}
+
+#[test]
+fn a_rejected_change_leaves_no_trace() {
+    let p = CryptoProfile::HybridPq;
+    let ch = ChannelId::new();
+    let (anna, bob) = (account("anna", p), account("bob", p));
+    let (a, b) = (device(&anna), device(&bob));
+    a.create_group(ch).unwrap();
+    let before = a.epoch_key(ch).unwrap();
+    a.change(ch, &[claim(&bob, &[&b])], never).unwrap();
+    a.abandon(ch).unwrap();
+    assert_eq!(a.epoch_key(ch).unwrap(), before);
+    assert_eq!(a.members(ch).unwrap().len(), 1);
+    a.change(ch, &[claim(&bob, &[&b])], never).unwrap();
+    a.confirm(ch).unwrap();
+}
+
+#[test]
+fn last_resort_package_can_be_used_twice() {
+    let p = CryptoProfile::HybridPq;
+    let (anna, bob) = (account("anna", p), account("bob", p));
+    let (a, b) = (device(&anna), device(&bob));
+    let kp = b.key_package(true).unwrap();
+    let keys = ClaimedKeys { user: bob.user.clone(), identity_key: bob.identity.public.clone().into(), devices: vec![ClaimedDevice { device: b.id(), key_package: kp }] };
+    for _ in 0..2 {
+        let ch = ChannelId::new();
+        a.create_group(ch).unwrap();
+        let add = a.change(ch, std::slice::from_ref(&keys), never).unwrap();
+        a.confirm(ch).unwrap();
+        b.join(ch, add.welcome.as_ref().unwrap()).unwrap();
+        assert_eq!(a.epoch_key(ch).unwrap(), b.epoch_key(ch).unwrap());
+    }
+}

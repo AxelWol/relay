@@ -1,0 +1,28 @@
+[package]
+name = "relay-federation"
+description = "Signed requests between Relay servers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+relay-proto.workspace = true
+relay-crypto = { path = "../relay-crypto", default-features = false }
+relay-store.workspace = true
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+sha2 = "0.11"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+base64.workspace = true
+chrono.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,39 @@
+[package]
+name = "relay-store"
+description = "PostgreSQL storage for Relay, used by the server and the admin tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+relay-proto.workspace = true
+relay-crypto = { path = "../relay-crypto", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+base64.workspace = true
+sha2 = "0.11"
+hmac = "0.13"
+tracing.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+
+tokio = { workspace = true, optional = true }
+
+[features]
+# Throw-away databases for tests.
+testing = ["dep:tokio"]
+
+[dev-dependencies]
+relay-store = { path = ".", features = ["testing"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

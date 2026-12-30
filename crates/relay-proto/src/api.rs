@@ -1,0 +1,387 @@
+//! Request and response bodies of the HTTP API.
+
+use crate::*;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Public facts about a server (`GET /.well-known/relay`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub server: String,
+    pub display_name: String,
+    pub protocol: u32,
+    pub crypto_profile: CryptoProfile,
+    /// ECDSA P-384 key that signs federation traffic.
+    pub federation_key: B64,
+    /// Whether people can register without an invitation.
+    pub open_registration: bool,
+    pub max_upload_bytes: u64,
+    pub imprint_url: Option<String>,
+    pub privacy_url: Option<String>,
+    /// Set when the organisation can recover accounts; clients must show this to the user.
+    pub org_recovery: Option<OrgRecoveryInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgRecoveryInfo {
+    pub public_key: B64,
+    pub threshold: u8,
+    pub shares: u8,
+}
+
+/// Argon2id settings used on the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KdfParams {
+    pub m_kib: u32,
+    pub t: u32,
+    pub p: u32,
+}
+impl Default for KdfParams {
+    /// RFC 9106, second recommended option (64 MiB, three passes).
+    fn default() -> Self {
+        Self { m_kib: 64 * 1024, t: 3, p: 1 }
+    }
+}
+impl KdfParams {
+    /// A malicious server must not be able to talk a client into weak settings.
+    pub fn acceptable(&self) -> bool {
+        self.m_kib >= 32 * 1024 && self.m_kib <= 1024 * 1024 && (2..=20).contains(&self.t) && (1..=4).contains(&self.p)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialKind {
+    Password,
+    Passkey,
+    RecoveryCode,
+}
+impl CredentialKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Passkey => "passkey",
+            Self::RecoveryCode => "recovery_code",
+        }
+    }
+}
+impl std::str::FromStr for CredentialKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "password" => Ok(Self::Password),
+            "passkey" => Ok(Self::Passkey),
+            "recovery_code" => Ok(Self::RecoveryCode),
+            _ => Err(format!("unknown credential kind '{s}'")),
+        }
+    }
+}
+
+/// One way to sign in. Each unlocks the same account key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialSetup {
+    pub kind: CredentialKind,
+    /// Human-readable name, or the WebAuthn credential id for passkeys.
+    pub label: String,
+    pub salt: B64,
+    pub kdf: KdfParams,
+    /// Proves knowledge of the secret to the server; useless for decryption.
+    pub auth_key: B64,
+    /// The account key, sealed with a key the server never sees.
+    pub sealed_account_key: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterRequest {
+    pub username: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub invite: Option<String>,
+    pub credentials: Vec<CredentialSetup>,
+    pub identity_key: B64,
+    /// Private identity key, sealed with the account key.
+    pub sealed_identity: B64,
+    #[serde(default)]
+    pub org_recovery: Option<B64>,
+    pub device: DeviceSetup,
+    #[serde(default)]
+    pub cookie: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSetup {
+    pub id: DeviceId,
+    pub name: String,
+    pub certificate: DeviceCertificate,
+}
+
+/// Statement by the account's identity key that a device belongs to the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceCertificate {
+    pub user: UserAddr,
+    pub device: DeviceId,
+    pub device_key: B64,
+    pub identity_key: B64,
+    pub signature: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreloginRequest {
+    pub username: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreloginResponse {
+    pub credentials: Vec<PreloginCredential>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreloginCredential {
+    pub kind: CredentialKind,
+    pub label: String,
+    pub salt: B64,
+    pub kdf: KdfParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub kind: CredentialKind,
+    pub auth_key: B64,
+    #[serde(default)]
+    pub totp: Option<String>,
+    pub device_name: String,
+    /// Browsers ask for an HttpOnly cookie instead of a readable token.
+    #[serde(default)]
+    pub cookie: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionResponse {
+    pub user: UserInfo,
+    /// Bearer token; absent when a cookie was requested.
+    pub token: Option<String>,
+    pub sealed_account_key: B64,
+    pub sealed_identity: B64,
+    pub identity_key: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub current: bool,
+}
+
+/// Fresh single-use keys that let others add this device to a channel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyPackageUpload {
+    pub packages: Vec<B64>,
+    /// Reusable fallback for when the single-use ones run out.
+    pub last_resort: Option<B64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimedKeys {
+    pub user: UserAddr,
+    pub identity_key: B64,
+    pub devices: Vec<ClaimedDevice>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimedDevice {
+    pub device: DeviceId,
+    pub key_package: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateTeam {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateChannel {
+    pub team: Option<TeamId>,
+    pub kind: ChannelKind,
+    pub name: String,
+    #[serde(default)]
+    pub topic: String,
+    pub visibility: Visibility,
+    pub level: SecurityLevel,
+    #[serde(default)]
+    pub federated: bool,
+    /// The other person or people of a direct conversation.
+    #[serde(default)]
+    pub members: Vec<UserAddr>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateChannel {
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub archived: Option<bool>,
+    /// `Some(None)` keeps messages forever.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
+    pub retention_days: Option<Option<u32>>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(v: &Option<Option<u32>>, s: S) -> Result<S::Ok, S::Error> {
+        v.as_ref().and_then(|x| x.as_ref()).serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>, D::Error> {
+        Option::<u32>::deserialize(d).map(Some)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberChange {
+    pub user: UserAddr,
+    /// `None` removes the person.
+    pub role: Option<Role>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SendEvent {
+    Message { id: EventId, content: Content },
+    Encrypted {
+        id: EventId,
+        #[serde(flatten)]
+        payload: EncryptedPayload,
+        /// Files that belong to the message, so that deleting it deletes them too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blobs: Vec<BlobId>,
+    },
+    EpochLink { id: EventId, #[serde(flatten)] payload: EpochLinkPayload },
+}
+impl SendEvent {
+    pub fn id(&self) -> EventId {
+        match self {
+            Self::Message { id, .. } | Self::Encrypted { id, .. } | Self::EpochLink { id, .. } => *id,
+        }
+    }
+}
+
+/// A new encryption epoch, applied together with the membership change it implements.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostCommit {
+    /// Epoch the commit builds on; `None` sets up encryption for a new channel.
+    pub base_epoch: Option<u64>,
+    #[serde(flatten)]
+    pub payload: CommitPayload,
+    /// Public state that lets a member's further devices join on their own.
+    pub group_info: B64,
+    #[serde(default)]
+    pub link: Option<B64>,
+    #[serde(default)]
+    pub members: Vec<MemberChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupInfoResponse {
+    pub epoch: u64,
+    pub group_info: B64,
+}
+
+/// An epoch key sealed for the user's own other devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultEntry {
+    pub channel: ChannelId,
+    pub epoch: u64,
+    pub sealed: B64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncResponse {
+    /// Pass back as `since`. The server answers as soon as anything differs.
+    pub cursor: String,
+    pub channels: Vec<ChannelState>,
+    pub typing: Vec<Typing>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelState {
+    pub id: ChannelId,
+    pub last_seq: i64,
+    /// Newest event that carries content; compare with `read_seq` to find unread channels.
+    pub message_seq: i64,
+    pub read_seq: i64,
+    /// Grows with every change of settings or membership.
+    pub version: i64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Typing {
+    pub channel: ChannelId,
+    pub user: UserAddr,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub event: Event,
+    pub channel_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Report {
+    pub channel: ChannelId,
+    pub event: EventId,
+    pub reason: String,
+    /// Decrypted text, only if the reporting person chose to include it.
+    pub excerpt: Option<String>,
+}
+
+/// Every error answer has this shape. `code` is stable; `message` is for people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadRequest,
+    Unauthorized,
+    TotpRequired,
+    Forbidden,
+    NotFound,
+    Conflict,
+    /// The encryption epoch moved on; sync and try again.
+    StaleEpoch,
+    TooLarge,
+    RateLimited,
+    PeerUnavailable,
+    Internal,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weak_kdf_parameters_are_refused() {
+        assert!(KdfParams::default().acceptable());
+        assert!(!KdfParams { m_kib: 8, t: 1, p: 1 }.acceptable());
+        assert!(!KdfParams { m_kib: u32::MAX, t: 3, p: 1 }.acceptable());
+    }
+
+    #[test]
+    fn retention_distinguishes_unchanged_from_forever() {
+        let unchanged: UpdateChannel = serde_json::from_str("{}").unwrap();
+        let forever: UpdateChannel = serde_json::from_str(r#"{"retention_days":null}"#).unwrap();
+        let days: UpdateChannel = serde_json::from_str(r#"{"retention_days":30}"#).unwrap();
+        assert_eq!((unchanged.retention_days, forever.retention_days, days.retention_days), (None, Some(None), Some(Some(30))));
+        assert_eq!(serde_json::to_value(&forever).unwrap()["retention_days"], serde_json::Value::Null);
+        assert!(serde_json::to_value(&unchanged).unwrap().get("retention_days").is_none());
+    }
+
+    #[test]
+    fn send_event_wire_format_is_stable() {
+        let id = EventId::new();
+        let e = SendEvent::Encrypted { id, payload: EncryptedPayload { epoch: 7, ciphertext: B64(vec![1]) }, blobs: vec![] };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!((v["kind"].as_str(), v["epoch"].as_u64(), v["ciphertext"].as_str()), (Some("encrypted"), Some(7), Some("AQ")));
+        assert_eq!(serde_json::from_value::<SendEvent>(v).unwrap(), e);
+    }
+}

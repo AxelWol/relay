@@ -1,0 +1,193 @@
+//! Connections to other Relay servers.
+//!
+//! One server, the hub, orders each channel. The others keep a full copy, so their people can read
+//! everything even while the hub is unreachable.
+
+use crate::*;
+use chrono::{DateTime, Utc};
+use relay_proto::*;
+use sqlx::{Row, postgres::PgRow};
+use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct Peer {
+    pub server: String,
+    pub url: String,
+    pub public_key: Vec<u8>,
+    pub enabled: bool,
+    pub last_ok: Option<DateTime<Utc>>,
+    pub last_error: Option<String>,
+}
+fn peer_row(r: &PgRow) -> Result<Peer> {
+    Ok(Peer { server: r.try_get("server")?, url: r.try_get("url")?, public_key: r.try_get("public_key")?, enabled: r.try_get("enabled")?, last_ok: r.try_get("last_ok")?, last_error: r.try_get("last_error")? })
+}
+
+/// New state of one channel for another server.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Push {
+    pub channel: ChannelInfo,
+    pub version: i64,
+    pub events: Vec<Event>,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PushAnswer {
+    /// Highest position the receiver has; the hub continues from here.
+    pub have_seq: i64,
+}
+
+impl Store {
+    pub async fn add_peer(&self, server: &str, url: &str, key: &[u8]) -> Result<()> {
+        if !valid_server_name(server) || server == self.server || key.len() != 49 {
+            return Err(StoreError::invalid("invalid server name or key"));
+        }
+        sqlx::query("INSERT INTO peers (server,url,public_key) VALUES ($1,$2,$3) ON CONFLICT (server) DO UPDATE SET url = EXCLUDED.url, public_key = EXCLUDED.public_key, enabled = true, last_error = NULL")
+            .bind(server).bind(url.trim_end_matches('/')).bind(key).execute(&self.pool).await?;
+        Ok(())
+    }
+    pub async fn peers(&self) -> Result<Vec<Peer>> {
+        sqlx::query("SELECT * FROM peers ORDER BY server").fetch_all(&self.pool).await?.iter().map(peer_row).collect()
+    }
+    pub async fn peer(&self, server: &str) -> Result<Peer> {
+        let r = sqlx::query("SELECT * FROM peers WHERE server = $1 AND enabled").bind(server).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
+        peer_row(&r)
+    }
+    pub async fn set_peer_enabled(&self, server: &str, on: bool) -> Result<()> {
+        let n = sqlx::query("UPDATE peers SET enabled = $2 WHERE server = $1").bind(server).bind(on).execute(&self.pool).await?.rows_affected();
+        if n == 0 { Err(StoreError::NotFound) } else { Ok(()) }
+    }
+    pub async fn peer_result(&self, server: &str, error: Option<&str>) -> Result<()> {
+        sqlx::query("UPDATE peers SET last_ok = CASE WHEN $2::text IS NULL THEN now() ELSE last_ok END, last_error = $2 WHERE server = $1").bind(server).bind(error).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Whether another server takes part in a channel.
+    pub async fn server_in_channel(&self, channel: ChannelId, server: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE channel_id = $1 AND server = $2 AND federated)").bind(channel.0).bind(server).fetch_one(&self.pool).await?)
+    }
+
+    /// Channels with news for another server, including those it was just removed from.
+    pub async fn pushes(&self, server: &str) -> Result<Vec<Push>> {
+        let rows = sqlx::query("SELECT c.id, c.version, coalesce(p.seq, 0) AS seq FROM channels c LEFT JOIN peer_cursors p ON p.channel_id = c.id AND p.server = $1
+             WHERE c.hub = $2 AND c.federated AND (p.channel_id IS NOT NULL OR EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.server = $1))
+               AND (p.channel_id IS NULL OR c.last_seq > p.seq OR c.version > p.version) LIMIT 50")
+            .bind(server).bind(&self.server).fetch_all(&self.pool).await?;
+        let mut out = vec![];
+        for r in rows {
+            let id = ChannelId(r.try_get("id")?);
+            let channel = self.channel(id).await?;
+            let present = channel.members.iter().any(|m| m.user.server() == server);
+            // Somebody who left gets the new member list, but no further messages.
+            let events = if present { self.events(id, r.try_get("seq")?, None, 200).await? } else { vec![] };
+            out.push(Push { channel, version: r.try_get("version")?, events });
+        }
+        Ok(out)
+    }
+    pub async fn pushed(&self, server: &str, p: &Push, have_seq: i64) -> Result<()> {
+        let present = p.channel.members.iter().any(|m| m.user.server() == server);
+        if present {
+            sqlx::query("INSERT INTO peer_cursors (server,channel_id,seq,version) VALUES ($1,$2,$3,$4) ON CONFLICT (server,channel_id) DO UPDATE SET seq = EXCLUDED.seq, version = EXCLUDED.version")
+                .bind(server).bind(p.channel.id.0).bind(have_seq).bind(p.version).execute(&self.pool).await?;
+        } else {
+            sqlx::query("DELETE FROM peer_cursors WHERE server = $1 AND channel_id = $2").bind(server).bind(p.channel.id.0).execute(&self.pool).await?;
+        }
+        Ok(())
+    }
+
+    /// Stores what a hub sent about one of its channels.
+    pub async fn mirror(&self, from: &str, p: &Push) -> Result<PushAnswer> {
+        let ch = &p.channel;
+        policy::validate_channel(ch.kind, None, ch.visibility, ch.level, ch.federated).map_err(StoreError::invalid)?;
+        if ch.hub != from || !ch.federated || ch.hub == self.server || ch.members.len() > 10_000 {
+            return Err(StoreError::Forbidden("a server can only publish its own shared channels"));
+        }
+        let mut tx = self.pool.begin().await?;
+        let known = sqlx::query("SELECT hub, level, last_seq FROM channels WHERE id = $1 FOR UPDATE").bind(ch.id.0).fetch_optional(&mut *tx).await?;
+        let mut have: i64 = 0;
+        if let Some(k) = &known {
+            if k.try_get::<&str, _>("hub")? != from {
+                return Err(StoreError::Forbidden("this channel belongs to another server"));
+            }
+            // Otherwise a hub could quietly turn an encrypted channel into a readable one.
+            if k.try_get::<&str, _>("level")? != ch.level.as_str() {
+                return Err(StoreError::Forbidden("the security level of a channel never changes"));
+            }
+            have = k.try_get("last_seq")?;
+        } else {
+            sqlx::query("INSERT INTO channels (id,hub,kind,name,topic,visibility,level,federated,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8,$9)")
+                .bind(ch.id.0).bind(from).bind(ch.kind.as_str()).bind(clean_name(&ch.name).unwrap_or_default()).bind(ch.topic.chars().take(500).collect::<String>())
+                .bind(ch.visibility.as_str()).bind(ch.level.as_str()).bind(ch.created_by.to_string()).bind(ch.created_at).execute(&mut *tx).await?;
+        }
+        for e in &p.events {
+            if e.channel != ch.id || (ch.level.is_e2ee() && e.kind == EventKind::Message) {
+                return Err(StoreError::invalid("event does not belong into this channel"));
+            }
+            if e.seq <= have {
+                continue;
+            }
+            if e.seq != have + 1 {
+                break; // The answer tells the hub where to continue.
+            }
+            let text = match serde_json::from_value::<Content>(e.payload.clone()) {
+                Ok(Content::Text { body, .. }) if e.kind == EventKind::Message => Some(body),
+                _ => None,
+            };
+            insert_event(&mut tx, e, text.as_deref()).await?;
+            if e.kind == EventKind::Deleted && let Some(t) = e.payload.get("target").and_then(|t| t.as_str()).and_then(|t| t.parse().ok()) {
+                erase_event(&mut tx, ch.id, t).await?;
+            }
+            have = e.seq;
+        }
+        sqlx::query("UPDATE channels SET name = $2, topic = $3, archived = $4, retention_days = $5, epoch = $6, last_seq = $7,
+                message_seq = coalesce((SELECT max(seq) FROM events WHERE channel_id = $1 AND kind IN ('message','encrypted')), 0) WHERE id = $1")
+            .bind(ch.id.0).bind(clean_name(&ch.name).unwrap_or_default()).bind(ch.topic.chars().take(500).collect::<String>()).bind(ch.archived)
+            .bind(ch.retention_days.map(|d| d as i32)).bind(ch.epoch.map(|e| e as i64)).bind(have).execute(&mut *tx).await?;
+
+        let mut keep = vec![];
+        for m in &ch.members {
+            if let Some(name) = self.local(&m.user) {
+                let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE username = $1 AND NOT erased)").bind(name).fetch_one(&mut *tx).await?;
+                if !exists {
+                    continue;
+                }
+            }
+            keep.push(m.user.to_string());
+            sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,bot,guest) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (channel_id,member) DO UPDATE SET display_name = EXCLUDED.display_name, role = EXCLUDED.role, bot = EXCLUDED.bot, guest = EXCLUDED.guest")
+                .bind(ch.id.0).bind(m.user.to_string()).bind(m.user.server()).bind(clean_name(&m.display_name).unwrap_or_else(|| m.user.name().into())).bind(m.role.as_str()).bind(m.bot).bind(m.guest).execute(&mut *tx).await?;
+        }
+        sqlx::query("DELETE FROM channel_members WHERE channel_id = $1 AND NOT member = ANY($2)").bind(ch.id.0).bind(&keep).execute(&mut *tx).await?;
+        bump(&mut tx, ch.id).await?;
+        tx.commit().await?;
+        Ok(PushAnswer { have_seq: have })
+    }
+
+    pub async fn servers_of(&self, channel: ChannelId) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("SELECT DISTINCT server FROM channel_members WHERE channel_id = $1").bind(channel.0).fetch_all(&self.pool).await?)
+    }
+    #[doc(hidden)]
+    pub async fn raw_user_id(&self, username: &str) -> Result<Uuid> {
+        Ok(self.user(username).await?.id)
+    }
+}
+
+impl Store {
+    /// Files of a message that another server has accepted belong to that message from now on.
+    pub async fn attach_blobs(&self, channel: ChannelId, event: EventId, a: &Actor, blobs: &[BlobId]) -> Result<()> {
+        let mut c = self.pool.acquire().await?;
+        crate::channels::link_blobs(&mut c, channel, event, a, blobs.iter().copied()).await
+    }
+    /// Name and labels of somebody on another server, as that server states them.
+    pub async fn set_remote_profile(&self, channel: ChannelId, u: &UserInfo) -> Result<()> {
+        if self.local(&u.user).is_some() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        let n = sqlx::query("UPDATE channel_members SET display_name = $3, bot = $4, guest = $5 WHERE channel_id = $1 AND member = $2")
+            .bind(channel.0).bind(u.user.to_string()).bind(clean_name(&u.display_name).unwrap_or_else(|| u.user.name().into()))
+            .bind(u.role == ServerRole::Bot).bind(u.role == ServerRole::Guest).execute(&mut *tx).await?.rows_affected();
+        if n > 0 {
+            bump(&mut tx, channel).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}

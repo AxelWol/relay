@@ -1,0 +1,217 @@
+use crate::*;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+macro_rules! text_enum {
+    ($($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $var:ident = $s:literal),+ $(,)? })+) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($(#[$vdoc])* $var),+ }
+        impl $name {
+            pub const ALL: &'static [Self] = &[$(Self::$var),+];
+            pub fn as_str(self) -> &'static str { match self { $(Self::$var => $s),+ } }
+        }
+        impl std::str::FromStr for $name {
+            type Err = String;
+            fn from_str(s: &str) -> Result<Self, String> {
+                match s { $($s => Ok(Self::$var),)+
+                    _ => Err(format!("'{s}' is not one of: {}", [$($s),+].join(", "))) }
+            }
+        }
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.as_str()) }
+        }
+    )+};
+}
+
+text_enum! {
+    /// Role on the whole server. Ordered from least to most powerful.
+    ServerRole {
+        /// Outside person: sees only channels they were explicitly added to.
+        Guest = "guest",
+        /// Automated account. Always labelled as such in every client.
+        Bot = "bot",
+        Member = "member",
+        Admin = "admin",
+    }
+    /// Role within a team or channel. Ordered from least to most powerful.
+    Role { Reader = "reader", Member = "member", Admin = "admin" }
+    ChannelKind { Channel = "channel", Direct = "direct" }
+    /// Who can find and join a channel.
+    Visibility {
+        /// Only people who were added.
+        Private = "private",
+        /// Every member of the team can find and join.
+        Team = "team",
+        /// Everybody on the server except guests can find and join.
+        Public = "public",
+    }
+    /// How messages are protected. Ordered from weakest to strongest.
+    SecurityLevel {
+        /// Encrypted in transit; the server can read it. Allows server search, plugins, webhooks.
+        Open = "open",
+        /// End-to-end encrypted. The server stores only ciphertext. New members can read earlier messages.
+        Protected = "protected",
+        /// End-to-end encrypted, no guests, bots or federation; new members cannot read earlier messages.
+        Confidential = "confidential",
+    }
+    EventKind {
+        /// Readable content (open channels only).
+        Message = "message",
+        /// End-to-end encrypted content.
+        Encrypted = "encrypted",
+        /// Change of the encryption group.
+        Commit = "commit",
+        /// Lets members of an epoch read the epoch before it.
+        EpochLink = "epoch_link",
+        /// Membership change.
+        Membership = "membership",
+        /// Name, topic or other settings changed.
+        ChannelUpdate = "channel_update",
+        /// Content that was removed; the original payload is gone from the server.
+        Deleted = "deleted",
+    }
+}
+
+impl SecurityLevel {
+    pub fn is_e2ee(self) -> bool {
+        self != Self::Open
+    }
+}
+
+/// Which algorithms protect encrypted channels on a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum CryptoProfile {
+    /// ML-KEM-768 + X25519 (X-Wing), AES-256-GCM, SHA-384, Ed25519.
+    #[default]
+    #[serde(rename = "hybrid-pq")]
+    HybridPq,
+    /// ECDH P-384, AES-256-GCM, SHA-384, ECDSA P-384: BSI TR-02102-1 (2026-01), Table C.1.
+    #[serde(rename = "bsi-c1")]
+    BsiC1,
+}
+impl CryptoProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HybridPq => "hybrid-pq",
+            Self::BsiC1 => "bsi-c1",
+        }
+    }
+}
+impl std::str::FromStr for CryptoProfile {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "hybrid-pq" => Ok(Self::HybridPq),
+            "bsi-c1" => Ok(Self::BsiC1),
+            _ => Err(format!("'{s}' is not one of: hybrid-pq, bsi-c1")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserInfo {
+    pub user: UserAddr,
+    pub display_name: String,
+    pub role: ServerRole,
+    #[serde(default)]
+    pub deactivated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamInfo {
+    pub id: TeamId,
+    pub name: String,
+    pub description: String,
+    pub my_role: Option<Role>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub user: UserAddr,
+    pub display_name: String,
+    pub role: Role,
+    #[serde(default)]
+    pub bot: bool,
+    #[serde(default)]
+    pub guest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelInfo {
+    pub id: ChannelId,
+    /// Server that orders this channel's events.
+    pub hub: String,
+    pub team: Option<TeamId>,
+    pub kind: ChannelKind,
+    pub name: String,
+    pub topic: String,
+    pub visibility: Visibility,
+    pub level: SecurityLevel,
+    pub federated: bool,
+    pub created_by: UserAddr,
+    pub created_at: DateTime<Utc>,
+    /// Days until messages are erased; `None` keeps them until someone deletes them.
+    pub retention_days: Option<u32>,
+    pub archived: bool,
+    pub last_seq: i64,
+    /// Current encryption epoch; `None` until the creator set up encryption.
+    pub epoch: Option<u64>,
+    #[serde(default)]
+    pub members: Vec<Member>,
+}
+
+impl ChannelInfo {
+    pub fn role_of(&self, user: &UserAddr) -> Option<Role> {
+        self.members.iter().find(|m| &m.user == user).map(|m| m.role)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: EventId,
+    pub channel: ChannelId,
+    /// Position in the channel; strictly increasing without gaps.
+    pub seq: i64,
+    pub kind: EventKind,
+    pub sender: UserAddr,
+    pub device: Option<DeviceId>,
+    pub at: DateTime<Utc>,
+    pub payload: serde_json::Value,
+}
+
+/// Payload of [`EventKind::Encrypted`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncryptedPayload {
+    pub epoch: u64,
+    pub ciphertext: B64,
+}
+
+/// Payload of [`EventKind::Commit`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitPayload {
+    /// Epoch that this commit creates.
+    pub epoch: u64,
+    pub commit: B64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<B64>,
+    /// Devices the welcome message is for.
+    #[serde(default)]
+    pub welcome_for: Vec<DeviceId>,
+}
+
+/// Payload of [`EventKind::EpochLink`]: the key of `epoch - 1`, sealed with the key of `epoch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpochLinkPayload {
+    pub epoch: u64,
+    pub sealed: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MembershipPayload {
+    Added { user: UserAddr, role: Role },
+    Removed { user: UserAddr },
+    Role { user: UserAddr, role: Role },
+}

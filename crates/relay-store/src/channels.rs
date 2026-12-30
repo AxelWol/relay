@@ -1,0 +1,472 @@
+use crate::*;
+use chrono::Utc;
+use relay_proto::{policy::{Action, allowed, may_be_member, may_create_channel, validate_channel}, *};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row, postgres::PgRow, types::Json};
+use uuid::Uuid;
+
+/// Who is acting. For people from other servers, their server vouches for them.
+#[derive(Debug, Clone)]
+pub struct Actor {
+    pub addr: UserAddr,
+    pub role: ServerRole,
+    pub device: Option<DeviceId>,
+}
+
+/// Marks a channel as changed so clients and other servers fetch it again.
+pub(crate) async fn bump(c: &mut PgConnection, id: ChannelId) -> Result<()> {
+    sqlx::query("UPDATE channels SET version = version + 1 WHERE id = $1").bind(id.0).execute(&mut *c).await?;
+    // The star tells listeners that somebody may have gained or lost access.
+    sqlx::query("SELECT pg_notify($1, $2)").bind(NOTIFY).bind(format!("*{id}")).execute(c).await?;
+    Ok(())
+}
+pub(crate) async fn notify(c: &mut PgConnection, id: ChannelId) -> Result<()> {
+    sqlx::query("SELECT pg_notify($1, $2)").bind(NOTIFY).bind(id.to_string()).execute(c).await?;
+    Ok(())
+}
+
+fn channel_row(r: &PgRow) -> Result<ChannelInfo> {
+    Ok(ChannelInfo {
+        id: ChannelId(r.try_get("id")?),
+        hub: r.try_get("hub")?,
+        team: r.try_get::<Option<Uuid>, _>("team_id")?.map(TeamId),
+        kind: parse(r.try_get("kind")?)?,
+        name: r.try_get("name")?,
+        topic: r.try_get("topic")?,
+        visibility: parse(r.try_get("visibility")?)?,
+        level: parse(r.try_get("level")?)?,
+        federated: r.try_get("federated")?,
+        created_by: parse(r.try_get("created_by")?)?,
+        created_at: r.try_get("created_at")?,
+        retention_days: r.try_get::<Option<i32>, _>("retention_days")?.map(|d| d as u32),
+        archived: r.try_get("archived")?,
+        last_seq: r.try_get("last_seq")?,
+        epoch: r.try_get::<Option<i64>, _>("epoch")?.map(|e| e as u64),
+        members: vec![],
+    })
+}
+pub(crate) fn event_row(r: &PgRow) -> Result<Event> {
+    Ok(Event {
+        id: EventId(r.try_get("id")?),
+        channel: ChannelId(r.try_get("channel_id")?),
+        seq: r.try_get("seq")?,
+        kind: parse(r.try_get("kind")?)?,
+        sender: parse(r.try_get("sender")?)?,
+        device: r.try_get::<Option<Uuid>, _>("device_id")?.map(DeviceId),
+        at: r.try_get("at")?,
+        payload: r.try_get("payload")?,
+    })
+}
+
+async fn load(c: &mut PgConnection, id: ChannelId, lock: bool) -> Result<ChannelInfo> {
+    let q = if lock { "SELECT * FROM channels WHERE id = $1 FOR UPDATE" } else { "SELECT * FROM channels WHERE id = $1" };
+    let r = sqlx::query(q).bind(id.0).fetch_optional(&mut *c).await?.ok_or(StoreError::NotFound)?;
+    let mut ch = channel_row(&r)?;
+    ch.members = sqlx::query("SELECT member,display_name,role,bot,guest FROM channel_members WHERE channel_id = $1 ORDER BY member").bind(id.0)
+        .fetch_all(c).await?.iter().map(|r| Ok(Member {
+            user: parse(r.try_get("member")?)?, display_name: r.try_get("display_name")?, role: parse(r.try_get("role")?)?,
+            bot: r.try_get("bot")?, guest: r.try_get("guest")?,
+        })).collect::<Result<_>>()?;
+    Ok(ch)
+}
+
+impl Store {
+    /// Loads a channel somebody may read. Everything else looks like it does not exist.
+    pub async fn channel_for(&self, id: ChannelId, a: &Actor) -> Result<ChannelInfo> {
+        let mut c = self.pool.acquire().await?;
+        let ch = load(&mut c, id, false).await?;
+        let role = ch.role_of(&a.addr);
+        // "Public" means everybody on the server that manages the channel, not on every connected one.
+        let foreign = ch.hub != self.server && role.is_none();
+        if !foreign && allowed(&ch, a.role, role, Action::Read) { Ok(ch) } else { Err(StoreError::NotFound) }
+    }
+    /// Loads a channel without checking who asks. For internal use.
+    pub async fn channel(&self, id: ChannelId) -> Result<ChannelInfo> {
+        load(&mut *self.pool.acquire().await?, id, false).await
+    }
+
+    async fn locked(&self, c: &mut PgConnection, id: ChannelId, a: &Actor, action: Action) -> Result<ChannelInfo> {
+        let ch = load(c, id, true).await?;
+        let role = ch.role_of(&a.addr);
+        if !allowed(&ch, a.role, role, Action::Read) {
+            return Err(StoreError::NotFound);
+        }
+        if !allowed(&ch, a.role, role, action) {
+            return Err(StoreError::Forbidden("you do not have permission to do this in this channel"));
+        }
+        if ch.hub != self.server {
+            return Err(StoreError::invalid("this channel is managed by another server"));
+        }
+        Ok(ch)
+    }
+
+    pub async fn create_channel(&self, r: &CreateChannel, a: &Actor) -> Result<ChannelInfo> {
+        if !may_create_channel(a.role) {
+            return Err(StoreError::Forbidden("guests and bots cannot create channels"));
+        }
+        validate_channel(r.kind, r.team, r.visibility, r.level, r.federated).map_err(StoreError::invalid)?;
+        let name = clean_name(&r.name).or_else(|| (r.kind == ChannelKind::Direct).then(String::new)).ok_or_else(|| StoreError::invalid("a channel needs a name"))?;
+        let mut tx = self.pool.begin().await?;
+        if let Some(t) = r.team {
+            let role: Option<String> = sqlx::query_scalar("SELECT m.role FROM team_members m JOIN users u ON u.id = m.user_id WHERE team_id = $1 AND username = $2")
+                .bind(t.0).bind(a.addr.name()).fetch_optional(&mut *tx).await?;
+            if role.is_none_or(|r| r == "reader") {
+                return Err(StoreError::Forbidden("you are not a member of this team"));
+            }
+        }
+        let id = ChannelId::new();
+        sqlx::query("INSERT INTO channels (id,hub,team_id,kind,name,topic,visibility,level,federated,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            .bind(id.0).bind(&self.server).bind(r.team.map(|t| t.0)).bind(r.kind.as_str()).bind(name).bind(r.topic.chars().take(500).collect::<String>())
+            .bind(r.visibility.as_str()).bind(r.level.as_str()).bind(r.federated).bind(a.addr.to_string()).execute(&mut *tx).await?;
+        let role = if r.kind == ChannelKind::Direct { Role::Member } else { Role::Admin };
+        self.upsert_member(&mut tx, id, &a.addr, role).await?;
+        let ch = load(&mut tx, id, false).await?;
+        for m in r.members.iter().filter(|m| **m != a.addr) {
+            self.check_new_member(&mut tx, &ch, m).await?;
+            self.upsert_member(&mut tx, id, m, Role::Member).await?;
+        }
+        bump(&mut tx, id).await?;
+        let ch = load(&mut tx, id, false).await?;
+        if ch.kind == ChannelKind::Direct && !(2..=10).contains(&ch.members.len()) {
+            return Err(StoreError::invalid("a direct conversation has 2 to 10 people"));
+        }
+        tx.commit().await?;
+        Ok(ch)
+    }
+
+    async fn role_on_server(&self, c: &mut PgConnection, u: &UserAddr) -> Result<ServerRole> {
+        match self.local(u) {
+            Some(name) => {
+                let r: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE username = $1 AND NOT deactivated AND NOT erased").bind(name).fetch_optional(c).await?;
+                parse(&r.ok_or(StoreError::NotFound)?)
+            }
+            None => {
+                let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM peers WHERE server = $1 AND enabled)").bind(u.server()).fetch_one(c).await?;
+                if known { Ok(ServerRole::Member) } else { Err(StoreError::invalid(format!("this server is not connected with {}", u.server()))) }
+            }
+        }
+    }
+    async fn check_new_member(&self, c: &mut PgConnection, ch: &ChannelInfo, u: &UserAddr) -> Result<()> {
+        let role = self.role_on_server(c, u).await?;
+        may_be_member(ch, u, role).map_err(StoreError::Forbidden)
+    }
+    async fn upsert_member(&self, c: &mut PgConnection, id: ChannelId, u: &UserAddr, role: Role) -> Result<()> {
+        let (name, srole) = match self.local(u) {
+            Some(n) => {
+                let r = sqlx::query("SELECT display_name, role FROM users WHERE username = $1").bind(n).fetch_one(&mut *c).await?;
+                (r.try_get::<String, _>("display_name")?, r.try_get::<String, _>("role")?)
+            }
+            None => (u.name().to_owned(), "member".into()),
+        };
+        sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,bot,guest,read_seq) VALUES ($1,$2,$3,$4,$5,$6,$7,(SELECT last_seq FROM channels WHERE id = $1))
+             ON CONFLICT (channel_id,member) DO UPDATE SET role = EXCLUDED.role")
+            .bind(id.0).bind(u.to_string()).bind(u.server()).bind(name).bind(role.as_str()).bind(srole == "bot").bind(srole == "guest").execute(c).await?;
+        Ok(())
+    }
+
+    async fn append(&self, c: &mut PgConnection, ch: &ChannelInfo, a: &Actor, id: EventId, kind: EventKind, payload: Value, search: Option<&str>) -> Result<Event> {
+        let content = matches!(kind, EventKind::Message | EventKind::Encrypted);
+        let seq: i64 = sqlx::query_scalar("UPDATE channels SET last_seq = last_seq + 1, message_seq = CASE WHEN $2 THEN last_seq + 1 ELSE message_seq END WHERE id = $1 RETURNING last_seq")
+            .bind(ch.id.0).bind(content).fetch_one(&mut *c).await?;
+        // PostgreSQL stores microseconds; use the same value everywhere.
+        let at = chrono::DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap_or_default();
+        let e = Event { id, channel: ch.id, seq, kind, sender: a.addr.clone(), device: a.device, at, payload };
+        insert_event(c, &e, search).await?;
+        if content {
+            sqlx::query("UPDATE channel_members SET read_seq = $3 WHERE channel_id = $1 AND member = $2").bind(ch.id.0).bind(a.addr.to_string()).bind(seq).execute(&mut *c).await?;
+        }
+        notify(c, ch.id).await?;
+        Ok(e)
+    }
+
+    pub async fn send(&self, channel: ChannelId, ev: &SendEvent, a: &Actor) -> Result<Event> {
+        let mut tx = self.pool.begin().await?;
+        let action = if matches!(ev, SendEvent::EpochLink { .. }) { Action::Commit } else { Action::Post };
+        let ch = self.locked(&mut tx, channel, a, action).await?;
+        // Sending the same event twice (after a lost answer) must not duplicate it.
+        if let Some(r) = sqlx::query("SELECT * FROM events WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(ev.id().0).fetch_optional(&mut *tx).await? {
+            let e = event_row(&r)?;
+            return if e.sender == a.addr { Ok(e) } else { Err(StoreError::Conflict("this id is already used".into())) };
+        }
+        let e = match ev {
+            SendEvent::Message { id, content } => {
+                if ch.level.is_e2ee() {
+                    return Err(StoreError::invalid("this channel only accepts encrypted messages"));
+                }
+                content.validate().map_err(StoreError::invalid)?;
+                let search = match content {
+                    Content::Text { body, attachments, .. } => Some(std::iter::once(body.as_str()).chain(attachments.iter().map(|a| a.name.as_str())).collect::<Vec<_>>().join(" ")),
+                    Content::Edit { target, body } => {
+                        let n = sqlx::query("UPDATE events SET search = to_tsvector('simple', $4) WHERE channel_id = $1 AND id = $2 AND sender = $3 AND kind = 'message'")
+                            .bind(channel.0).bind(target.0).bind(a.addr.to_string()).bind(body).execute(&mut *tx).await?.rows_affected();
+                        if n == 0 {
+                            return Err(StoreError::Forbidden("only your own messages can be edited"));
+                        }
+                        None
+                    }
+                    Content::Reaction { .. } => None,
+                    Content::Invite { .. } => return Err(StoreError::invalid("not needed in open channels")),
+                };
+                let e = self.append(&mut tx, &ch, a, *id, EventKind::Message, serde_json::to_value(content)?, search.as_deref()).await?;
+                if let Content::Text { attachments, .. } = content {
+                    link_blobs(&mut tx, channel, *id, a, attachments.iter().map(|a| a.blob)).await?;
+                }
+                e
+            }
+            SendEvent::Encrypted { id, payload, blobs } => {
+                if !ch.level.is_e2ee() {
+                    return Err(StoreError::invalid("this channel is not encrypted"));
+                }
+                // Refusing old epochs guarantees that people who left cannot read new messages.
+                if ch.epoch != Some(payload.epoch) {
+                    return Err(StoreError::StaleEpoch(ch.epoch));
+                }
+                if payload.ciphertext.0.len() > MAX_EVENT_BYTES || blobs.len() > 20 {
+                    return Err(StoreError::invalid("message is too long"));
+                }
+                let e = self.append(&mut tx, &ch, a, *id, EventKind::Encrypted, serde_json::to_value(payload)?, None).await?;
+                link_blobs(&mut tx, channel, *id, a, blobs.iter().copied()).await?;
+                e
+            }
+            SendEvent::EpochLink { id, payload } => {
+                if ch.epoch.is_none_or(|e| payload.epoch > e) || payload.epoch == 0 || payload.sealed.0.len() > 256 {
+                    return Err(StoreError::invalid("invalid history link"));
+                }
+                self.append(&mut tx, &ch, a, *id, EventKind::EpochLink, serde_json::to_value(payload)?, None).await?
+            }
+        };
+        tx.commit().await?;
+        Ok(e)
+    }
+
+    /// Advances the encryption group. Exactly one of several simultaneous attempts wins; the
+    /// others get [`StoreError::StaleEpoch`] and retry.
+    pub async fn commit(&self, channel: ChannelId, p: &PostCommit, a: &Actor) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let ch = self.locked(&mut tx, channel, a, Action::Commit).await?;
+        if ch.epoch != p.base_epoch {
+            return Err(StoreError::StaleEpoch(ch.epoch));
+        }
+        if p.group_info.0.len() > 8 * 1024 * 1024 || p.payload.commit.0.len() > 4 * 1024 * 1024 {
+            return Err(StoreError::invalid("group change is too large"));
+        }
+        match p.base_epoch {
+            None if ch.created_by != a.addr => return Err(StoreError::Forbidden("the creator sets up encryption")),
+            None => {}
+            Some(b) if p.payload.epoch != b + 1 => return Err(StoreError::invalid("epochs advance one by one")),
+            Some(_) => {}
+        }
+        sqlx::query("UPDATE channels SET epoch = $2, group_info = $3 WHERE id = $1").bind(channel.0).bind(p.payload.epoch as i64).bind(&p.group_info.0).execute(&mut *tx).await?;
+        for m in &p.members {
+            self.apply_member(&mut tx, &ch, a, m).await?;
+        }
+        if p.base_epoch.is_some() {
+            self.append(&mut tx, &ch, a, EventId::new(), EventKind::Commit, serde_json::to_value(&p.payload)?, None).await?;
+        }
+        if let Some(sealed) = &p.link {
+            let l = EpochLinkPayload { epoch: p.payload.epoch, sealed: sealed.clone() };
+            self.append(&mut tx, &ch, a, EventId::new(), EventKind::EpochLink, serde_json::to_value(l)?, None).await?;
+        }
+        bump(&mut tx, channel).await?;
+        tx.commit().await?;
+        Ok(p.payload.epoch)
+    }
+
+    async fn apply_member(&self, c: &mut PgConnection, ch: &ChannelInfo, a: &Actor, m: &MemberChange) -> Result<()> {
+        let (mine, current) = (ch.role_of(&a.addr), ch.role_of(&m.user));
+        let may = |x| allowed(ch, a.role, mine, x);
+        let denied = StoreError::Forbidden("you do not have permission to change members of this channel");
+        let payload = match m.role {
+            None => {
+                if current.is_none() {
+                    return Err(StoreError::NotFound);
+                }
+                if m.user != a.addr && !may(Action::RemoveMember) {
+                    return Err(denied);
+                }
+                if ch.kind == ChannelKind::Direct && m.user != a.addr {
+                    return Err(denied);
+                }
+                let admins = ch.members.iter().filter(|x| x.role == Role::Admin).count();
+                if current == Some(Role::Admin) && admins == 1 && ch.members.len() > 1 && ch.kind == ChannelKind::Channel {
+                    return Err(StoreError::Conflict("make somebody else an administrator of this channel first".into()));
+                }
+                sqlx::query("DELETE FROM channel_members WHERE channel_id = $1 AND member = $2").bind(ch.id.0).bind(m.user.to_string()).execute(&mut *c).await?;
+                MembershipPayload::Removed { user: m.user.clone() }
+            }
+            Some(role) if current.is_none() => {
+                // Joining on one's own is possible in channels that are open to the person.
+                let joins = m.user == a.addr && role == Role::Member && self.may_join(c, ch, a).await?;
+                if !joins && !(may(Action::AddMember) && (role <= Role::Member || mine == Some(Role::Admin))) {
+                    return Err(denied);
+                }
+                self.check_new_member(c, ch, &m.user).await?;
+                self.upsert_member(c, ch.id, &m.user, role).await?;
+                MembershipPayload::Added { user: m.user.clone(), role }
+            }
+            Some(role) => {
+                if !may(Action::ChangeSettings) {
+                    return Err(denied);
+                }
+                let admins = ch.members.iter().filter(|x| x.role == Role::Admin).count();
+                if current == Some(Role::Admin) && role != Role::Admin && admins == 1 {
+                    return Err(StoreError::Conflict("make somebody else an administrator of this channel first".into()));
+                }
+                self.upsert_member(c, ch.id, &m.user, role).await?;
+                MembershipPayload::Role { user: m.user.clone(), role }
+            }
+        };
+        self.append(c, ch, a, EventId::new(), EventKind::Membership, serde_json::to_value(payload)?, None).await?;
+        Ok(())
+    }
+
+    async fn may_join(&self, c: &mut PgConnection, ch: &ChannelInfo, a: &Actor) -> Result<bool> {
+        if ch.archived || self.local(&a.addr).is_none() {
+            return Ok(false);
+        }
+        Ok(match ch.visibility {
+            Visibility::Private => false,
+            Visibility::Public => a.role != ServerRole::Guest,
+            Visibility::Team => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM team_members m JOIN users u ON u.id = m.user_id WHERE team_id = $1 AND username = $2)")
+                .bind(ch.team.map(|t| t.0)).bind(a.addr.name()).fetch_one(c).await?,
+        })
+    }
+
+    /// Changes membership without touching encryption. In encrypted channels the next client that
+    /// is online renews the keys; until then the server already refuses access.
+    pub async fn change_member(&self, channel: ChannelId, m: &MemberChange, a: &Actor) -> Result<ChannelInfo> {
+        let mut tx = self.pool.begin().await?;
+        let ch = load(&mut tx, channel, true).await?;
+        let joining = m.user == a.addr && m.role.is_some() && ch.role_of(&a.addr).is_none();
+        let visible = allowed(&ch, a.role, ch.role_of(&a.addr), Action::Read) || (joining && self.may_join(&mut tx, &ch, a).await?);
+        if !visible {
+            return Err(StoreError::NotFound);
+        }
+        if ch.hub != self.server {
+            return Err(StoreError::invalid("this channel is managed by another server"));
+        }
+        self.apply_member(&mut tx, &ch, a, m).await?;
+        bump(&mut tx, channel).await?;
+        let ch = load(&mut tx, channel, false).await?;
+        tx.commit().await?;
+        Ok(ch)
+    }
+
+    pub async fn update_channel(&self, channel: ChannelId, u: &UpdateChannel, a: &Actor) -> Result<ChannelInfo> {
+        let mut tx = self.pool.begin().await?;
+        let ch = self.locked(&mut tx, channel, a, Action::ChangeSettings).await?;
+        let name = match &u.name {
+            Some(n) => clean_name(n).ok_or_else(|| StoreError::invalid("a channel needs a name"))?,
+            None => ch.name.clone(),
+        };
+        let topic: String = u.topic.as_ref().unwrap_or(&ch.topic).chars().take(500).collect();
+        let retention = u.retention_days.unwrap_or(ch.retention_days);
+        if retention == Some(0) || retention.is_some_and(|d| d > 36500) {
+            return Err(StoreError::invalid("retention is between 1 day and 100 years"));
+        }
+        sqlx::query("UPDATE channels SET name = $2, topic = $3, archived = $4, retention_days = $5 WHERE id = $1")
+            .bind(channel.0).bind(&name).bind(&topic).bind(u.archived.unwrap_or(ch.archived)).bind(retention.map(|d| d as i32)).execute(&mut *tx).await?;
+        self.append(&mut tx, &ch, a, EventId::new(), EventKind::ChannelUpdate, json!({"name": name, "topic": topic, "retention_days": retention, "archived": u.archived.unwrap_or(ch.archived)}), None).await?;
+        bump(&mut tx, channel).await?;
+        let ch = load(&mut tx, channel, false).await?;
+        tx.commit().await?;
+        Ok(ch)
+    }
+
+    /// Erases a message and its files, and leaves a marker so that every copy follows.
+    pub async fn delete_event(&self, channel: ChannelId, target: EventId, a: &Actor) -> Result<Event> {
+        let mut tx = self.pool.begin().await?;
+        let ch = self.locked(&mut tx, channel, a, Action::Read).await?;
+        let r = sqlx::query("SELECT kind, sender FROM events WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(target.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        if !matches!(r.try_get("kind")?, "message" | "encrypted") {
+            return Err(StoreError::invalid("only messages can be deleted"));
+        }
+        if r.try_get::<&str, _>("sender")? != a.addr.to_string() && !allowed(&ch, a.role, ch.role_of(&a.addr), Action::Moderate) {
+            return Err(StoreError::Forbidden("only channel administrators can delete other people's messages"));
+        }
+        erase_event(&mut tx, channel, target).await?;
+        let e = self.append(&mut tx, &ch, a, EventId::new(), EventKind::Deleted, json!({ "target": target }), None).await?;
+        tx.commit().await?;
+        Ok(e)
+    }
+
+    pub async fn events(&self, channel: ChannelId, after: i64, before: Option<i64>, limit: i64) -> Result<Vec<Event>> {
+        let limit = limit.clamp(1, 500);
+        let rows = match before {
+            // Newest first when paging backwards, but always returned in order.
+            Some(b) => sqlx::query("SELECT * FROM (SELECT * FROM events WHERE channel_id = $1 AND seq < $2 AND seq > $4 ORDER BY seq DESC LIMIT $3) x ORDER BY seq").bind(channel.0).bind(b).bind(limit).bind(after),
+            None => sqlx::query("SELECT * FROM events WHERE channel_id = $1 AND seq > $2 ORDER BY seq LIMIT $3").bind(channel.0).bind(after).bind(limit),
+        }.fetch_all(&self.pool).await?;
+        rows.iter().map(event_row).collect()
+    }
+    /// All history links of a channel; needed by devices that joined later.
+    pub async fn links(&self, channel: ChannelId) -> Result<Vec<EpochLinkPayload>> {
+        let v: Vec<Json<EpochLinkPayload>> = sqlx::query_scalar("SELECT payload FROM events WHERE channel_id = $1 AND kind = 'epoch_link' ORDER BY seq").bind(channel.0).fetch_all(&self.pool).await?;
+        Ok(v.into_iter().map(|j| j.0).collect())
+    }
+
+    pub async fn group_info(&self, channel: ChannelId) -> Result<GroupInfoResponse> {
+        let r = sqlx::query("SELECT epoch, group_info FROM channels WHERE id = $1 AND group_info IS NOT NULL").bind(channel.0).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
+        Ok(GroupInfoResponse { epoch: r.try_get::<i64, _>("epoch")? as u64, group_info: r.try_get::<Vec<u8>, _>("group_info")?.into() })
+    }
+
+    pub async fn states(&self, user: &UserAddr) -> Result<Vec<ChannelState>> {
+        sqlx::query("SELECT c.id, c.last_seq, c.message_seq, c.version, m.read_seq FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE m.member = $1 ORDER BY c.id")
+            .bind(user.to_string()).fetch_all(&self.pool).await?.iter().map(|r| Ok(ChannelState {
+                id: ChannelId(r.try_get("id")?), last_seq: r.try_get("last_seq")?, message_seq: r.try_get("message_seq")?, read_seq: r.try_get("read_seq")?, version: r.try_get("version")?,
+            })).collect()
+    }
+    pub async fn my_channels(&self, user: &UserAddr) -> Result<Vec<ChannelInfo>> {
+        let ids: Vec<Uuid> = sqlx::query_scalar("SELECT channel_id FROM channel_members WHERE member = $1").bind(user.to_string()).fetch_all(&self.pool).await?;
+        let mut c = self.pool.acquire().await?;
+        let mut v = vec![];
+        for id in ids {
+            v.push(load(&mut c, ChannelId(id), false).await?);
+        }
+        Ok(v)
+    }
+    /// Channels somebody could join.
+    pub async fn discover(&self, a: &Actor, query: &str) -> Result<Vec<ChannelInfo>> {
+        if a.role == ServerRole::Guest {
+            return Ok(vec![]);
+        }
+        let like = format!("%{}%", query.replace(['\\', '%', '_'], ""));
+        sqlx::query("SELECT c.* FROM channels c WHERE NOT archived AND kind = 'channel' AND name ILIKE $2 AND NOT EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = c.id AND m.member = $1)
+             AND (visibility = 'public' AND hub = $4 OR visibility = 'team' AND team_id IN (SELECT team_id FROM team_members t JOIN users u ON u.id = t.user_id WHERE u.username = $3)) ORDER BY name LIMIT 100")
+            .bind(a.addr.to_string()).bind(like).bind(a.addr.name()).bind(&self.server).fetch_all(&self.pool).await?.iter().map(channel_row).collect()
+    }
+    pub async fn set_read(&self, channel: ChannelId, user: &UserAddr, seq: i64) -> Result<()> {
+        let mut c = self.pool.acquire().await?;
+        let n = sqlx::query("UPDATE channel_members SET read_seq = LEAST($3, (SELECT last_seq FROM channels WHERE id = $1)) WHERE channel_id = $1 AND member = $2 AND read_seq < $3")
+            .bind(channel.0).bind(user.to_string()).bind(seq).execute(&mut *c).await?.rows_affected();
+        if n > 0 { notify(&mut c, channel).await } else { Ok(()) }
+    }
+
+    /// Full-text search in open channels. The join limits it to channels the person belongs to.
+    pub async fn search(&self, user: &UserAddr, query: &str, channel: Option<ChannelId>, limit: i64) -> Result<Vec<SearchHit>> {
+        sqlx::query("SELECT e.*, c.name FROM events e JOIN channels c ON c.id = e.channel_id JOIN channel_members m ON m.channel_id = c.id AND m.member = $1
+             WHERE e.search @@ websearch_to_tsquery('simple', $2) AND ($3::uuid IS NULL OR c.id = $3) ORDER BY e.at DESC LIMIT $4")
+            .bind(user.to_string()).bind(query).bind(channel.map(|c| c.0)).bind(limit.clamp(1, 200)).fetch_all(&self.pool).await?
+            .iter().map(|r| Ok(SearchHit { event: event_row(r)?, channel_name: r.try_get("name")? })).collect()
+    }
+}
+
+pub(crate) async fn insert_event(c: &mut PgConnection, e: &Event, search: Option<&str>) -> Result<bool> {
+    let n = sqlx::query("INSERT INTO events (channel_id,seq,id,kind,sender,device_id,at,payload,search) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,to_tsvector('simple',$9)) ON CONFLICT DO NOTHING")
+        .bind(e.channel.0).bind(e.seq).bind(e.id.0).bind(e.kind.as_str()).bind(e.sender.to_string()).bind(e.device.map(|d| d.0)).bind(e.at).bind(&e.payload).bind(search)
+        .execute(c).await?.rows_affected();
+    Ok(n > 0)
+}
+
+/// Removes content and files; keeps the position so that numbering has no gaps.
+pub(crate) async fn erase_event(c: &mut PgConnection, channel: ChannelId, id: EventId) -> Result<()> {
+    sqlx::query("UPDATE events SET kind = 'deleted', payload = jsonb_build_object('target', id), search = NULL, device_id = NULL WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(id.0).execute(&mut *c).await?;
+    sqlx::query("DELETE FROM blobs WHERE channel_id = $1 AND event_id = $2").bind(channel.0).bind(id.0).execute(c).await?;
+    Ok(())
+}
+
+pub(crate) async fn link_blobs(c: &mut PgConnection, ch: ChannelId, ev: EventId, a: &Actor, ids: impl Iterator<Item = BlobId>) -> Result<()> {
+    let ids: Vec<Uuid> = ids.map(|b| b.0).collect();
+    sqlx::query("UPDATE blobs SET event_id = $1 WHERE id = ANY($2) AND channel_id = $3 AND uploader = $4 AND event_id IS NULL").bind(ev.0).bind(ids).bind(ch.0).bind(a.addr.to_string()).execute(c).await?;
+    Ok(())
+}

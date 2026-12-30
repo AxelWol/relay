@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "plugins/*"]
+default-members = [
+  "crates/relay-proto", "crates/relay-crypto", "crates/relay-client", "crates/relay-store",
+  "crates/relay-federation", "crates/relay-plugin-host", "crates/relay-server", "crates/relay-admin",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/axelwol/relay"
+publish = false
+
+[workspace.dependencies]
+relay-proto = { path = "crates/relay-proto" }
+relay-crypto = { path = "crates/relay-crypto" }
+relay-client = { path = "crates/relay-client" }
+relay-store = { path = "crates/relay-store" }
+relay-federation = { path = "crates/relay-federation" }
+relay-plugin-host = { path = "crates/relay-plugin-host" }
+relay-plugin-sdk = { path = "crates/relay-plugin-sdk" }
+relay-server = { path = "crates/relay-server" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+base64 = "0.22"
+zeroize = { version = "1.9", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs", "io-util"] }
+tracing = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2"] }
+getrandom = "0.4"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,48 @@
+[package]
+name = "relay-server"
+description = "The Relay chat server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "relay-server"
+path = "src/main.rs"
+
+[dependencies]
+relay-proto.workspace = true
+relay-crypto = { path = "../relay-crypto", default-features = false }
+relay-store.workspace = true
+relay-federation.workspace = true
+relay-plugin-host.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "tower-log"] }
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+base64.workspace = true
+sha2 = "0.11"
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+# Starts complete servers inside tests of other crates.
+testing = ["relay-store/testing"]
+
+[dev-dependencies]
+relay-server = { path = ".", features = ["testing"] }
+relay-store = { path = "../relay-store", features = ["testing"] }
+reqwest.workspace = true
+
+[lints]
+workspace = true

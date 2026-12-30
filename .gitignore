@@ -1,0 +1,12 @@
+/target
+node_modules
+dist
+*.log
+.env
+/deploy/secrets
+/deploy/.env
+/clients/web/src/wasm
+/clients/web/test-results
+/clients/web/playwright-report
+/data
+.DS_Store

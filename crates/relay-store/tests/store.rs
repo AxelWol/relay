@@ -1,0 +1,289 @@
+use relay_proto::*;
+use relay_store::{testing::*, *};
+use serde_json::json;
+
+fn login(name: &str, key: u8, totp: Option<String>) -> LoginRequest {
+    LoginRequest { username: name.into(), kind: CredentialKind::Password, auth_key: B64(vec![key; 32]), totp, device_name: "x".into(), cookie: false }
+}
+fn sealed(epoch: u64) -> SendEvent {
+    SendEvent::Encrypted { id: EventId::new(), payload: EncryptedPayload { epoch, ciphertext: B64(vec![1, 2, 3]) }, blobs: vec![] }
+}
+fn commit(base: Option<u64>, members: Vec<MemberChange>) -> PostCommit {
+    PostCommit { base_epoch: base, payload: CommitPayload { epoch: base.map_or(0, |b| b + 1), commit: B64(vec![5]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members }
+}
+fn add(u: &User, role: Role) -> MemberChange {
+    MemberChange { user: u.info.user.clone(), role: Some(role) }
+}
+fn remove(u: &User) -> MemberChange {
+    MemberChange { user: u.info.user.clone(), role: None }
+}
+
+#[tokio::test]
+async fn accounts_sign_in_and_lockout() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    assert!(matches!(s.register(&registration("a.test", "eve", None), false).await, Err(StoreError::Forbidden(_))), "no invitation, no account");
+    let anna = db.user("anna", ServerRole::Member).await;
+    let (inv, _) = s.create_invite("test", ServerRole::Member, None, 1, 1).await.unwrap();
+    assert!(matches!(s.register(&registration("a.test", "anna", Some(inv.clone())), false).await, Err(StoreError::Conflict(_))));
+    // The failed attempt did not use up the invitation; a successful one does.
+    s.register(&registration("a.test", "ben", Some(inv.clone())), false).await.unwrap();
+    assert!(s.register(&registration("a.test", "carl", Some(inv)), false).await.is_err());
+
+    // Whether an account exists stays secret.
+    let (real, fake) = (s.prelogin("anna").await.unwrap(), s.prelogin("nobody").await.unwrap());
+    assert_eq!(real.credentials.iter().map(|c| c.kind).collect::<Vec<_>>(), fake.credentials.iter().map(|c| c.kind).collect::<Vec<_>>());
+    assert_eq!(fake.credentials, s.prelogin("nobody").await.unwrap().credentials);
+    assert!(matches!(s.login(&login("nobody", 1, None)).await.unwrap(), LoginOutcome::Denied));
+
+    match s.login(&login("anna", 1, None)).await.unwrap() {
+        LoginOutcome::Ok { sealed_account_key, .. } => assert_eq!(sealed_account_key, B64(vec![1; 96])),
+        o => panic!("{o:?}"),
+    }
+    let secret = relay_crypto::totp::new_secret();
+    let now = chrono::Utc::now().timestamp() as u64;
+    assert!(s.enable_totp(anna.id, &secret, "000000x").await.is_err());
+    s.enable_totp(anna.id, &secret, &relay_crypto::totp::code_at(&secret, now - 30)).await.unwrap();
+    assert!(matches!(s.login(&login("anna", 1, None)).await.unwrap(), LoginOutcome::TotpNeeded));
+    let code = relay_crypto::totp::code_at(&secret, chrono::Utc::now().timestamp() as u64);
+    assert!(matches!(s.login(&login("anna", 1, Some(code.clone()))).await.unwrap(), LoginOutcome::Ok { .. }));
+    assert!(matches!(s.login(&login("anna", 1, Some(code))).await.unwrap(), LoginOutcome::Denied), "a code works only once");
+
+    for _ in 0..5 {
+        s.login(&login("ben", 9, None)).await.unwrap();
+    }
+    assert!(matches!(s.login(&login("ben", 1, None)).await.unwrap(), LoginOutcome::Locked), "guessing pauses the account");
+
+    let token = s.create_session(anna.id, None, "Laptop").await.unwrap();
+    assert_eq!(s.session(&token).await.unwrap().user.info.user, anna.info.user);
+    s.set_deactivated("anna", true).await.unwrap();
+    assert!(matches!(s.session(&token).await, Err(StoreError::NotFound)));
+    // The dump alone reveals neither tokens nor sign-in proofs.
+    let dump: String = sqlx::query_scalar("SELECT coalesce(string_agg(encode(auth_mac,'hex') || encode(sealed_key,'hex'), ''), '') FROM credentials").fetch_one(&s.pool).await.unwrap();
+    assert!(!dump.contains(&"01".repeat(32)));
+    db.close().await;
+}
+
+#[tokio::test]
+async fn channel_permissions() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (anna, ben, guest, root) = (db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await, db.user("gast", ServerRole::Guest).await, db.user("root", ServerRole::Admin).await);
+    let private = s.create_channel(&channel(SecurityLevel::Open, Visibility::Private), &actor(&anna)).await.unwrap();
+    // Not even an administrator of the server can look into it, or learn that it exists.
+    for u in [&ben, &root] {
+        assert!(matches!(s.channel_for(private.id, &actor(u)).await, Err(StoreError::NotFound)));
+        assert!(matches!(s.send(private.id, &message("hi"), &actor(u)).await, Err(StoreError::NotFound)));
+        assert!(matches!(s.change_member(private.id, &add(u, Role::Member), &actor(u)).await, Err(StoreError::NotFound)));
+    }
+    s.change_member(private.id, &add(&ben, Role::Member), &actor(&anna)).await.unwrap();
+    let e = s.send(private.id, &message("Grüße aus Köln"), &actor(&ben)).await.unwrap();
+    // Members cannot promote themselves or remove others.
+    assert!(s.change_member(private.id, &add(&ben, Role::Admin), &actor(&ben)).await.is_err());
+    assert!(s.change_member(private.id, &remove(&anna), &actor(&ben)).await.is_err());
+    assert!(matches!(s.change_member(private.id, &remove(&anna), &actor(&anna)).await, Err(StoreError::Conflict(_))), "somebody has to stay in charge");
+    // Search respects membership.
+    assert_eq!(s.search(&anna.info.user, "köln", None, 10).await.unwrap().len(), 1);
+    assert!(s.search(&root.info.user, "köln", None, 10).await.unwrap().is_empty());
+    // Only the author edits.
+    let edit = SendEvent::Message { id: EventId::new(), content: Content::Edit { target: e.id, body: "Grüße aus Hamburg".into() } };
+    assert!(s.send(private.id, &edit, &actor(&anna)).await.is_err());
+    s.send(private.id, &edit, &actor(&ben)).await.unwrap();
+    assert!(s.search(&anna.info.user, "köln", None, 10).await.unwrap().is_empty() && s.search(&anna.info.user, "hamburg", None, 10).await.unwrap().len() == 1);
+    // Repeating a request does not repeat the message.
+    let m = message("once");
+    assert_eq!(s.send(private.id, &m, &actor(&ben)).await.unwrap().seq, s.send(private.id, &m, &actor(&ben)).await.unwrap().seq);
+
+    let public = s.create_channel(&channel(SecurityLevel::Open, Visibility::Public), &actor(&anna)).await.unwrap();
+    assert_eq!(s.discover(&actor(&ben), "").await.unwrap().len(), 1);
+    assert!(s.discover(&actor(&guest), "").await.unwrap().is_empty());
+    assert!(s.change_member(public.id, &add(&guest, Role::Member), &actor(&guest)).await.is_err());
+    s.change_member(public.id, &add(&ben, Role::Member), &actor(&ben)).await.unwrap();
+    assert!(s.create_channel(&channel(SecurityLevel::Open, Visibility::Private), &actor(&guest)).await.is_err());
+
+    // Leaving a team ends access to its channels.
+    let team = s.create_team(&CreateTeam { name: "Vertrieb".into(), description: String::new() }, Some(&anna)).await.unwrap();
+    s.set_team_member(team.id, "ben", Some(Role::Member)).await.unwrap();
+    let tc = s.create_channel(&CreateChannel { team: Some(team.id), visibility: Visibility::Team, ..channel(SecurityLevel::Open, Visibility::Team) }, &actor(&anna)).await.unwrap();
+    s.change_member(tc.id, &add(&ben, Role::Member), &actor(&ben)).await.unwrap();
+    s.set_team_member(team.id, "ben", None).await.unwrap();
+    assert!(matches!(s.channel_for(tc.id, &actor(&ben)).await, Err(StoreError::NotFound)));
+    db.close().await;
+}
+
+#[tokio::test]
+async fn encrypted_channels() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (anna, ben, carl, bot) = (db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await, db.user("carl", ServerRole::Member).await, db.user("helfer", ServerRole::Bot).await);
+    let ch = s.create_channel(&channel(SecurityLevel::Confidential, Visibility::Private), &actor(&anna)).await.unwrap();
+    assert!(s.send(ch.id, &message("oops"), &actor(&anna)).await.is_err(), "no readable text");
+    // The database refuses it, too.
+    let direct = sqlx::query("INSERT INTO events (channel_id,seq,id,kind,sender,at,payload) VALUES ($1,1,gen_random_uuid(),'message','x',now(),'{}')").bind(ch.id.0).execute(&s.pool).await;
+    assert!(direct.unwrap_err().to_string().contains("encrypted channel"));
+    assert!(matches!(s.send(ch.id, &sealed(0), &actor(&anna)).await, Err(StoreError::StaleEpoch(None))));
+
+    s.commit(ch.id, &commit(None, vec![]), &actor(&anna)).await.unwrap();
+    assert!(s.commit(ch.id, &commit(Some(0), vec![add(&bot, Role::Member)]), &actor(&anna)).await.is_err(), "no bots in confidential channels");
+    assert_eq!(s.commit(ch.id, &commit(Some(0), vec![add(&ben, Role::Member)]), &actor(&anna)).await.unwrap(), 1);
+    assert!(s.commit(ch.id, &commit(Some(1), vec![add(&carl, Role::Member)]), &actor(&ben)).await.is_err(), "only administrators add people here");
+    assert!(matches!(s.send(ch.id, &sealed(0), &actor(&ben)).await, Err(StoreError::StaleEpoch(Some(1)))));
+    s.send(ch.id, &sealed(1), &actor(&ben)).await.unwrap();
+
+    // Two simultaneous changes: exactly one wins, whatever the timing.
+    let results = futures(10, |_| { let (s, a) = (s.clone(), actor(&ben)); async move { s.commit(ch.id, &commit(Some(1), vec![]), &a).await } }).await;
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert!(results.iter().filter(|r| r.is_err()).all(|r| matches!(r, Err(StoreError::StaleEpoch(Some(2))))));
+
+    // Positions have no gaps under load.
+    let sent = futures(50, |_| { let (s, a) = (s.clone(), actor(&ben)); async move { s.send(ch.id, &sealed(2), &a).await } }).await;
+    assert!(sent.iter().all(|r| r.is_ok()));
+    let seqs: Vec<i64> = s.events(ch.id, 0, None, 500).await.unwrap().iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, (1..=seqs.len() as i64).collect::<Vec<_>>());
+
+    s.commit(ch.id, &commit(Some(2), vec![remove(&ben)]), &actor(&anna)).await.unwrap();
+    assert!(matches!(s.channel_for(ch.id, &actor(&ben)).await, Err(StoreError::NotFound)));
+
+    let dm = CreateChannel { kind: ChannelKind::Direct, name: String::new(), members: vec![ben.info.user.clone()], ..channel(SecurityLevel::Protected, Visibility::Private) };
+    let dm = s.create_channel(&dm, &actor(&anna)).await.unwrap();
+    assert_eq!(dm.members.len(), 2);
+    assert!(s.change_member(dm.id, &add(&carl, Role::Member), &actor(&anna)).await.is_err(), "nobody can be added to a direct conversation");
+    db.close().await;
+}
+
+async fn futures<T: Send + 'static, F: Future<Output = T> + Send + 'static>(n: usize, f: impl Fn(usize) -> F) -> Vec<T> {
+    let tasks: Vec<_> = (0..n).map(|i| tokio::spawn(f(i))).collect();
+    let mut v = vec![];
+    for t in tasks {
+        v.push(t.await.unwrap());
+    }
+    v
+}
+
+#[tokio::test]
+async fn deletion_erasure_and_retention() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (anna, ben) = (db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await);
+    let ch = s.create_channel(&channel(SecurityLevel::Open, Visibility::Private), &actor(&anna)).await.unwrap();
+    s.change_member(ch.id, &add(&ben, Role::Member), &actor(&anna)).await.unwrap();
+    let blob = BlobId::new();
+    s.add_blob(blob, ch.id, &ben.info.user, 10).await.unwrap();
+    let att = Attachment { blob, server: "a.test".into(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, key: None, alt: None };
+    let m = SendEvent::Message { id: EventId::new(), content: Content::Text { body: "geheimwort".into(), reply_to: None, mentions: vec![], attachments: vec![att] } };
+    s.send(ch.id, &m, &actor(&ben)).await.unwrap();
+    let mine = s.send(ch.id, &message("von anna"), &actor(&anna)).await.unwrap();
+    assert!(s.delete_event(ch.id, mine.id, &actor(&ben)).await.is_err());
+    s.delete_event(ch.id, m.id(), &actor(&anna)).await.unwrap();
+    let all = serde_json::to_string(&s.events(ch.id, 0, None, 100).await.unwrap()).unwrap();
+    assert!(!all.contains("geheimwort") && !all.contains("plan.pdf"), "deleted content is really gone");
+    assert_eq!(s.blob_trash().await.unwrap(), vec![blob], "the file is queued for deletion");
+    assert!(matches!(s.blob(blob).await, Err(StoreError::NotFound)));
+
+    // Data export, then erasure.
+    s.send(ch.id, &message("bens zweite nachricht"), &actor(&ben)).await.unwrap();
+    let export = s.export_user(&ben).await.unwrap();
+    assert_eq!(export["messages"].as_array().unwrap().len(), 1);
+    s.erase_user("ben", true).await.unwrap();
+    let mut left = vec![];
+    for (t, c) in sqlx::query_as::<_, (String, String)>("SELECT table_name::text, column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND data_type IN ('text','jsonb')").fetch_all(&s.pool).await.unwrap() {
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM \"{t}\" WHERE \"{c}\"::text ~ '(@ben:|^ben$|zweite nachricht)'"))).fetch_one(&s.pool).await.unwrap();
+        if n > 0 { left.push(format!("{t}.{c}")); }
+    }
+    assert!(left.is_empty(), "traces of an erased account in {left:?}");
+    assert!(matches!(s.user("ben").await, Err(StoreError::NotFound)));
+
+    // Kept forever by default; with a limit, only what is older goes.
+    sqlx::query("UPDATE events SET at = now() - interval '40 days' WHERE id = $1").bind(mine.id.0).execute(&s.pool).await.unwrap();
+    assert_eq!(s.cleanup(365).await.unwrap().expired_messages, 0);
+    s.update_channel(ch.id, &UpdateChannel { retention_days: Some(Some(30)), ..Default::default() }, &actor(&anna)).await.unwrap();
+    s.send(ch.id, &message("neu"), &actor(&anna)).await.unwrap();
+    assert_eq!(s.cleanup(365).await.unwrap().expired_messages, 1);
+    assert_eq!(s.cleanup(365).await.unwrap().expired_messages, 0);
+    db.close().await;
+}
+
+#[tokio::test]
+async fn keys_are_single_use_and_vault_is_stable() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let anna = db.user("anna", ServerRole::Member).await;
+    let device = DeviceId(sqlx::query_scalar("SELECT id FROM devices").fetch_one(&s.pool).await.unwrap());
+    s.add_key_packages(device, &KeyPackageUpload { packages: vec![B64(vec![1]), B64(vec![2])], last_resort: Some(B64(vec![9])) }).await.unwrap();
+    let mut got = vec![];
+    for r in futures(4, |_| { let s = s.clone(); async move { s.claim_keys("anna").await } }).await {
+        got.push(r.unwrap().devices[0].key_package.0[0]);
+    }
+    got.sort();
+    assert_eq!(got, vec![1, 2, 9, 9]);
+    let c = ChannelId::new();
+    let entry = |b| VaultEntry { channel: c, epoch: 3, sealed: B64(vec![b]) };
+    s.put_vault(anna.id, &[entry(1)]).await.unwrap();
+    s.put_vault(anna.id, &[entry(2)]).await.unwrap();
+    assert_eq!(s.vault(anna.id).await.unwrap(), vec![entry(1)]);
+    db.close().await;
+}
+
+#[tokio::test]
+async fn audit_log_shows_tampering() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    for i in 0..5 {
+        s.audit("cli", "user.block", &format!("u{i}"), json!({"b": 1, "a": [i]})).await.unwrap();
+    }
+    assert_eq!(s.verify_audit().await.unwrap(), Ok(5));
+    assert!(sqlx::query("DELETE FROM audit").execute(&s.pool).await.is_err());
+    assert!(sqlx::query("UPDATE audit SET actor = 'x'").execute(&s.pool).await.is_err());
+    // Even somebody who switches the protection off leaves a trace.
+    sqlx::raw_sql("ALTER TABLE audit DISABLE TRIGGER ALL; UPDATE audit SET target = 'nobody' WHERE id = 3").execute(&s.pool).await.unwrap();
+    assert_eq!(s.verify_audit().await.unwrap(), Err(3));
+    db.close().await;
+}
+
+#[tokio::test]
+async fn mirrored_channels() {
+    let (a, b) = (TestDb::new("a.test").await, TestDb::new("b.test").await);
+    let (anna, ben) = (a.user("anna", ServerRole::Member).await, b.user("ben", ServerRole::Member).await);
+    let shared = CreateChannel { federated: true, ..channel(SecurityLevel::Open, Visibility::Private) };
+    let ch = a.store.create_channel(&shared, &actor(&anna)).await.unwrap();
+    assert!(a.store.change_member(ch.id, &add(&ben, Role::Member), &actor(&anna)).await.is_err(), "unknown servers are refused");
+    a.store.add_peer("b.test", "https://b.test", &[2; 49]).await.unwrap();
+    b.store.add_peer("a.test", "https://a.test", &[2; 49]).await.unwrap();
+    a.store.send(ch.id, &message("vorher"), &actor(&anna)).await.unwrap();
+    a.store.change_member(ch.id, &add(&ben, Role::Member), &actor(&anna)).await.unwrap();
+
+    let sync = async || {
+        for p in a.store.pushes("b.test").await.unwrap() {
+            let r = b.store.mirror("a.test", &p).await.unwrap();
+            a.store.pushed("b.test", &p, r.have_seq).await.unwrap();
+        }
+    };
+    sync().await;
+    assert_eq!(b.store.my_channels(&ben.info.user).await.unwrap()[0].id, ch.id);
+    assert_eq!(b.store.search(&ben.info.user, "vorher", None, 5).await.unwrap().len(), 1);
+    assert!(a.store.pushes("b.test").await.unwrap().is_empty(), "nothing is sent twice");
+    // Writing goes through the hub.
+    assert!(b.store.send(ch.id, &message("x"), &actor(&ben)).await.is_err());
+
+    // A server can neither take over somebody else's channel nor lower its protection.
+    let push = |c: ChannelInfo| Push { channel: c, version: 99, events: vec![] };
+    let info = a.store.channel(ch.id).await.unwrap();
+    assert!(b.store.mirror("evil.test", &push(info.clone())).await.is_err());
+    assert!(b.store.mirror("evil.test", &push(ChannelInfo { hub: "evil.test".into(), ..info.clone() })).await.is_err());
+    assert!(b.store.mirror("a.test", &push(ChannelInfo { level: SecurityLevel::Protected, ..info })).await.is_err());
+
+    // Deleting reaches the copy.
+    let e = a.store.send(ch.id, &message("löschmich"), &actor(&anna)).await.unwrap();
+    sync().await;
+    a.store.delete_event(ch.id, e.id, &actor(&anna)).await.unwrap();
+    sync().await;
+    assert!(!serde_json::to_string(&b.store.events(ch.id, 0, None, 100).await.unwrap()).unwrap().contains("löschmich"));
+
+    a.store.change_member(ch.id, &remove(&ben), &actor(&anna)).await.unwrap();
+    sync().await;
+    assert!(b.store.my_channels(&ben.info.user).await.unwrap().is_empty());
+    a.store.send(ch.id, &message("danach"), &actor(&anna)).await.unwrap();
+    assert!(a.store.pushes("b.test").await.unwrap().is_empty(), "former members' servers get nothing more");
+    a.close().await;
+    b.close().await;
+}

@@ -1,0 +1,100 @@
+//! Data protection duties: access and portability (GDPR Art. 15, 20), erasure (Art. 17) and storage
+//! limitation (Art. 5(1)(e)).
+
+use crate::*;
+use relay_proto::*;
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+/// Commits older than this are emptied. Devices that were offline longer rejoin on their own.
+const COMMIT_DAYS: i32 = 90;
+
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct Cleanup {
+    pub expired_messages: u64,
+    pub old_commits: u64,
+    pub orphan_files: u64,
+    pub sessions: u64,
+    pub audit_entries: u64,
+}
+
+impl Store {
+    /// Everything stored about somebody. Encrypted messages are included as stored; the client can
+    /// export them in readable form, the server cannot.
+    pub async fn export_user(&self, u: &User) -> Result<Value> {
+        let addr = u.info.user.to_string();
+        let list = |q: &'static str, by_addr: bool| {
+            let q = sqlx::query_scalar::<_, Value>(q);
+            if by_addr { q.bind(addr.clone()) } else { q.bind(u.id) }.fetch_all(&self.pool)
+        };
+        Ok(json!({
+            "format": "relay-export-1",
+            "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL) FROM users WHERE id = $1", false).await?,
+            "sign_in_methods": list("SELECT jsonb_build_object('kind',kind,'created_at',created_at) FROM credentials WHERE user_id = $1", false).await?,
+            "devices": list("SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'last_seen',last_seen) FROM devices WHERE user_id = $1", false).await?,
+            "sessions": list("SELECT jsonb_build_object('label',label,'created_at',created_at,'last_used',last_used) FROM sessions WHERE user_id = $1", false).await?,
+            "teams": list("SELECT jsonb_build_object('team',t.name,'role',m.role) FROM team_members m JOIN teams t ON t.id = m.team_id WHERE user_id = $1", false).await?,
+            "channels": list("SELECT jsonb_build_object('id',c.id,'name',c.name,'level',c.level,'role',m.role,'joined_at',m.joined_at) FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE member = $1", true).await?,
+            "messages": list("SELECT jsonb_build_object('channel',channel_id,'id',id,'at',at,'kind',kind,'payload',payload) FROM events WHERE sender = $1 AND kind IN ('message','encrypted') ORDER BY at", true).await?,
+            "files": list("SELECT jsonb_build_object('id',id,'channel',channel_id,'size',size,'created_at',created_at) FROM blobs WHERE uploader = $1", true).await?,
+            "reports": list("SELECT jsonb_build_object('reason',reason,'created_at',created_at) FROM reports WHERE reporter = $1", true).await?,
+        }))
+    }
+
+    /// Deletes an account. Messages are erased too, or kept under a pseudonym if the organisation
+    /// has a legal duty to keep them.
+    pub async fn erase_user(&self, username: &str, erase_messages: bool) -> Result<()> {
+        let u = self.user(username).await?;
+        let addr = u.info.user.to_string();
+        let pseudonym = format!("erased-{}", &Uuid::new_v4().simple().to_string()[..12]);
+        let paddr = self.addr(&pseudonym)?.to_string();
+        let mut tx = self.pool.begin().await?;
+        for t in ["credentials", "devices", "sessions", "vault", "team_members"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t} WHERE user_id = $1"))).bind(u.id).execute(&mut *tx).await?;
+        }
+        // Encryption commits contain the person's address.
+        sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND channel_id IN (SELECT channel_id FROM channel_members WHERE member = $1)").bind(&addr).execute(&mut *tx).await?;
+        sqlx::query("UPDATE events SET payload = jsonb_set(payload, '{user}', to_jsonb($2::text)) WHERE kind = 'membership' AND payload->>'user' = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        if erase_messages {
+            let targets: Vec<(Uuid, Uuid)> = sqlx::query("SELECT channel_id, id FROM events WHERE sender = $1 AND kind IN ('message','encrypted')").bind(&addr).fetch_all(&mut *tx).await?
+                .iter().map(|r| Ok((r.try_get("channel_id")?, r.try_get("id")?))).collect::<Result<_>>()?;
+            for (c, e) in targets {
+                erase_event(&mut tx, ChannelId(c), EventId(e)).await?;
+                // The marker reaches clients and other servers, which then erase their copies.
+                let seq: Option<i64> = sqlx::query_scalar("UPDATE channels SET last_seq = last_seq + 1 WHERE id = $1 AND hub = $2 RETURNING last_seq").bind(c).bind(&self.server).fetch_optional(&mut *tx).await?;
+                if let Some(seq) = seq {
+                    let ev = Event { id: EventId::new(), channel: ChannelId(c), seq, kind: EventKind::Deleted, sender: self.addr(&pseudonym)?, device: None, at: chrono::Utc::now(), payload: json!({ "target": e }) };
+                    insert_event(&mut tx, &ev, None).await?;
+                }
+            }
+            sqlx::query("DELETE FROM blobs WHERE uploader = $1").bind(&addr).execute(&mut *tx).await?;
+        }
+        sqlx::query("UPDATE events SET sender = $2, device_id = NULL WHERE sender = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        sqlx::query("UPDATE blobs SET uploader = $2 WHERE uploader = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        sqlx::query("UPDATE channels SET created_by = $2 WHERE created_by = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        sqlx::query("UPDATE reports SET reporter = $2 WHERE reporter = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        let ch: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_members WHERE member = $1 RETURNING channel_id").bind(&addr).fetch_all(&mut *tx).await?;
+        for c in ch {
+            bump(&mut tx, ChannelId(c)).await?;
+        }
+        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, totp_secret = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Regular cleanup. Safe to run at any time and on several servers at once.
+    pub async fn cleanup(&self, audit_days: i32) -> Result<Cleanup> {
+        let mut tx = self.pool.begin().await?;
+        let expired = "SELECT e.channel_id, e.id FROM events e JOIN channels c ON c.id = e.channel_id WHERE c.retention_days IS NOT NULL AND e.kind IN ('message','encrypted') AND e.at < now() - make_interval(days => c.retention_days)";
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM blobs b USING ({expired}) x WHERE b.channel_id = x.channel_id AND b.event_id = x.id"))).execute(&mut *tx).await?;
+        let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = jsonb_build_object('target', e.id), search = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
+        let old_commits = sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND at < now() - make_interval(days => $1) AND payload->>'commit' <> ''").bind(COMMIT_DAYS).execute(&mut *tx).await?.rows_affected();
+        let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
+        sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
+        sqlx::query("SET LOCAL relay.audit_retention = 'on'").execute(&mut *tx).await?;
+        let audit_entries = sqlx::query("DELETE FROM audit WHERE at < now() - make_interval(days => $1)").bind(audit_days).execute(&mut *tx).await?.rows_affected();
+        tx.commit().await?;
+        Ok(Cleanup { expired_messages, old_commits, orphan_files: self.drop_orphan_blobs().await?, sessions, audit_entries })
+    }
+}
