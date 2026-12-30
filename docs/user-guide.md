@@ -2,16 +2,24 @@
 
 [Deutsch](de/benutzerhandbuch.md)
 
-Relay is for writing to colleagues and partners. You need the address of your server and an invitation from your administrator.
+Relay is for writing to colleagues and partners. You need the address of your server, and usually an invitation from your administrator.
 
 ## Create your account
 
-1. Open the invitation link.
+1. Open the invitation link. Some servers let you create an account without one.
 2. Enter your name, a user name and a password with at least 12 characters. Four random words are strong and easy to remember.
-3. **Write down the recovery code.** If you forget your password, only this code opens your messages again. Keep it like a spare key, on paper and not as a photo.
+3. **Write down the recovery code.** If you forget your password, this code opens your messages again. Keep it like a spare key, on paper and not as a photo.
 4. Choose *Start chatting*.
 
+**Without an invitation** you may start as a *new member*. You then find only the channels that are open to new people, until an administrator gives you more.
+
 Your organisation may ask whether it may restore your account. You can say no. If you say yes, several administrators together could read your messages, and a notice reminds you of that.
+
+## Sign in
+
+The installed app can remember the server and your name, and if you want also the password. It keeps the password in the safe place of your system, such as the Windows Credential Manager. In a browser, the browser itself offers to remember it. Do not use this on a computer that you share.
+
+Usually you stay signed in, so you rarely see this page.
 
 ## Write
 
@@ -20,6 +28,8 @@ Your organisation may ask whether it may restore your account. You can say no. I
 * Enter sends, Shift+Enter starts a new line. `@` mentions somebody.
 * `**bold**`, `*italic*` and `` `code` `` are formatted.
 * At each message you can reply, react, edit and delete. Deleting erases it for everybody.
+
+When you open a conversation, a line with **New messages** shows where you stopped reading, and each new message has a mark. Relay begins there, not at the end.
 
 If a message could not be sent, it says *Not sent* with a button to try again. Keep Relay open until everything is sent.
 
@@ -53,6 +63,19 @@ Large files are loaded only when you open them.
 
 If *People from connected servers may take part* is on, copies of the messages are also kept on their servers. The details show which ones.
 
+**Groups:** if your organisation uses them, you can let a whole group into your channel, in its details. Whoever joins the group later comes in too. In encrypted channels Relay asks you to confirm new people first, so that nobody gets in unnoticed.
+
+## Notifications
+
+*Settings → Notifications* decides for all conversations, and the details of a conversation for this one alone.
+
+* **On your devices:** at once, every hour, day or week, or never. This works while Relay is open, also in the background. Your browser asks for permission first.
+* **By e-mail:** the same choices. First enter your address under *E-mail address* and confirm it with a code. You get an e-mail only about messages you have not read.
+
+A notification says where something is new and how much, never what was written.
+
+On phones and tablets the app cannot notify you yet. Use e-mail there.
+
 ## Search
 
 The search looks through all your conversations. Encrypted messages are searched on your device, so the first time can take a while.
@@ -60,6 +83,21 @@ The search looks through all your conversations. Encrypted messages are searched
 ## Another device
 
 Open Relay there and sign in. Your conversations and history appear by themselves. In *Settings → Your devices* you can sign out a device that you lost.
+
+## Never lose access
+
+Your messages are locked with your password. We cannot open them for you, so keep **at least two** of these:
+
+| Key | Good to know |
+|---|---|
+| **Recovery code** | On paper. A new one replaces the old one |
+| **Key file** | *Settings → Sign-in and security → Save key file.* Put it on a USB stick in a safe place, not in the same place as your computer. A passphrase protects it if somebody finds it. A new file replaces the old one |
+| **Passkey** | Only in the browser |
+| **A device that is signed in** | Lets you choose a new password with a code by e-mail |
+
+**To bring a key back** after a problem, open Relay, choose *Forgot your password?* and then *Use recovery code* or *Use key file*. Everything is there again.
+
+**If all of them are lost** and you have confirmed an e-mail address, choose *New start with an e-mail*. You keep your account and channels, but start with new keys: earlier encrypted messages stay locked. Other members see that your key has changed and have to let you in again. If you find the old password, code or key file later, *Settings → Messages from before your new start* opens them.
 
 ## More security
 
@@ -80,13 +118,14 @@ Relay works with keyboard and screen readers, in light and dark colours and with
 
 | Problem | What to do |
 |---|---|
-| Forgot the password | *Forgot your password?* → enter the recovery code → choose a new password |
-| Password and code lost | Nobody can open your messages. Ask for a new account |
+| Forgot the password | [Never lose access](#never-lose-access) |
+| Everything lost, and no e-mail address | Nobody can open your messages. Ask for a new account |
+| I cannot find a person or channel | You may be a *new member*. Ask your administrator |
 | *This device still needs the key* | Wait until another member is online. It works by itself |
 | *Written before you joined* | You cannot read this; that is intended |
 | *Relay is open in another tab* | Only one tab can use the keys. Choose *Use here* |
 | Phone with the second factor lost | Your administrator can remove it |
-| No news when Relay is closed | Relay cannot do that yet |
+| No news when Relay is closed | Switch on notifications by e-mail |
 
 ## Your data
 

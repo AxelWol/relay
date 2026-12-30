@@ -12,11 +12,11 @@ Goal: WCAG 2.2, levels A and AA. This is also the basis of [EN 301 549 V4.1.1](h
 | Visible focus | Thick ring, never covered | 2.4.7, 2.4.11 |
 | Screen reader | Landmarks, headings, lists; new messages are announced; errors are linked to their field | 1.3.1, 4.1.3 |
 | Low vision | Contrast at least 4.5 : 1, usable at 400 percent, own zoom allowed, light and dark | 1.4.3, 1.4.10, 1.4.12 |
-| Colour blindness | Levels have a sign and a word, not only a colour | 1.4.1 |
+| Colour blindness | Levels have a sign and a word, not only a colour; new messages have a line and a word | 1.4.1 |
 | Reading difficulties | Short words, [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) | 3.1.5 (AAA) |
 | Motor difficulties | Targets of at least 24, usually 44 pixels; no dragging needed | 2.5.8 |
 | Sensitivity to motion | Follows the setting of the device | 2.3.3 (AAA) |
-| Signing in | Passwords can be pasted and shown, passkeys, no puzzles | 3.3.8 |
+| Signing in | Passwords can be pasted, shown and remembered; passkeys, no puzzles | 3.3.8 |
 | Pictures from others | The app asks for a description and says if there is none | 1.1.1 |
 | PDF | The text of each page is available to screen readers | 1.1.1 |
 | Languages | German and English, each marked in the code | 3.1.1 |

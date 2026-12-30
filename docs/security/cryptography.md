@@ -36,7 +36,8 @@ flowchart TD
   pw[Password] -- Argon2id, 64 MiB, 3 passes --> s1[secret]
   pk[Passkey, PRF] --> s2[secret]
   rc[Recovery code, 125 random bits] --> s3[secret]
-  s1 & s2 & s3 -- HKDF --> auth[auth key<br>sent to the server] & wrap[wrap key<br>never leaves the device]
+  kf[Key file, 256 random bits] --> s4[secret]
+  s1 & s2 & s3 & s4 -- HKDF --> auth[auth key<br>sent to the server] & wrap[wrap key<br>never leaves the device]
   wrap -- opens --> ak[account key]
   ak -- opens --> id[identity key] & arch[archive of epoch keys]
 ```
@@ -46,6 +47,20 @@ database. A stolen database alone does not allow anybody to try passwords.
 
 Changing the password locks the same account key again and signs out all other devices. It does not replace the account key: somebody who had opened
 the account before keeps what they saw.
+
+### Key file
+
+The file has a random secret of its own, not the account key, and optionally locks it with a passphrase (Argon2id, AES-256-GCM). A new file therefore ends the use of the old one, like a new recovery code.
+
+### When everything is lost
+
+The server never had the account key, so nobody can hand it out. A code sent by e-mail proves only that somebody controls the mailbox. With it, a client creates a **new** account key and a new identity key. Then:
+
+1. The old sealed keys are set aside. Whoever knows an old password, code or key file can still open them on their device and read earlier messages.
+2. All devices are signed out and removed from all groups.
+3. Everybody sees that the identity key has changed. In each encrypted conversation a member has to let the person in, as if they were new.
+
+A signed-in device still has the account key. There the code only permits a new password, and nothing is lost.
 
 ## Devices and people
 
@@ -59,6 +74,7 @@ A change of members and the change of keys are one step. The server accepts it o
 
 * **Add:** only if a member with the right asked for it, in an encrypted request or by their own device. A new entry in the server's member list alone
   has no effect.
+* **Groups of the server** (such as *Nursing*) are only a proposal: the server says who is missing, and an administrator of the channel confirms on their device.
 * **Remove:** clients follow the server's list at once. This direction is safe.
 * **Join without being added:** MLS allows it (*external commit*). Clients accept it only from a device whose owner is in the group already. That is how a second device gets
   in while nobody else is online.
@@ -96,6 +112,12 @@ missing, swapped or cut chunks are noticed.
 
 Requests are signed with ECDSA P-384 over receiver, time, random number and body. A request is refused if it is older than 120 seconds or was seen before.
 
+## Backups
+
+The backup is a stream in chunks of AES-256-GCM. Its key comes from the master key by HKDF with a random salt; number and end mark are part of each nonce, so missing, swapped or cut chunks are noticed.
+
+If the server goes back to an earlier state, group keys on the devices are ahead of it. The restored server says so with a new mark; clients then drop the epochs that no longer exist and join the group again.
+
 ## Recovery by the organisation
 
 Off by default. `relay-admin recovery setup` creates a key pair, splits the private key with Shamir's scheme and forgets it. A person who agrees locks a copy of the
@@ -104,6 +126,7 @@ account key with the public key. To use it, the agreed number of administrators 
 ## What this does not give you
 
 1. **No forward secrecy for the archive.** Whoever gets the account key can read all that the person can read.
+   After a new start by e-mail, a member who lets the person in gives them the past of *Letter* conversations again. So check by phone before.
 2. **Weak passwords can be guessed** by somebody who has the database and the master key, such as the operator.
 3. **A dishonest server can deliver a changed web client.** Installed apps do not have this problem.
 4. **The first key of a person is trusted** until safety numbers are compared. There is no key transparency.

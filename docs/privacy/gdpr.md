@@ -13,6 +13,10 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
 | Devices, last use | Security | yes | signed out or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |
+| E-mail address, only if somebody enters one | Notices, new password | **no** in the database (sealed with the master key); yes for whoever controls the running server | removed by the person, or erasure |
+| Choice of notifications, language | Notices | yes | erasure |
+| Keys from before a new start | Open earlier messages | no | removed by the person, or erasure |
+| Groups and their members | Access rights | yes | deletion |
 | Teams, members, names and topics of channels | Organisation | yes | deletion |
 | Messages and files in *Postcard* channels | Communication | **yes** | deletion or storage period |
 | Messages and files in *Letter* and *Sealed letter* channels | Communication | no; sender, time and size: yes | deletion or storage period |
@@ -20,7 +24,9 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Audit log | Proof | yes | 365 days, `RELAY_AUDIT_DAYS` |
 | Network addresses | Limits against attacks | in memory only | minutes |
 
-No e-mail addresses, no phone numbers, no log of requests.
+No phone numbers, no log of requests. An e-mail address is never required.
+
+**Notices by e-mail** go through your mail server and that of the receiver. They contain names of open channels and numbers, never a message, a sender or the name of an encrypted conversation. Name your mail provider among the recipients.
 
 ## Principles
 
@@ -50,7 +56,7 @@ removes the profile and keys, erases messages and files, and replaces the name e
 
 **What it cannot do.**
 
-* *Backups* contain the data until they expire. Choose a period (we suggest 30 days) and repeat erasures after a restore.
+* *Backups* are encrypted and contain the data until they expire. Choose a period (we suggest 30 days, `backup.sh FOLDER 30`) and repeat erasures after a restore.
 * *Other servers* get the order to delete, but you cannot check that they obey. Regulate it in a contract.
 * *Files that people saved* are outside of Relay.
 * *The export* contains encrypted messages in encrypted form, because the server cannot read them. People see them in clear in the app.
@@ -74,7 +80,7 @@ channels. If you switch on recovery by the organisation, regulate who may use it
 | Purposes | Communication, cooperation, documentation of decisions |
 | Persons | Employees, guests, partners |
 | Categories of data | See *What is stored*; contents may contain special categories (Article 9) |
-| Recipients | Members of the channels; operators of connected servers: …; hosting: … |
+| Recipients | Members of the channels; operators of connected servers: …; hosting: …; mail provider: … |
 | Third countries | none / … |
 | Erasure | Accounts: … after leaving. Channels: … Backups: 30 days. Audit log: 365 days |
 | Measures | End-to-end encryption, TLS 1.3, roles, second factor, audit log, separate storage of the master key, encrypted disk |
@@ -86,7 +92,8 @@ channels. If you switch on recovery by the organisation, regulate who may use it
 | Strangers read confidential messages | high | End-to-end encryption, safety numbers | low |
 | Operator reads messages | medium | Letter and Sealed letter channels | low; web client: trust in the operator |
 | Backup is stolen | high | Encrypted contents, master key kept separately, encrypted disk | low |
-| Account is taken over | high | Second factor, passkeys, lockout, end sessions | medium |
+| Account is taken over | high | Second factor, passkeys, lockout, end sessions. By e-mail only the account, never earlier encrypted messages | medium |
 | Data are kept too long | medium | Storage periods | low, if they are set |
 | Monitoring of employees | medium | No evaluation, rules with the works council | low |
-| Access is lost | medium | Recovery code, passkeys, optional recovery | low |
+| Access is lost | medium | Recovery code, key file, passkeys, e-mail, optional recovery | low |
+| Too many people have access | medium | Groups: leaving one ends all access that came from it; overview per team and channel | low, if groups are kept up to date |

@@ -7,7 +7,7 @@ Messages for your team, sealed like a letter. Relay is a chat server that you ru
 
 ![A conversation in Relay. A picture from a message is open in a window beside the messages.](docs/images/preview.png)
 
-> **State: 0.1, a first version.** The encryption has not been audited by outsiders. Calls, live streams, push notifications and single sign-on are missing. Read [what it does not give you](docs/security/cryptography.md#what-this-does-not-give-you) before you rely on it.
+> **State: 0.1, a first version.** The encryption has not been audited by outsiders. Calls, live streams, push notifications on phones and single sign-on are missing. Read [what it does not give you](docs/security/cryptography.md#what-this-does-not-give-you) before you rely on it.
 
 [Why](#why) · [What it can do](#what-it-can-do) · [Start](#start) · [Apps](#apps) · [How it works](#how-it-works) · [Security](#security) · [Development](#development) · [Roadmap](#roadmap)
 
@@ -33,12 +33,15 @@ The level of a channel can never be changed, not even by the server. Direct chat
 
 * **Chat:** teams; private, team and public channels; direct chats with up to 10 people; replies, reactions, mentions, editing, deleting for everybody.
 * **Files:** pictures, videos and PDF files appear as thumbnails. A click opens a window that does not block the conversation, can be moved and resized, and leads through all media and pages.
+* **Nothing gets lost:** a line shows what is new since your last visit. Notices on the computer or by e-mail, for each conversation at once, hourly, daily or weekly, and never with the text of a message.
 * **Search** across everything, on the device for encrypted channels.
 * **Connected servers:** organisations write to each other, each on its own server. Administrators choose the servers.
 * **Extensions:** plugins in WebAssembly without access to network or files, webhooks, and bots with keys of their own.
-* **Security for accounts:** passkeys, second factor, device list, safety numbers, and optional recovery by several administrators together, only for those who agree.
-* **Administration:** one command line tool, tamper-evident audit log, storage periods, backup and restore.
-* **Data protection:** no e-mail addresses, no telemetry, export and erasure, templates for the GDPR.
+* **Security for accounts:** passkeys, second factor, device list, safety numbers.
+* **Ways back in:** recovery code, key file for the safe, a new password by e-mail that cannot open old messages, and optional recovery by several administrators together, only for those who agree.
+* **For thousands of people:** groups that open teams and channels, changes for many accounts at once, sign-up with few rights for new people.
+* **Administration:** in the app and with one command line tool; tamper-evident audit log, storage periods, one encrypted file as backup.
+* **Data protection:** e-mail addresses only if somebody wants them, no telemetry, export and erasure, templates for the GDPR.
 * **For everybody:** built for WCAG 2.2 AA, keyboard, screen readers, light and dark, German and English.
 
 ## Start
@@ -130,7 +133,7 @@ You need Rust 1.94 or newer, Node.js 26 and PostgreSQL 18.
 rustup target add wasm32-unknown-unknown
 cargo test                                                      # libraries, server, command line
 cd clients/web && npm ci && npm run wasm && npm test            # React client
-cargo run -p relay-server --features testing --example dev      # throw-away server
+cargo run -p relay-server --features testing --example dev      # throw-away server, RELAY_DEV_PEOPLE=5000 fills it
 npm run dev                                                     # http://localhost:5173
 ```
 
@@ -138,10 +141,10 @@ npm run dev                                                     # http://localho
 
 ## Roadmap
 
-In the order in which we think it helps most:
+In the order in which we think it helps most. [What is still missing](docs/features.md#what-is-still-missing) has the whole list.
 
 1. External audit of the encryption
-2. Notifications while the app is closed
+2. Notifications on phones, and while the app is closed
 3. Signed packages for all systems
 4. Voice and video calls, live streams
 5. Single sign-on that cannot open messages

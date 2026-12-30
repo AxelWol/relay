@@ -14,6 +14,8 @@ cargo run -p relay-server --features testing --example dev     # throw-away serv
 npm run dev                                                    # http://localhost:5173
 ```
 
+The throw-away server understands `RELAY_DEV_PEOPLE=5000` (that many accounts, to try large lists) and `RELAY_DEV_DIR=folder` (writes an invitation for an administrator and every e-mail into this folder instead of sending it). The browser tests use both.
+
 The Rust client: `dx serve --desktop -p relay-app` from the root of the repository.
 
 To look around without setting anything up, start `cargo run -p relay-client --example demo` instead of the throw-away server. It has example people and conversations on every security level; `anna` is the administrator, `ben`, `carla` and `david` are members. It prints their password, which is also in [demo.rs](../crates/relay-client/examples/demo.rs). In the app, enter `localhost:8080` as the address. To be two people at once, start the app a second time with `RELAY_DATA` set to another folder.
@@ -29,6 +31,8 @@ To look around without setting anything up, start `cargo run -p relay-client --e
 | Rust client in the browser | `RELAY_CLIENT=rust npm run e2e` |
 | Windows app | `RELAY_DESKTOP=path/to/relay-app.exe npx playwright test desktop` |
 | Containers, backup, restore | `deploy/test.sh` |
+
+The pictures of the documentation: `PICTURES=../../docs/images npx playwright test pictures`.
 
 The browser tests are the same for both clients, so buttons and labels must be the same too. They run with the security headers of the container.
 

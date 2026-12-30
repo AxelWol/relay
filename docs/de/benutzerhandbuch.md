@@ -2,16 +2,24 @@
 
 [English](../user-guide.md)
 
-Mit Relay schreiben Sie Kolleginnen, Kollegen und Partnern. Sie brauchen die Adresse Ihres Servers und eine Einladung Ihrer Administration.
+Mit Relay schreiben Sie Kolleginnen, Kollegen und Partnern. Sie brauchen die Adresse Ihres Servers und meist eine Einladung Ihrer Administration.
 
 ## Konto anlegen
 
-1. Öffnen Sie den Einladungslink.
+1. Öffnen Sie den Einladungslink. Auf manchen Servern geht es auch ohne.
 2. Geben Sie Ihren Namen, einen Benutzernamen und ein Passwort mit mindestens 12 Zeichen ein. Vier zufällige Wörter sind sicher und leicht zu merken.
-3. **Schreiben Sie den Wiederherstellungscode auf.** Wenn Sie Ihr Passwort vergessen, öffnet nur dieser Code Ihre Nachrichten. Bewahren Sie ihn wie einen Ersatzschlüssel auf, auf Papier und nicht als Foto.
+3. **Schreiben Sie den Wiederherstellungscode auf.** Wenn Sie Ihr Passwort vergessen, öffnet dieser Code Ihre Nachrichten wieder. Bewahren Sie ihn wie einen Ersatzschlüssel auf, auf Papier und nicht als Foto.
 4. Beginnen Sie zu chatten.
 
+**Ohne Einladung** beginnen Sie vielleicht als *neues Mitglied*. Dann finden Sie nur Kanäle, die für neue Personen offen sind, bis Ihre Administration Ihnen mehr gibt.
+
 Ihre Organisation fragt vielleicht, ob sie Ihr Konto wiederherstellen darf. Sie können Nein sagen. Bei Ja könnten mehrere Administratoren gemeinsam Ihre Nachrichten lesen; ein Hinweis erinnert Sie dauerhaft daran.
+
+## Anmelden
+
+Die installierte App kann sich Server und Benutzernamen merken und, wenn Sie möchten, auch das Passwort. Es liegt dann im geschützten Speicher Ihres Systems, unter Windows in der Anmeldeinformationsverwaltung. Im Browser bietet der Browser selbst das Merken an. Nutzen Sie das nicht an einem gemeinsam benutzten Computer.
+
+Meist bleiben Sie angemeldet und sehen diese Seite selten.
 
 ## Schreiben
 
@@ -20,6 +28,8 @@ Ihre Organisation fragt vielleicht, ob sie Ihr Konto wiederherstellen darf. Sie 
 * Enter sendet, Umschalt+Enter beginnt eine neue Zeile. Mit `@` erwähnen Sie jemanden.
 * `**fett**`, `*kursiv*` und `` `Code` `` werden formatiert.
 * Jede Nachricht können Sie beantworten, mit einem Zeichen versehen und, wenn sie von Ihnen ist, ändern und löschen. Löschen gilt für alle.
+
+Öffnen Sie eine Unterhaltung, zeigt eine Linie mit **Neue Nachrichten**, bis wohin Sie gelesen haben, und jede neue Nachricht ist markiert. Relay beginnt dort und nicht am Ende.
 
 Konnte eine Nachricht nicht gesendet werden, steht das dabei, mit einem Knopf zum Wiederholen. Lassen Sie Relay offen, bis alles gesendet ist.
 
@@ -53,6 +63,19 @@ Beim Anlegen eines Kanals wählen Sie, wie vertraulich er ist und wer ihn findet
 
 Dürfen Personen von verbundenen Servern teilnehmen, liegen Kopien der Nachrichten auch auf deren Servern. Die Details zeigen, auf welchen.
 
+**Gruppen:** Nutzt Ihre Organisation Gruppen, lassen Sie in den Details eines Kanals eine ganze Gruppe hinein. Wer später in die Gruppe kommt, ist auch dabei. In verschlüsselten Kanälen bittet Relay Sie zuerst um eine Bestätigung, damit niemand unbemerkt hineinkommt.
+
+## Benachrichtigungen
+
+In den Einstellungen legen Sie fest, was für alle Unterhaltungen gilt, in den Details einer Unterhaltung, was nur für diese gilt.
+
+* **Auf Ihren Geräten:** sofort, stündlich, täglich, wöchentlich oder nie. Das geht, solange Relay geöffnet ist, auch im Hintergrund. Der Browser fragt vorher um Erlaubnis.
+* **Per E-Mail:** mit derselben Auswahl. Tragen Sie zuerst Ihre Adresse ein und bestätigen Sie sie mit einem Code. Sie bekommen nur Post über Nachrichten, die Sie noch nicht gelesen haben.
+
+Eine Benachrichtigung sagt, wo es wie viel Neues gibt, nie, was geschrieben wurde.
+
+Auf Telefonen und Tablets kann die App noch nicht benachrichtigen. Nutzen Sie dort E-Mail.
+
 ## Suche
 
 Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden auf Ihrem Gerät durchsucht; das erste Mal kann deshalb etwas dauern.
@@ -60,6 +83,21 @@ Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden a
 ## Ein weiteres Gerät
 
 Öffnen Sie Relay dort und melden Sie sich an. Unterhaltungen und Verlauf erscheinen von selbst. In den Einstellungen melden Sie ein verlorenes Gerät ab.
+
+## Den Zugang nie verlieren
+
+Ihre Nachrichten sind mit Ihrem Passwort verschlossen. Niemand kann sie für Sie öffnen. Behalten Sie deshalb **mindestens zwei** dieser Schlüssel:
+
+| Schlüssel | Gut zu wissen |
+|---|---|
+| **Wiederherstellungscode** | Auf Papier. Ein neuer ersetzt den alten |
+| **Schlüsseldatei** | *Einstellungen → Anmeldung und Sicherheit → Schlüsseldatei speichern.* Legen Sie sie auf einem USB-Stick an einen sicheren Ort, nicht neben Ihren Computer. Ein Kennwort schützt sie, falls jemand sie findet. Eine neue Datei ersetzt die alte |
+| **Passkey** | Nur im Browser |
+| **Ein angemeldetes Gerät** | Damit wählen Sie mit einem Code per E-Mail ein neues Passwort |
+
+**So holen Sie einen Schlüssel zurück:** Wählen Sie auf der Anmeldeseite *Passwort vergessen?* und dann *Wiederherstellungscode verwenden* oder *Schlüsseldatei verwenden*. Alles ist wieder da.
+
+**Ist alles verloren** und haben Sie eine E-Mail-Adresse bestätigt, wählen Sie dort *Neuanfang per E-Mail*. Konto und Kanäle bleiben, aber Sie beginnen mit neuen Schlüsseln: Frühere verschlüsselte Nachrichten bleiben verschlossen. Andere sehen, dass sich Ihr Schlüssel geändert hat, und müssen Sie wieder hereinlassen. Finden Sie das alte Passwort, den Code oder die Datei später, öffnen Sie die früheren Nachrichten in den Einstellungen unter *Nachrichten von vor Ihrem Neuanfang*.
 
 ## Mehr Sicherheit
 
@@ -80,13 +118,14 @@ Relay funktioniert mit Tastatur und Screenreader, in hellen und dunklen Farben u
 
 | Problem | Lösung |
 |---|---|
-| Passwort vergessen | Auf der Anmeldeseite den Wiederherstellungscode benutzen und ein neues Passwort wählen |
-| Passwort und Code verloren | Niemand kann Ihre Nachrichten öffnen. Bitten Sie um ein neues Konto |
+| Passwort vergessen | [Den Zugang nie verlieren](#den-zugang-nie-verlieren) |
+| Alles verloren und keine E-Mail-Adresse | Niemand kann Ihre Nachrichten öffnen. Bitten Sie um ein neues Konto |
+| Ich finde eine Person oder einen Kanal nicht | Vielleicht sind Sie ein *neues Mitglied*. Fragen Sie Ihre Administration |
 | Dem Gerät fehlt noch der Schlüssel | Warten Sie, bis ein anderes Mitglied online ist. Es geht von selbst |
 | Nachricht von vor Ihrem Beitritt | Sie können sie nicht lesen; das ist gewollt |
 | Relay ist in einem anderen Tab offen | Nur ein Tab kann die Schlüssel benutzen. Holen Sie Relay hierher |
 | Telefon mit dem zweiten Faktor verloren | Ihre Administration kann ihn entfernen |
-| Keine Meldungen, wenn Relay geschlossen ist | Das kann Relay noch nicht |
+| Keine Meldungen, wenn Relay geschlossen ist | Schalten Sie Benachrichtigungen per E-Mail ein |
 
 ## Ihre Daten
 

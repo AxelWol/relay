@@ -54,8 +54,8 @@ tests run against both. A flaw in the encryption has to be fixed only once.
 
 ## Conversations
 
-A **server** has people, teams and channels. A **team** groups people. A **channel** may belong to a
-team. A **direct conversation** has 2 to 10 people and is always private and end-to-end encrypted.
+A **server** has people, groups, teams and channels. A **team** is a place with channels of its own. A **channel** may belong to a
+team. A **group** is a set of people that is given access to teams and channels, so that nobody has to assign thousands of people one by one. A **direct conversation** has 2 to 10 people and is always private and end-to-end encrypted.
 
 Two properties describe a channel:
 
@@ -72,6 +72,27 @@ Two properties describe a channel:
 
 Encrypted channels are always private. A channel that anybody may join has no secrets, and showing a
 lock there would mislead people. The database checks these rules a second time.
+
+### Groups and large numbers
+
+A group is linked to a team or channel with a role. The database keeps for each member both the role that applies and the one given personally; joining or leaving a group recalculates the first and never touches the second.
+So reading rights stays one simple query, however many groups there are.
+
+The server never adds people to encrypted channels. It returns the missing ones with the link, and the client of a channel administrator adds them after a confirmation.
+
+Clients get the full list of members only for encrypted channels, which are limited to 1000 people, and for small open ones. Open channels with more than 200 members arrive with a part of them and a number; lists, mentions and searches then ask the server
+page by page. All lists for choosing people work this way and are tested with 5000 accounts.
+
+### Settings and roles while people work
+
+Settings in the database take precedence over the environment. A change of settings or roles wakes every waiting client through `LISTEN/NOTIFY`, so buttons appear or disappear at once. New people without an invitation can have the role *newcomer*:
+they find only channels marked for them.
+
+## Notices and e-mail
+
+While a client is open, it shows notices itself. The server knows only the choice (*at once, hourly, daily, weekly, off*), for the account and for each conversation.
+
+For e-mail a job looks every 30 seconds for unread messages that are due, and remembers what it has reported. The text comes from the same language files as the apps. E-mail goes through your own mail server; there is no other service.
 
 ## How a message travels
 
@@ -148,6 +169,8 @@ PostgreSQL holds accounts, channels, events and sealed keys; files are in a fold
 somebody deletes it, unless a channel has a storage period. Deleting removes text, keys and files and leaves
 only a marker. Open channels are searched by the server, encrypted ones on the device.
 
+A **backup** is one encrypted stream of all tables and files, made within one database transaction, so it is consistent while people write. Restoring happens in one transaction too: it succeeds completely or changes nothing.
+
 The server process keeps no state, except for rate limits and the plugins it has loaded. Relay is
 tested with one server process per database.
 
@@ -161,4 +184,5 @@ tested with one server process per database.
 | Dioxus | Tauri, Flutter, native apps | The Rust client was required for all platforms; this has one source for all |
 | Long polling | WebSocket | See above |
 | Caddy | nginx | Gets and renews certificates by itself |
-| No e-mail address or phone number | Sign-up by e-mail | Not collected means not lost |
+| E-mail address only if somebody wants it | Sign-up by e-mail | Not collected means not lost |
+| Groups written into the member lists | Checking groups with each request | One simple rule for rights, fast with thousands of people |

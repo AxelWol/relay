@@ -25,25 +25,108 @@ The script asks for host name and title, creates keys, builds and starts three c
 ### Afterwards
 
 - [ ] Copy `deploy/secrets/relay_master_key` to a safe place, away from the backups.
-- [ ] Set `RELAY_IMPRINT_URL` and `RELAY_PRIVACY_URL` in `.env`, then `docker compose up -d`.
+- [ ] Open *Administration* in Relay and enter the addresses of imprint and privacy notice.
+- [ ] Decide who can sign up, and create [groups](#groups) if you have more than a few dozen people.
+- [ ] Set up [e-mail](#e-mail), if people should get notices or a new password that way.
 - [ ] Set up the daily backup and try a restore on another machine.
 - [ ] Turn on a passkey or the second factor for your own account.
 - [ ] Decide on storage periods ([data protection](privacy/gdpr.md)).
 
-## Settings
+## Administration in the app
 
-In `deploy/.env`. Apply with `docker compose up -d`.
+People with the role *administrator* find **Administration** on the left, in every client. Everything there also works on the [command line](#the-command-line).
+
+| Area | What you do there |
+|---|---|
+| Overview | Numbers, state of e-mail, age of the last backup |
+| Server settings | Name, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
+| Accounts | Find, invite, block, sign out, change roles; also for hundreds of people at once |
+| Groups | Create groups, put people in, see what each group opens |
+| Teams | Members and groups of each team |
+| Channels | Archive, open for new members, appoint an administrator, delete. **Never the contents** |
+| Log | Who changed what |
+
+![Server settings in the administration.](images/settings.png)
+
+What you set here applies at once, to all people who are signed in, and takes precedence over `.env`. `relay-admin settings reset KEY` gives the value from `.env` back.
+
+## Who can sign up
+
+| Choice | `registration` | Meaning |
+|---|---|---|
+| Only people with an invitation | `invite` | The default |
+| Everybody, as a new member | `newcomer` | People create their account themselves. They find and enter only public channels in which *Open to new members* is on. They cannot search for people, write to somebody first, or create anything |
+| Everybody, with all rights of a member | `member` | Only for closed networks |
+
+A new member becomes a full member when an administrator changes the role, or by itself after the number of days you set. An invitation gives the role that it was made for, whatever is set here. To open a channel for new members, use its details or `relay-admin channel newcomers NAME on`. It has to be public and a *Postcard*.
+
+## Groups
+
+With 5000 people nobody assigns channels one by one. Put people into groups, such as *Nursing* or *Site Hamburg*, and give the **group** access to teams and channels.
+
+* **Group to team:** an administrator of the team or the server, under *Teams*. The members of the group then see all channels that are open to the team.
+* **Group to channel:** an administrator of the **channel**, in its details. Administrators of the server cannot do this, because it would let them into private channels.
+* **Role:** each link has one: reader, member or administrator. If somebody has several, the highest applies. What you gave somebody personally stays when they leave the group.
+* **Joining and leaving:** whoever joins the group gets access at once, and whoever leaves loses what came only from it. For the same reason you cannot remove somebody from a channel who is there through a group; take them out of the group.
+* **New people:** choose groups that everybody joins, or choose a group for an invitation.
+
+**Encrypted channels are different, on purpose.** The server must not be able to slip somebody in. So it only tells the administrators of the channel who is missing, and one of them confirms with a click. Removing works at once. An encrypted channel can have at most 1000 people.
+
+All lists in which you choose or change people load page by page and have a search. We test them with 5000 accounts.
+
+![Changing 111 accounts at once.](images/accounts.png)
+
+```bash
+relay-admin group create Nursing --description "All wards"
+relay-admin group add Nursing --file names.txt                  # one user name per line
+relay-admin group link Nursing Hospital --role member           # access to the team Hospital
+relay-admin user change --search hamburg --join "Site Hamburg"  # everybody whom the search finds
+```
+
+## E-mail
+
+Optional. Relay uses it for notices about new messages and for new passwords. The address of the mail server contains a password, so it goes into a file:
+
+```bash
+cd /opt/relay/deploy
+sudo sh -c 'umask 077; echo "smtps://user:password@mail.example.org" > secrets/relay_smtp_url'
+sudo nano .env                  # RELAY_MAIL_FROM=Relay <relay@example.org>
+sudo ./setup.sh
+relay-admin mail test you@example.org
+```
+
+`smtps://` is usual for port 465, `smtp://…:587` uses STARTTLS. Without encryption Relay sends only to a mail server on the same machine.
+
+* People enter their address themselves and confirm it with a code. Administrators do not see it.
+* A notice contains the names of open channels and numbers, for encrypted ones only a number. **Never** a message or a sender.
+* Both uses can be switched off separately in the server settings.
+
+## Forgotten passwords
+
+You cannot set a password for somebody. What helps, in this order:
+
+1. The recovery code, a key file or a passkey.
+2. A device that is still signed in: *Settings → Sign-in and security → Change password*, with a code by e-mail.
+3. If everything is lost and an e-mail address was confirmed: *Forgot your password?* → *New start with an e-mail*. The account goes on **with new keys**. Name, groups, teams and channels stay, but encrypted messages from before stay locked. In encrypted channels a member has to let the person in again; ask them to check by phone first. Whoever finds the old password, code or key file later can open the old messages in the settings.
+4. [Recovery by the organisation](#recovery-by-the-organisation), if the person agreed to it earlier.
+
+Whoever controls the mailbox can take over the **account**, but not the encrypted history. If that is too much for you, switch off *New password by e-mail*, or ask people to use a second factor, which is needed here too.
+
+## Settings in the file
+
+In `deploy/.env`. Apply with `docker compose up -d`. Those marked with * can be changed in the app.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `RELAY_SERVER_NAME` | | Host name. Permanent |
-| `RELAY_DISPLAY_NAME` | | Name of your organisation, shown when signing in |
+| `RELAY_DISPLAY_NAME` * | | Name of your organisation, shown when signing in |
 | `RELAY_CRYPTO_PROFILE` | `hybrid-pq` | Or `bsi-c1`. Permanent |
 | `RELAY_TLS` | empty | Empty: Let's Encrypt. `internal`: own certificate authority, for closed networks |
 | `RELAY_ACME` | empty | `email it@example.org`, for warnings about certificates |
-| `RELAY_IMPRINT_URL`, `RELAY_PRIVACY_URL` | empty | Legal pages |
-| `RELAY_OPEN_REGISTRATION` | `false` | `true`: anybody may create an account |
-| `RELAY_MAX_UPLOAD_MB` | 200 | Largest file |
+| `RELAY_IMPRINT_URL`, `RELAY_PRIVACY_URL` * | empty | Legal pages |
+| `RELAY_REGISTRATION` * | `invite` | `invite`, `newcomer` or `member`, see [above](#who-can-sign-up) |
+| `RELAY_MAIL_FROM` | empty | Sender of e-mails |
+| `RELAY_MAX_UPLOAD_MB` * | 200 | Largest file |
 | `RELAY_AUDIT_DAYS` | 365 | How long the audit log is kept |
 | `RELAY_REQUESTS_PER_MINUTE` | 2400 | Per person |
 | `RELAY_SIGN_UPS_PER_HOUR` | 120 | Per network address. Raise it while a whole office signs up |
@@ -59,27 +142,36 @@ The server also reads `RELAY_LOG` (for example `info`), and every setting can co
 alias relay-admin='docker compose -f /opt/relay/deploy/compose.yaml exec server relay-admin'
 ```
 
-`--json` gives output for scripts and `--help` explains each command.
+It writes directly to the database, so it also works while the server is stopped. `--json` gives output for scripts and `--help` explains each command.
 
 | Task | Command |
 |---|---|
 | Is everything all right? | `relay-admin doctor` |
 | How much is stored? | `relay-admin stats` |
 | Invite one person | `relay-admin invite` |
-| Invite a team of 30 for 3 days | `relay-admin invite --team Sales --uses 30 --days 3` |
-| Find people | `relay-admin user list kim` |
-| Make somebody administrator, guest or bot | `relay-admin user role kim admin` |
+| Invite 30 people into team and group for 3 days | `relay-admin invite --team Sales --group Nursing --uses 30 --days 3` |
+| Find people | `relay-admin user list kim`, with `--role`, `--group`, `--blocked` |
+| Change the role | `relay-admin user role kim admin` |
+| Change many at once | `relay-admin user change --in-group Interns --block`. Shows how many and asks |
+| Settings | `settings show`, `settings set registration newcomer`, `settings reset registration` |
+| Groups | `group list`, `group create`, `group add`, `group remove`, `group members`, `group link`, `group unlink`, `group delete` |
 | Somebody leaves | `relay-admin user block kim` |
 | Laptop stolen | `relay-admin user sign-out kim` |
 | Phone with the second factor lost | `relay-admin user reset-totp kim`. Check who is asking! |
-| Teams | `relay-admin team create Sales`, `team add Sales kim --role admin`, `team remove Sales kim` |
-| Channels, without contents | `relay-admin channels` |
+| Teams | `relay-admin team create Sales`, `team add Sales kim --role admin`, `team remove Sales kim`, `team delete Sales` |
+| Channels, without contents | `channel list`, `channel archive`, `channel restore`, `channel newcomers NAME on` |
+| The last administrator of a channel left | `relay-admin channel admin NAME kim`; kim must be in it |
+| Delete a channel for good | `relay-admin channel delete NAME` |
+| Is e-mail working? | `relay-admin mail test you@example.org` |
+| Backup | `backup create`, `backup verify`, `backup restore`, see [below](#backup-and-restore) |
 | Reported messages | `relay-admin report list`, `report resolve ID` |
 | Who changed what | `relay-admin audit show`, `audit verify` |
 | Request for information | `relay-admin privacy export kim > kim.json` |
 | Request for erasure | `relay-admin privacy erase kim`, optionally `--keep-messages` |
 
 You cannot read encrypted channels, change a password or open an account. That is intended.
+
+Some commands name a channel or group. If a name exists twice, use the ID that `list` shows.
 
 When somebody leaves: *block* first, which ends all sessions. *Erase* when no duty to keep data is left.
 
@@ -113,14 +205,31 @@ prints five parts. Give each to a different person, on paper; Relay does not kee
 ## Backup and restore
 
 ```bash
-15 3 * * * /opt/relay/deploy/backup.sh /mnt/backup        # crontab
+15 3 * * * /opt/relay/deploy/backup.sh /mnt/backup 30        # crontab: daily, keep the newest 30
 ```
 
-The archive has the database, files and settings, **not the master key**. Messages of protected channels are encrypted in it; those of open channels are not, so protect it. Delete old archives after a fixed time.
+This writes **one file with everything**: database, attachments and settings of the app. People can go on working. The file is encrypted with a key made from the master key, and the script reads it again completely before it says that all is well. Beside it lies a small `.env` file for setting up a new machine.
 
-On a new machine: clone the repository, put `.env` and `secrets/relay_master_key` in place, run `setup.sh`, then `./restore.sh relay-….tar.gz`. Afterwards repeat erasures that happened since the backup.
+**The master key is not in the backup.** Keep a copy of `secrets/relay_master_key` somewhere else. Without it the backup is worthless, for thieves and for you.
 
-Without the master key nobody can sign in. It cannot be replaced.
+*Administration → Overview* and `relay-admin doctor` warn when the last backup is older than a week.
+
+### Restore
+
+```bash
+cd /opt/relay/deploy
+sudo ./restore.sh /mnt/backup/relay-chat.example.org-….relaybackup
+```
+
+On a new machine, clone the repository first, put `.env` and `secrets/relay_master_key` in place and run `setup.sh`.
+
+The script checks the file, asks, stops the server and replaces everything that is stored. If something goes wrong, the old state remains. Then:
+
+* Messages written after the backup are gone from the server. The clients notice the restore and adjust themselves.
+* Repeat erasures that happened since the backup ([data protection](privacy/gdpr.md)).
+* Connected servers may have newer messages of shared channels than you.
+
+**Try it once a year on another machine.** A backup that was never restored is a hope.
 
 ## Update
 
@@ -129,6 +238,13 @@ cd /opt/relay && ./deploy/backup.sh && git pull && ./deploy/setup.sh
 ```
 
 Changes to the database run by themselves. Going back to an older version needs the backup.
+
+### From a version without groups
+
+* **All together:** apps and connected servers with the older version cannot talk to the new one. Update connected servers on the same day and give people the new app. The web clients update themselves.
+* `RELAY_OPEN_REGISTRATION=true` still works, but now lets people in as *new members* with few rights. For the old behaviour set `RELAY_REGISTRATION=member`.
+* `relay-admin channels` is now `relay-admin channel list`.
+* Backups have a new format. Make one right after the update; the old `.tar.gz` files can be restored only with the old version.
 
 Base images get security updates too: `docker compose build --pull && docker compose up -d`, once a month.
 
@@ -144,7 +260,10 @@ Base images get security updates too: `docker compose build --pull && docker com
 | *profile* error at start | `RELAY_CRYPTO_PROFILE` was changed. Change it back |
 | *Too many attempts* in an office | All share one address. Raise `RELAY_SIGN_UPS_PER_HOUR` |
 | Federation: signature refused | The clocks differ by more than 2 minutes. Use NTP |
-| Somebody lost everything | Without recovery there is only a new account |
+| Somebody lost everything | See [forgotten passwords](#forgotten-passwords) |
+| No e-mails arrive | `relay-admin mail test` shows the answer of the mail server. Look into the spam folder too |
+| A group is linked, but people are missing in a channel | It is encrypted: an administrator of the channel has to confirm them in its details |
+| Somebody cannot be removed | They are in through a group. Take them out of it |
 
 ## Behind your own proxy
 

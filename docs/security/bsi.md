@@ -30,6 +30,7 @@ Otherwise we recommend `hybrid-pq`: whoever records messages today could decrypt
 | Key derivation | HKDF | met |
 | Passwords | Argon2id, 64 MiB, 3 passes; keyed HMAC on the server | met |
 | Secret sharing | Shamir (chapter 7) | met |
+| Backups | AES-256-GCM in chunks, key from the master key by HKDF | met |
 | Random numbers | Generator of the operating system | met on usual systems |
 | Signatures between servers | ECDSA P-384 | met |
 | TLS | 1.3 only | met. Caddy also offers ChaCha20 and X25519, which TR-02102-2 does not list. Restrict them in the `Caddyfile` if you need to prove it. |
@@ -40,10 +41,10 @@ These modules concern the operation and remain your task. What Relay contributes
 
 | Module | Contribution |
 |---|---|
-| ORP.4 Identities and access | Roles, second factor, passkeys, lockout, ending sessions |
+| ORP.4 Identities and access | Roles, groups, few rights for new people, second factor, passkeys, lockout, ending sessions |
 | CON.1 Cryptography | [Concept](cryptography.md), two profiles, keys separate from data |
 | CON.2 Data protection | [Data protection](../privacy/gdpr.md) |
-| CON.3 Backup | `backup.sh`, `restore.sh`; restoring is tested automatically |
+| CON.3 Backup | One encrypted file, checked after writing, key kept separately; restoring is tested automatically; warning if the last one is old |
 | OPS.1.1.5 Logging | Audit log with hash chain |
 | APP.3.1, APP.3.2 Web applications and servers | Headers, TLS, input checks, see [threat model](threat-model.md) |
 | APP.4.3 Databases | Own user without special rights, isolated network |

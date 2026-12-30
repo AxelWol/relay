@@ -16,7 +16,7 @@
 | **Listener** | Record network traffic, perhaps for decades | Read |
 | **Member** | Everything their account allows | See more, pretend to be someone else |
 | **Thief of a device** | Unlocked or locked device | Read |
-| **Thief of a backup** | Database and files, without master key | Read, guess passwords |
+| **Thief of a backup** | A copy of database and files, without master key | Read, guess passwords |
 | **Operator or intruder on the server** | All of the server | Read, slip into groups, change code |
 | **Other server** | Speak the federation protocol | Read more than it should, forge |
 | **Author of a plugin** | Run code on the server | Reach data, network |
@@ -50,7 +50,11 @@ flowchart LR
 | Clickjacking | `frame-ancestors 'none'` |
 | SQL injection | Parameters everywhere; no text of users in SQL |
 | Overload | Limits per person and network, for request sizes and uploads |
-| Mass registration | Invitation needed by default |
+| Mass registration | Invitation needed by default; limit per network. With open registration, people start as new members who cannot search for people or write to them first |
+| Taking over an account by e-mail | Code with 50 random bits, 30 minutes, 5 tries, only to a confirmed address; second factor still needed. The attacker gets the account with **new** keys, so no earlier encrypted message, and other members have to let the new key in. All devices are signed out. Can be switched off |
+| Finding out addresses through *Forgot your password?* | The answer is always the same |
+| Reading along in e-mails | Notices contain no message, no sender and no name of encrypted conversations |
+| Stolen key file | Optional passphrase with Argon2id; a new file ends the old one |
 
 ### 2. and 3. Containers and database
 
@@ -87,7 +91,9 @@ reach anything.
 
 ### 7. Administrators
 
-Can block accounts, end sessions, install plugins, connect servers. Cannot read encrypted channels. All this is recorded. Somebody with root rights on the machine can
+Can block accounts, end sessions, change settings, groups and teams, archive and delete channels, install plugins, connect servers. Cannot read encrypted channels, and cannot give
+themselves access to a private channel in the app. A group that opens an encrypted channel only *proposes* people; an administrator of the channel confirms them on their own device. All this is recorded. Deleting a
+channel asks for the password again. Somebody with root rights on the machine can
 read open channels, and change the server or the web client.
 
 ## The operator as an attacker
@@ -101,6 +107,16 @@ read open channels, and change the server or the web client.
 | Guess passwords | **Works for weak passwords**, slowly. |
 | Deliver a changed web client | **Works.** Use installed apps if that is a risk for you. |
 | Hold back messages | **Works**, and clients do not warn. They cannot be altered. |
+
+## Backups
+
+A backup is one file, encrypted with a key derived from the master key. It is useless without that key, and changed, missing or swapped parts are noticed. **Keep the master key elsewhere.** After a restore, clients
+discard keys that belong to the lost time, so an old state cannot be mixed with a newer one unnoticed.
+
+## Remembered passwords
+
+The installed apps store a password only if somebody asks for it, in the Credential Manager, the Keychain, the Secret Service or locked by the Android Keystore. Whoever can use the unlocked device can also open Relay with it. That
+is the same risk as staying signed in.
 
 ## Supply chain
 

@@ -68,8 +68,8 @@ knows yet. Comparing safety numbers reveals it. *Open:* key transparency.
 
 ## 8. Metadata
 
-The server knows who writes to whom, when and how much. We do not pretend otherwise. It has no e-mail
-addresses or phone numbers, stores no network addresses, and messages are padded. Hiding metadata from the server would
+The server knows who writes to whom, when and how much. We do not pretend otherwise. It has no
+phone numbers, knows an e-mail address only if somebody enters it, stores no network addresses, and messages are padded. Hiding metadata from the server would
 exclude team lists, moderation and federation. *Decision:* minimise it, do not hide it.
 
 ## 9. Moderation in rooms nobody can look into
@@ -95,10 +95,26 @@ and erasure of an account; the organisation has to decide on them. See [data pro
 
 ## 13. What is missing compared with Slack
 
-Calls and live streams, notifications while the app is closed, sign-in through a company directory, threads as a separate view, scheduled messages, a
-directory of ready-made apps. These are gaps, not principles. The most important for daily use are push notifications and calls;
+Calls and live streams, notifications on phones, sign-in through a company directory, threads as a separate view, scheduled messages, a
+directory of ready-made apps. The [whole list](features.md#what-is-still-missing) is longer. These are gaps, not principles. The most important for daily use are notifications on phones and calls;
 the most important for companies is single sign-on. With single sign-on the identity provider must never become able to open messages, which
 needs a design of its own.
+
+## 14. A new password by e-mail, in an encrypted chat?
+
+It sounds like a back door: who owns the mailbox owns the account. If it opened messages, it would be one. It cannot, because the server never had the key.
+
+**Decision:** e-mail gives back the *account*, not the *history*. Old keys are set aside and open with an old secret. Others see the changed key and decide. The person reads a clear warning before. *Remaining weakness:* a careless member
+lets the wrong person in, who then sees the past of *Letter* conversations. The text there says: ask by phone first. Those who find this too much switch it off.
+
+## 15. Groups give access. Do they not also give it to the operator?
+
+For *Postcard* channels yes, but the operator can read those anyway. For encrypted channels a group that adds people by itself would let the server add anybody. **Decision:** there the group only proposes, and a person confirms.
+It costs a click, and administrators of large encrypted channels will find that tedious. The honest answer for 5000 people is a *Postcard*: a secret among 5000 is none.
+
+## 16. Remembering the password
+
+Convenient, and a risk on shared computers. **Decision:** off by default, stored only where the system keeps other passwords, and never by the web client itself, which leaves it to the browser.
 
 ## What this review changed
 
