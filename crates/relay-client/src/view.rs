@@ -2,7 +2,7 @@
 
 use crate::state::{Chan, Item, Pin, Problem, State};
 use chrono::{DateTime, Utc};
-use relay_proto::*;
+use relay_proto::{policy::{self, Action}, *};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -27,8 +27,18 @@ pub struct ChannelView {
     pub waiting: bool,
     /// Addresses in the encryption group. Everybody else on the member list cannot read yet.
     pub can_read: Vec<UserAddr>,
+    pub can: Can,
     /// Servers other than our own that receive this channel.
     pub other_servers: Vec<String>,
+}
+/// What this person may do in a channel. Buttons for anything else are not shown.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Can {
+    pub post: bool,
+    pub add: bool,
+    pub remove: bool,
+    pub settings: bool,
+    pub moderate: bool,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Timeline {
@@ -47,6 +57,8 @@ pub struct MessageView {
     pub bot: bool,
     pub mine: bool,
     pub body: String,
+    /// The same text, split into styled pieces.
+    pub spans: Vec<crate::format::Span>,
     pub edited: bool,
     pub reply_to: Option<EventId>,
     pub mentions_me: bool,
@@ -117,7 +129,10 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     let mut other: Vec<_> = info.members.iter().map(|m| m.user.server().to_owned()).filter(|s| *s != st.server.server).collect();
     other.sort();
     other.dedup();
+    let may = |a| policy::allowed(&info, st.user.role, info.role_of(me), a);
+    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate) };
     Some(ChannelView {
+        can,
         id, title: title(&info, me), my_role: info.role_of(me), unread: news.len(), mentions: news.iter().filter(|m| m.mentions_me).count(),
         has_news: !news.is_empty(), waiting: ch.waiting, other_servers: other,
         typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(&info), &t.user)).collect(),
@@ -138,7 +153,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
         bot: info.is_some_and(|c| c.members.iter().any(|m| m.user == i.event.sender && m.bot)), mine: &i.event.sender == me,
-        body: String::new(), edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
+        body: String::new(), spans: vec![], edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
     };
     for i in ch.items.values() {
         let mut m = blank(i);
@@ -210,10 +225,13 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         if let Content::Text { body, reply_to, attachments, .. } = c {
             seq += 1;
             out.push(MessageView {
-                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), via: None, bot: false, mine: true, body: body.clone(), edited: false,
+                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), via: None, bot: false, mine: true, body: body.clone(), spans: vec![], edited: false,
                 reply_to: *reply_to, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, system: None,
             });
         }
+    }
+    for m in &mut out {
+        m.spans = crate::format::spans(&m.body);
     }
     Timeline { messages: out, has_older: ch.from > 1 }
 }

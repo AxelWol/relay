@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod channel;
+pub mod format;
 pub mod http;
 pub mod state;
 pub mod storage;
