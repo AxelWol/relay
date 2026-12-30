@@ -40,7 +40,7 @@ jobs:
       - name: It starts
         run: |
           sudo apt-get install -y ./out/*.deb
-          (timeout 15 xvfb-run -a dbus-run-session -- $(dpkg -L relay | grep /usr/bin/) && code=0 || code=$?; test $code = 124)
+          (timeout 15 xvfb-run -a dbus-run-session -- $(dpkg -L relay-app | grep '^/usr/bin/.') && code=0 || code=$?; test $code = 124)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: relay-linux, path: out, if-no-files-found: error }
 
