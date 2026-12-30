@@ -105,7 +105,8 @@ read open channels, and change the server or the web client.
 ## Supply chain
 
 Versions are fixed in `Cargo.lock` and `package-lock.json`; downloaded build tools are checked with SHA-256; actions of GitHub are fixed to a commit. `cargo audit` and `npm audit` run
-with each change and each week.
+with each change and each week. Known notices without a fix concern abandoned or outdated packages below the window library of the desktop app
+(`glib`, `tao`, `rand` 0.7 as a build tool, and others). The server and the web clients do not contain them. `.cargo/audit.toml` explains each exception.
 
 ## Remaining risks, by importance
 

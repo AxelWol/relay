@@ -1,0 +1,4 @@
+# zbus and zvariant are in Cargo.lock only because an optional part of `keyring` names them.
+# No build contains them; the automated check fails if that changes.
+[advisories]
+ignore = ["RUSTSEC-2026-0724", "RUSTSEC-2026-0740", "RUSTSEC-2026-0741"]
