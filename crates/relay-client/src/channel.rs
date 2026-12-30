@@ -164,7 +164,8 @@ impl Client {
                         for c in &a.added {
                             st.pin(&c.user, &c.identity_key);
                         }
-                        a.evicted || st.learn_current(id).is_ok()
+                        // Without the group, this device knows that it is out and can be let in again.
+                        if a.evicted { st.device.forget(id).is_ok() } else { st.learn_current(id).is_ok() }
                     }
                     Err(_) => false,
                 }
@@ -250,35 +251,49 @@ impl Client {
     /// Changes the encryption group and the member list in one step.
     async fn change_group(&self, st: &mut State, id: ChannelId, add: &[ClaimedKeys], drop: &(dyn Fn(&State, &DeviceCertificate) -> bool + Sync), members: Vec<MemberChange>) -> Result<()> {
         for _ in 0..TRIES {
-            let base = st.device.epoch(id).ok_or(Error::Waiting)?;
-            let c = st.device.change(id, add, |c| drop(st, c))?;
-            let next = st.device.next_epoch_key(id)?;
-            let protected = st.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.level == SecurityLevel::Protected);
-            let link = st.key(id, base).filter(|_| protected).map(|prev| message::seal_link(id, c.epoch, &next, prev));
-            self.save(st).await?;
-            match self.post_commit(id, &Self::post(&c, Some(base), link, members.clone())).await {
-                Ok(()) => {
-                    st.device.confirm(id)?;
-                    st.learn_current(id)?;
-                    return self.save(st).await;
-                }
-                Err(e) => {
-                    st.device.abandon(id)?;
-                    if !e.is(ErrorCode::StaleEpoch) {
-                        return Err(e);
-                    }
-                    Box::pin(self.catch_up(st, id)).await?;
-                }
+            if self.try_change(st, id, add, drop, members.clone()).await? {
+                return Ok(());
             }
+            Box::pin(self.catch_up(st, id)).await?;
         }
         Err(Error::Offline("the channel is very busy".into()))
+    }
+    /// `false` means that somebody else was faster.
+    async fn try_change(&self, st: &mut State, id: ChannelId, add: &[ClaimedKeys], drop: &(dyn Fn(&State, &DeviceCertificate) -> bool + Sync), members: Vec<MemberChange>) -> Result<bool> {
+        let base = st.device.epoch(id).ok_or(Error::Waiting)?;
+        let c = st.device.change(id, add, |c| drop(st, c))?;
+        let next = st.device.next_epoch_key(id)?;
+        let protected = st.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.level == SecurityLevel::Protected);
+        let link = st.key(id, base).filter(|_| protected).map(|prev| message::seal_link(id, c.epoch, &next, prev));
+        self.save(st).await?;
+        match self.post_commit(id, &Self::post(&c, Some(base), link, members)).await {
+            Ok(()) => {
+                st.device.confirm(id)?;
+                st.learn_current(id)?;
+                self.save(st).await?;
+                Ok(true)
+            }
+            Err(e) => {
+                st.device.abandon(id)?;
+                if e.is(ErrorCode::StaleEpoch) { Ok(false) } else { Err(e) }
+            }
+        }
     }
 
     /// Makes the encryption group match the member list, but only in the safe direction: whoever
     /// is no longer a member gets removed. Nobody is ever added because the server says so;
     /// that takes an encrypted request by a member.
     pub(crate) async fn tidy(&self, st: &mut State, id: ChannelId) -> Result<()> {
-        let Some(info) = st.chans.get(&id).and_then(|c| c.info.clone()).filter(|i| i.level.is_e2ee() && i.role_of(st.me()).is_some()) else { return Ok(()) };
+        let Some(mut info) = st.chans.get(&id).and_then(|c| c.info.clone()).filter(|i| i.level.is_e2ee()) else { return Ok(()) };
+        let Some(epoch) = st.device.epoch(id) else { return Ok(()) };
+        // A member list from before the group's last change does not know who was just added.
+        // Going by it would lock them out.
+        if info.epoch.is_none_or(|e| e < epoch) {
+            info = self.info(st, id).await?;
+        }
+        if info.epoch != Some(epoch) || info.role_of(st.me()).is_none() {
+            return Ok(());
+        }
         let Ok(group) = st.device.members(id) else { return Ok(()) };
         let members: Vec<UserAddr> = info.members.iter().map(|m| m.user.clone()).collect();
         let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
@@ -294,7 +309,11 @@ impl Client {
         if add.is_empty() && !group.iter().any(|c| c.device != st.device.id() && stale(st, c)) {
             return Ok(());
         }
-        self.change_group(st, id, &add, &stale, vec![]).await
+        if !self.try_change(st, id, &add, &stale, vec![]).await? {
+            // Look again who is a member now; this comes back here if there is still something to do.
+            Box::pin(self.catch_up(st, id)).await?;
+        }
+        Ok(())
     }
 
     // ---- Reading ----

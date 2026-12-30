@@ -335,3 +335,41 @@ async fn encrypted_conversation_across_servers() {
     }
     tokio::join!(a.stop(), b.stop());
 }
+
+/// Whoever is added while others write must stay in the group.
+#[tokio::test]
+async fn newcomers_are_never_locked_out() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben, carl) = (Arc::new(new(&s, "anna").await), Arc::new(new(&s, "ben").await), Arc::new(new(&s, "carl").await));
+    let ch = anna.create_channel(channel("Trubel", SecurityLevel::Protected)).await.unwrap();
+    for c in [&ben, &carl] {
+        anna.add_member(ch, &c.me().await, Role::Member).await.unwrap();
+        texts(c, ch).await;
+    }
+    let mut people = vec![];
+    for i in 0..8 {
+        people.push(new(&s, &format!("neu{i}")).await);
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let jobs: Vec<_> = [&ben, &carl].map(|c| {
+        let (c, stop) = (c.clone(), stop.clone());
+        tokio::spawn(async move {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                c.send(ch, Content::text("hallo")).await.unwrap();
+                while c.poll(0).await.unwrap() {}
+            }
+        })
+    }).into();
+    for p in &people {
+        anna.add_member(ch, &p.me().await, Role::Member).await.unwrap();
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for j in jobs {
+        j.await.unwrap();
+    }
+    anna.send(ch, Content::text("Alle da?")).await.unwrap();
+    for p in &people {
+        assert!(texts(p, ch).await.contains(&"Alle da?".into()), "{} was locked out", p.me().await);
+    }
+    s.stop().await;
+}
