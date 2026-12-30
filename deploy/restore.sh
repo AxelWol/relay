@@ -15,7 +15,7 @@ trap 'rm -rf "$work"' EXIT
 tar -C "$work" -xzf "$from"
 docker compose stop web server
 docker compose up -d --wait db
-pg() { docker compose exec -T db sh -c "PGPASSWORD=\$(cat /run/secrets/postgres_password) $1"; }
+pg() { docker compose exec -T db sh -c "export PGPASSWORD=\$(cat /run/secrets/postgres_password); $1"; }
 pg 'dropdb -U postgres --if-exists --force relay && createdb -U postgres -O relay -T template0 relay'
 pg 'pg_restore -U postgres -d relay --exit-on-error' < "$work/relay.dump"
 docker compose run --rm -T --no-deps --user root --entrypoint sh -v "${COMPOSE_PROJECT_NAME:-relay}_files":/files db -c 'find /files -mindepth 1 -delete && tar -C /files -xpf -' < "$work/files.tar"

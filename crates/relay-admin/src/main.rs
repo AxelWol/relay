@@ -292,7 +292,7 @@ async fn run(cli: Cli) -> Res {
             c.log("invite.create", role.as_str(), json!({ "uses": uses, "days": days, "team": team.as_ref().map(|t| t.id) })).await?;
             // After '#', so that the code never reaches a web server log.
             let link = format!("https://{}/#invite={token}", c.cfg.server);
-            c.out.show(&json!({ "invite": token, "link": link, "expires_at": until }), || format!("{link}\n\nCode: {token}\nValid until {}, {uses} use(s). Whoever has it can create a {} account.", until.format("%Y-%m-%d %H:%M UTC"), role.as_str()))
+            c.out.show(&json!({ "invite": token, "link": link, "expires_at": until }), || format!("{link}\n\nCode: {token}\nValid until {}, {uses} use(s). Whoever has it can create an account with the role {}.", until.format("%Y-%m-%d %H:%M UTC"), role.as_str()))
         }
         Cmd::User(u) => user(&c, u).await,
         Cmd::Team(t) => team(&c, t).await,
