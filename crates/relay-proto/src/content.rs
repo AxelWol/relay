@@ -43,6 +43,17 @@ impl Content {
         Self::Text { body: body.into(), reply_to: None, mentions: vec![], attachments: vec![] }
     }
 
+    /// Words the server indexes in open channels. File names also count in parts, so that
+    /// "report" finds "report-2026.pdf".
+    pub fn search_text(&self) -> Option<String> {
+        let Self::Text { body, attachments, .. } = self else { return None };
+        let mut s = body.clone();
+        for a in attachments {
+            s += &format!(" {} {}", a.name, a.name.replace(['.', '_', '-'], " "));
+        }
+        Some(s)
+    }
+
     /// Rejects content that no honest client produces.
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {

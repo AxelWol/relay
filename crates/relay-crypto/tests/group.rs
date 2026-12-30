@@ -79,6 +79,24 @@ fn second_device_joins_with_nobody_online() {
     }
 }
 
+/// Somebody with a single device must be able to repair it without help.
+#[test]
+fn a_device_that_lost_track_returns_on_its_own() {
+    for p in PROFILES {
+        let ch = ChannelId::new();
+        let (anna, bob) = (account("anna", p), account("bob", p));
+        let (a, b) = (device(&anna), device(&bob));
+        a.create_group(ch).unwrap();
+        let add = a.change(ch, &[claim(&bob, &[&b])], never).unwrap();
+        a.confirm(ch).unwrap();
+        // Bob never saw the welcome message.
+        let j = b.join_by_itself(ch, &add.group_info).unwrap();
+        a.apply(ch, &j.commit).unwrap();
+        assert_eq!(a.epoch_key(ch).unwrap(), b.epoch_key(ch).unwrap());
+        assert_eq!(a.members(ch).unwrap().len(), 2, "the old entry is replaced");
+    }
+}
+
 /// The attack that matters most: a hostile server knows the public group state and tries to add a listener.
 #[test]
 fn a_stranger_cannot_join_even_with_help_from_the_server() {

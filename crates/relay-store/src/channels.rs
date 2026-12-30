@@ -195,11 +195,9 @@ impl Store {
                 }
                 content.validate().map_err(StoreError::invalid)?;
                 let search = match content {
-                    Content::Text { body, attachments, .. } => Some(std::iter::once(body.as_str()).chain(attachments.iter().map(|a| a.name.as_str())).collect::<Vec<_>>().join(" ")),
+                    Content::Text { .. } => content.search_text(),
                     Content::Edit { target, body } => {
-                        let n = sqlx::query("UPDATE events SET search = to_tsvector('simple', $4) WHERE channel_id = $1 AND id = $2 AND sender = $3 AND kind = 'message'")
-                            .bind(channel.0).bind(target.0).bind(a.addr.to_string()).bind(body).execute(&mut *tx).await?.rows_affected();
-                        if n == 0 {
+                        if !apply_edit(&mut tx, channel, *target, &a.addr, body).await? {
                             return Err(StoreError::Forbidden("only your own messages can be edited"));
                         }
                         None
@@ -399,6 +397,10 @@ impl Store {
         }.fetch_all(&self.pool).await?;
         rows.iter().map(event_row).collect()
     }
+    /// Only the changes of the encryption group, for devices that were away for long.
+    pub async fn commits(&self, channel: ChannelId, after: i64, limit: i64) -> Result<Vec<Event>> {
+        sqlx::query("SELECT * FROM events WHERE channel_id = $1 AND seq > $2 AND kind = 'commit' ORDER BY seq LIMIT $3").bind(channel.0).bind(after).bind(limit.clamp(1, 500)).fetch_all(&self.pool).await?.iter().map(event_row).collect()
+    }
     /// All history links of a channel; needed by devices that joined later.
     pub async fn links(&self, channel: ChannelId) -> Result<Vec<EpochLinkPayload>> {
         let v: Vec<Json<EpochLinkPayload>> = sqlx::query_scalar("SELECT payload FROM events WHERE channel_id = $1 AND kind = 'epoch_link' ORDER BY seq").bind(channel.0).fetch_all(&self.pool).await?;
@@ -456,6 +458,16 @@ pub(crate) async fn insert_event(c: &mut PgConnection, e: &Event, search: Option
         .bind(e.channel.0).bind(e.seq).bind(e.id.0).bind(e.kind.as_str()).bind(e.sender.to_string()).bind(e.device.map(|d| d.0)).bind(e.at).bind(&e.payload).bind(search)
         .execute(c).await?.rows_affected();
     Ok(n > 0)
+}
+
+/// Replaces the text of a message in place, so that searching and exporting show the current one.
+pub(crate) async fn apply_edit(c: &mut PgConnection, channel: ChannelId, target: EventId, by: &UserAddr, body: &str) -> Result<bool> {
+    let old: Option<Value> = sqlx::query_scalar("SELECT payload FROM events WHERE channel_id = $1 AND id = $2 AND sender = $3 AND kind = 'message'").bind(channel.0).bind(target.0).bind(by.to_string()).fetch_optional(&mut *c).await?;
+    let Some(mut p) = old.filter(|p| p["type"] == "text") else { return Ok(false) };
+    p["body"] = json!(body);
+    let search = serde_json::from_value::<Content>(p.clone())?.search_text();
+    sqlx::query("UPDATE events SET payload = $3, search = to_tsvector('simple', $4) WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(target.0).bind(p).bind(search).execute(c).await?;
+    Ok(true)
 }
 
 /// Removes content and files; keeps the position so that numbering has no gaps.

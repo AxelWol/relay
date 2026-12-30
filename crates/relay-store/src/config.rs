@@ -22,6 +22,8 @@ pub struct Config {
     /// Take the client address from `X-Forwarded-For`. Only correct behind a reverse proxy.
     pub trust_proxy: bool,
     pub audit_days: i32,
+    /// Sustained requests per minute and person; short bursts may use a quarter of it at once.
+    pub requests_per_minute: f64,
 }
 
 fn var(name: &str) -> Result<Option<String>, String> {
@@ -65,6 +67,7 @@ impl Config {
             privacy_url: var("RELAY_PRIVACY_URL")?,
             trust_proxy: flag("RELAY_TRUST_PROXY")?,
             audit_days: var("RELAY_AUDIT_DAYS")?.map_or(Ok(365), |s| s.parse::<i32>().map_err(|e| format!("RELAY_AUDIT_DAYS: {e}")))?,
+            requests_per_minute: var("RELAY_REQUESTS_PER_MINUTE")?.map_or(Ok(2400.0), |s| s.parse::<u32>().map(f64::from).map_err(|e| format!("RELAY_REQUESTS_PER_MINUTE: {e}")))?,
             server,
         })
     }

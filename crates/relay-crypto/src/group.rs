@@ -263,7 +263,11 @@ impl Device {
             .finalize(&self.provider).map_err(err)?;
         let all = members(self.suite, &g)?;
         let mine = |c: &DeviceCertificate| c.user == self.certificate.user && c.identity_key == self.certificate.identity_key;
-        if !all.iter().any(|(_, c)| mine(c) && c.device != self.id()) {
+        // This device may be a member already and only have lost its state; MLS then replaces the
+        // old entry. The certificate appears in the public group state exactly as we wrote it.
+        let own = serde_json::to_vec(&self.certificate).map_err(err)?;
+        let returning = group_info.0.windows(own.len()).any(|w| w == own);
+        if !returning && !all.iter().any(|(_, c)| mine(c) && c.device != self.id()) {
             // The others would reject the commit anyway.
             self.forget(channel)?;
             return Err(CryptoError::NoGroup);
@@ -321,6 +325,13 @@ impl Device {
     pub fn epoch_key(&self, channel: ChannelId) -> Result<Key> {
         let g = self.load(channel)?;
         let s = g.export_secret(self.provider.crypto(), EPOCH_LABEL, channel.0.as_bytes(), 32).map_err(err)?;
+        Key::from_slice(s.as_slice())
+    }
+    /// Key of the epoch that a change by this device will create, before it is confirmed.
+    pub fn next_epoch_key(&self, channel: ChannelId) -> Result<Key> {
+        let g = self.load(channel)?;
+        let c = g.pending_commit().ok_or(CryptoError::NoGroup)?;
+        let s = c.export_secret(self.provider.crypto(), EPOCH_LABEL, channel.0.as_bytes(), 32).map_err(err)?;
         Key::from_slice(s.as_slice())
     }
     pub fn members(&self, channel: ChannelId) -> Result<Vec<DeviceCertificate>> {

@@ -1,0 +1,396 @@
+use crate::{Error, Result, http::{Http, escape}, state::State, storage::Storage, view::*};
+use relay_crypto::{Key, group::Device, identity::{Account, verify_certificate}, recovery, suite::Suite, vault::{self, RecoveryCode}};
+use relay_proto::*;
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex as Now};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// Shorter passwords fall to somebody who steals the server, whatever the server does.
+pub const MIN_PASSWORD: usize = 12;
+const KEY_PACKAGES: usize = 50;
+
+pub struct Client {
+    pub(crate) http: Http,
+    storage: Arc<dyn Storage>,
+    pub(crate) st: Mutex<State>,
+    cursor: Now<String>,
+}
+
+pub enum Secret {
+    Password(String),
+    RecoveryCode(String),
+    /// Output of the WebAuthn PRF extension.
+    Passkey(Vec<u8>),
+}
+impl Secret {
+    fn kind(&self) -> CredentialKind {
+        match self {
+            Self::Password(_) => CredentialKind::Password,
+            Self::RecoveryCode(_) => CredentialKind::RecoveryCode,
+            Self::Passkey(_) => CredentialKind::Passkey,
+        }
+    }
+    fn with<T>(&self, f: impl FnOnce(vault::Secret) -> relay_crypto::Result<T>) -> Result<T> {
+        Ok(match self {
+            Self::Password(p) => f(vault::Secret::Password(p))?,
+            Self::RecoveryCode(c) => f(RecoveryCode::parse(c)?.secret())?,
+            Self::Passkey(b) => f(vault::Secret::HighEntropy(b))?,
+        })
+    }
+}
+
+pub struct Register {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    pub invite: Option<String>,
+    pub device_name: String,
+    /// The person agreed that their organisation may recover the account.
+    pub allow_org_recovery: bool,
+    /// Keep the session in a cookie that scripts cannot read. For browsers.
+    pub cookie: bool,
+}
+pub struct Registered {
+    pub client: Client,
+    /// Shown once, for safekeeping on paper.
+    pub recovery_code: String,
+}
+pub struct Login {
+    pub username: String,
+    pub secret: Secret,
+    pub totp: Option<String>,
+    pub device_name: String,
+    pub cookie: bool,
+}
+
+pub async fn server_info(base: &str) -> Result<ServerInfo> {
+    let i: ServerInfo = Http::new(base, None)?.get("/.well-known/relay").await?;
+    if i.protocol != PROTOCOL_VERSION {
+        return Err(Error::Invalid("update_needed", "this app and the server have different versions; please update"));
+    }
+    Ok(i)
+}
+/// Ways to sign in for an account. Passkeys carry the credential id as label.
+pub async fn sign_in_methods(base: &str, username: &str) -> Result<Vec<PreloginCredential>> {
+    Ok(Http::new(base, None)?.call::<_, PreloginResponse>(Method::POST, "/v1/prelogin", &json!({ "username": username.trim().to_ascii_lowercase() })).await?.credentials)
+}
+
+fn check_password(p: &str, username: &str) -> Result<()> {
+    if p.chars().count() < MIN_PASSWORD {
+        return Err(Error::Invalid("password_short", "the password needs at least 12 characters; four or more random words work well"));
+    }
+    let distinct = p.chars().collect::<std::collections::HashSet<_>>().len();
+    if distinct < 5 || p.to_lowercase().contains(&username.to_lowercase()) {
+        return Err(Error::Invalid("password_weak", "the password is too easy to guess"));
+    }
+    Ok(())
+}
+
+impl Client {
+    pub async fn register(base: &str, storage: Arc<dyn Storage>, r: Register) -> Result<Registered> {
+        let server = server_info(base).await?;
+        check_password(&r.password, &r.username)?;
+        let user = UserAddr::new(r.username.trim(), &server.server)
+            .map_err(|_| Error::Invalid("username", "the user name has 2 to 32 characters: small letters, digits, dot, dash and underscore"))?;
+        let account = Account::create(user.clone(), Suite(server.crypto_profile))?;
+        let device = Device::create(&account, DeviceId::new())?;
+        let code = RecoveryCode::generate();
+        let credentials = vec![
+            vault::new_credential(&user, &account.key, CredentialKind::Password, "", vault::Secret::Password(&r.password), None)?,
+            vault::new_credential(&user, &account.key, CredentialKind::RecoveryCode, "", code.secret(), None)?,
+        ];
+        let org_recovery = match (&server.org_recovery, r.allow_org_recovery) {
+            (Some(o), true) => Some(recovery::seal_for_org(account.suite, &o.public_key, &user, &account.key)?),
+            _ => None,
+        };
+        let q = RegisterRequest {
+            username: user.name().into(), display_name: r.display_name, invite: r.invite, credentials, identity_key: account.identity.public.clone().into(),
+            sealed_identity: account.sealed_identity(), org_recovery, cookie: r.cookie,
+            device: DeviceSetup { id: device.id(), name: r.device_name, certificate: device.certificate.clone() },
+        };
+        let http = Http::new(base, None)?;
+        let a: SessionResponse = http.call(Method::POST, "/v1/register", &q).await?;
+        let client = Self::start(http, storage, State::new(base.into(), a.token.clone(), server, a.user, account, device)).await?;
+        Ok(Registered { client, recovery_code: code.to_string() })
+    }
+
+    pub async fn login(base: &str, storage: Arc<dyn Storage>, l: Login) -> Result<Self> {
+        let server = server_info(base).await?;
+        let user = UserAddr::new(l.username.trim(), &server.server).map_err(|_| Error::Invalid("username", "this is not a user name"))?;
+        let http = Http::new(base, None)?;
+        let kind = l.secret.kind();
+        let mut tried = Err(Error::Invalid("no_such_method", "this account has no such way to sign in"));
+        for m in sign_in_methods(base, user.name()).await?.into_iter().filter(|m| m.kind == kind) {
+            let u = l.secret.with(|s| vault::unlock(&user, s, &m.salt.0, &m.kdf))?;
+            let q = LoginRequest { username: user.name().into(), kind, auth_key: u.auth.clone(), totp: l.totp.clone(), device_name: l.device_name.clone(), cookie: l.cookie };
+            tried = http.call::<_, SessionResponse>(Method::POST, "/v1/login", &q).await.map(|a| (a, u));
+            match &tried {
+                // Several passkeys: try the next one.
+                Err(e) if e.is(ErrorCode::Unauthorized) => continue,
+                _ => break,
+            }
+        }
+        let (a, u) = tried?;
+        let key = u.open_account_key(&user, &a.sealed_account_key)?;
+        let account = Account::restore(user, Suite(server.crypto_profile), key, &a.identity_key, &a.sealed_identity)?;
+        let device = Device::create(&account, DeviceId::new())?;
+        let http = Http { token: a.token.clone(), ..http };
+        http.call::<_, ()>(Method::POST, "/v1/devices", &DeviceSetup { id: device.id(), name: l.device_name, certificate: device.certificate.clone() }).await?;
+        Self::start(http, storage, State::new(base.into(), a.token, server, a.user, account, device)).await
+    }
+
+    /// Continues where the last start of the app ended. `None` if nobody is signed in.
+    pub async fn resume(storage: Arc<dyn Storage>) -> Result<Option<Self>> {
+        let Some(b) = storage.load().await.map_err(Error::Storage)? else { return Ok(None) };
+        let b = Zeroizing::new(b);
+        let mut st = State::import(&b)?;
+        let http = Http::new(&st.base, st.token.clone())?;
+        // Without a connection, the app still starts and retries later.
+        match http.get::<Value>("/v1/me").await {
+            Ok(v) => if let Ok(u) = serde_json::from_value(v["user"].clone()) { st.user = u },
+            Err(e) if e.is(ErrorCode::Unauthorized) => {
+                storage.clear().await.map_err(Error::Storage)?;
+                return Ok(None);
+            }
+            Err(Error::Offline(_)) => {}
+            Err(e) => return Err(e),
+        }
+        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default() };
+        let _ = c.prepare().await;
+        Ok(Some(c))
+    }
+
+    async fn start(http: Http, storage: Arc<dyn Storage>, st: State) -> Result<Self> {
+        let http = Http { token: st.token.clone(), ..http };
+        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default() };
+        c.prepare().await?;
+        c.poll(0).await?;
+        Ok(c)
+    }
+    /// Refills the keys that let others add this device, and fetches the key archive.
+    async fn prepare(&self) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        self.top_up(st).await?;
+        self.fetch_vault(st).await?;
+        st.my_devices = self.http.get::<Vec<DeviceInfo>>("/v1/devices").await?.into_iter().map(|d| d.id).collect();
+        self.save(st).await
+    }
+    pub(crate) async fn top_up(&self, st: &mut State) -> Result<()> {
+        let n = self.http.get::<Value>("/v1/keys/count").await?["count"].as_u64().unwrap_or(0) as usize;
+        if n < KEY_PACKAGES / 2 {
+            let packages = (n..KEY_PACKAGES).map(|_| st.device.key_package(false)).collect::<relay_crypto::Result<Vec<_>>>()?;
+            let last = st.device.key_package(true)?;
+            // Save first: a key whose secret half is lost would lock this device out.
+            self.save(st).await?;
+            self.http.call::<_, Value>(Method::POST, "/v1/keys", &KeyPackageUpload { packages, last_resort: Some(last) }).await?;
+        }
+        Ok(())
+    }
+    pub(crate) async fn fetch_vault(&self, st: &mut State) -> Result<()> {
+        for e in self.http.get::<Vec<VaultEntry>>("/v1/vault").await? {
+            if st.key(e.channel, e.epoch).is_none() && let Ok(k) = vault::open_epoch_key(&st.account.key, &e) {
+                st.keys.entry(e.channel).or_default().insert(e.epoch, k);
+            }
+        }
+        Ok(())
+    }
+    /// Writes the state to this device and new keys to the archive.
+    pub(crate) async fn save(&self, st: &mut State) -> Result<()> {
+        let b = Zeroizing::new(st.export()?);
+        self.storage.save(&b).await.map_err(Error::Storage)?;
+        if !st.to_vault.is_empty() && self.http.call::<_, ()>(Method::PUT, "/v1/vault", &st.to_vault).await.is_ok() {
+            st.to_vault.clear();
+        }
+        Ok(())
+    }
+
+    /// Waits up to `wait` seconds for news and takes them in. Returns whether anything changed.
+    /// Call this in a loop.
+    pub async fn poll(&self, wait: u64) -> Result<bool> {
+        let since = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let r: SyncResponse = self.http.get(&format!("/v1/sync?since={since}&wait={wait}")).await?;
+        if r.cursor == since {
+            return Ok(false);
+        }
+        let st = &mut *self.st.lock().await;
+        let ids: Vec<_> = r.channels.iter().map(|c| c.id).collect();
+        // Channels this person left disappear, together with their keys for writing.
+        let gone: Vec<_> = st.chans.keys().filter(|c| !ids.contains(c)).copied().collect();
+        for c in gone {
+            st.chans.remove(&c);
+            st.device.forget(c)?;
+        }
+        st.typing = r.typing;
+        let mut ok = true;
+        for c in &r.channels {
+            // A problem in one channel must not stop the others.
+            if let Err(e) = self.refresh(st, c).await {
+                ok = false;
+                if matches!(e, Error::Offline(_)) {
+                    return Err(e);
+                }
+            }
+        }
+        self.save(st).await?;
+        // After an error, ask again instead of waiting for the next change.
+        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = if ok { r.cursor } else { String::new() };
+        Ok(true)
+    }
+
+    pub async fn snapshot(&self) -> Snapshot {
+        let st = self.st.lock().await;
+        let mut channels: Vec<ChannelView> = st.chans.iter().filter_map(|(id, c)| channel(&st, *id, c)).collect();
+        channels.sort_by_key(|c| (c.info.kind == ChannelKind::Direct, c.title.to_lowercase()));
+        Snapshot { me: st.user.clone(), server: st.server.clone(), channels }
+    }
+    pub async fn me(&self) -> UserAddr {
+        self.st.lock().await.me().clone()
+    }
+
+    /// Direct access to parts of the API that need no encryption: teams, people, discovery.
+    pub async fn api(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
+        let m: Method = method.parse().map_err(|_| Error::Invalid("method", "unknown method"))?;
+        if m == Method::GET { self.http.get(path).await } else { self.http.call(m, path, body).await }
+    }
+
+    // ---- Account ----
+
+    async fn confirm(&self, st: &State, s: &Secret) -> Result<Value> {
+        for m in sign_in_methods(&st.base, st.me().name()).await?.into_iter().filter(|m| m.kind == s.kind()) {
+            let u = s.with(|x| vault::unlock(st.me(), x, &m.salt.0, &m.kdf))?;
+            return Ok(json!({ "kind": m.kind, "auth_key": u.auth }));
+        }
+        Err(Error::Invalid("no_such_method", "this account has no such way to sign in"))
+    }
+    async fn set_credential(&self, st: &State, current: &Secret, c: CredentialSetup) -> Result<()> {
+        let confirm = self.confirm(st, current).await?;
+        self.http.call(Method::POST, "/v1/me/credentials", &json!({ "confirm": confirm, "credential": c })).await
+    }
+    pub async fn change_password(&self, current: &Secret, new: &str) -> Result<()> {
+        let st = self.st.lock().await;
+        check_password(new, st.me().name())?;
+        let c = vault::new_credential(st.me(), &st.account.key, CredentialKind::Password, "", vault::Secret::Password(new), None)?;
+        self.set_credential(&st, current, c).await
+    }
+    pub async fn new_recovery_code(&self, current: &Secret) -> Result<String> {
+        let st = self.st.lock().await;
+        let code = RecoveryCode::generate();
+        let c = vault::new_credential(st.me(), &st.account.key, CredentialKind::RecoveryCode, "", code.secret(), None)?;
+        self.set_credential(&st, current, c).await?;
+        Ok(code.to_string())
+    }
+    /// `salt` is the value the passkey was asked to transform into `prf`.
+    pub async fn add_passkey(&self, current: &Secret, credential_id: &str, salt: [u8; 32], prf: &[u8]) -> Result<()> {
+        let st = self.st.lock().await;
+        let c = vault::new_credential(st.me(), &st.account.key, CredentialKind::Passkey, credential_id, vault::Secret::HighEntropy(prf), Some(salt))?;
+        self.set_credential(&st, current, c).await
+    }
+    pub async fn disable_totp(&self, current: &Secret) -> Result<()> {
+        let st = self.st.lock().await;
+        let c = self.confirm(&st, current).await?;
+        self.http.call(Method::DELETE, "/v1/me/totp", &c).await
+    }
+    /// Lets the organisation recover this account. Only ever called after the person agreed.
+    pub async fn allow_org_recovery(&self) -> Result<()> {
+        let st = self.st.lock().await;
+        let o = server_info(&st.base).await?.org_recovery.ok_or(Error::Invalid("no_org_recovery", "this server does not offer it"))?;
+        let sealed = recovery::seal_for_org(st.account.suite, &o.public_key, st.me(), &st.account.key)?;
+        self.http.call(Method::PUT, "/v1/me/org-recovery", &json!({ "sealed": sealed })).await
+    }
+    pub async fn logout(&self) -> Result<()> {
+        let r = self.http.call::<_, ()>(Method::POST, "/v1/logout", &Value::Null).await;
+        // Forget the keys even without a connection.
+        self.storage.clear().await.map_err(Error::Storage)?;
+        r
+    }
+    pub async fn erase_account(&self, current: &Secret) -> Result<()> {
+        let c = self.confirm(&*self.st.lock().await, current).await?;
+        self.http.call::<_, ()>(Method::POST, "/v1/me/erase", &json!({ "confirm": c })).await?;
+        self.storage.clear().await.map_err(Error::Storage)
+    }
+    pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
+        self.http.get("/v1/devices").await
+    }
+    /// Signs out a lost device and renews the keys of all channels, so that it can read nothing new.
+    pub async fn remove_device(&self, d: DeviceId) -> Result<()> {
+        self.http.call::<_, ()>(Method::DELETE, &format!("/v1/devices/{d}"), &Value::Null).await?;
+        let st = &mut *self.st.lock().await;
+        st.my_devices.retain(|x| *x != d);
+        let all: Vec<_> = st.chans.keys().copied().collect();
+        for c in all {
+            self.tidy(st, c).await?;
+        }
+        self.save(st).await
+    }
+
+    // ---- People ----
+
+    /// Gets keys for adding somebody and compares them with what is known about the person.
+    pub(crate) async fn claim(&self, st: &mut State, u: &UserAddr) -> Result<ClaimedKeys> {
+        let k: ClaimedKeys = self.http.call(Method::POST, "/v1/keys/claim", &json!({ "user": u })).await?;
+        if &k.user != u || (!k.devices.is_empty() && !st.pin(u, &k.identity_key)) {
+            return Err(Error::IdentityChanged(u.to_string()));
+        }
+        Ok(k)
+    }
+    pub async fn person(&self, u: &UserAddr) -> Result<PersonView> {
+        let st = &mut *self.st.lock().await;
+        if !st.pins.contains_key(u) {
+            // Prefer the key used in a common channel over what the server says.
+            let seen = st.chans.keys().filter_map(|c| st.device.members(*c).ok()).flatten().find(|c| &c.user == u && verify_certificate(st.account.suite, c).is_ok());
+            match seen {
+                Some(c) => { st.pin(u, &c.identity_key); }
+                None => { let _ = self.claim(st, u).await; }
+            }
+            self.save(st).await?;
+        }
+        Ok(person(st, u))
+    }
+    /// Both people compared the safety number and it was the same.
+    pub async fn mark_verified(&self, u: &UserAddr, yes: bool) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        if let Some(p) = st.pins.get_mut(u) {
+            p.verified = yes;
+        }
+        self.save(st).await
+    }
+    /// Accepts the new key of somebody who had to set up their account again.
+    pub async fn accept_new_identity(&self, u: &UserAddr) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        if u == st.me() {
+            return Err(Error::Invalid("own_identity", "your own key never changes"));
+        }
+        st.pins.remove(u);
+        self.claim(st, u).await?;
+        self.save(st).await
+    }
+    pub async fn find_people(&self, q: &str) -> Result<Vec<UserInfo>> {
+        self.http.get(&format!("/v1/users?q={}", escape(q))).await
+    }
+}
+
+/// Key for encrypting a file on this device, in the form keychains store it.
+pub fn new_storage_key() -> (Key, String) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let k = Key::generate();
+    let s = STANDARD.encode(k.as_bytes());
+    (k, s)
+}
+pub fn parse_storage_key(s: &str) -> Option<Key> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    Key::from_slice(&STANDARD.decode(s.trim()).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn password_rules() {
+        assert!(check_password("korrekt pferd batterie", "anna").is_ok());
+        assert!(check_password("kurz", "anna").is_err());
+        assert!(check_password("aaaaaaaaaaaaaaaa", "anna").is_err());
+        assert!(check_password("anna1234567890", "anna").is_err());
+    }
+}

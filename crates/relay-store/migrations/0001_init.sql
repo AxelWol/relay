@@ -143,6 +143,7 @@ CREATE TABLE events (
 CREATE INDEX ON events USING gin (search);
 CREATE INDEX ON events (sender);
 CREATE INDEX ON events (at);
+CREATE INDEX ON events (channel_id, seq) WHERE kind IN ('commit', 'epoch_link');
 
 -- Refuses readable text in encrypted channels, whatever the application does.
 CREATE FUNCTION refuse_plaintext() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -35,7 +35,7 @@ impl FromRequestParts<Shared> for Auth {
             StoreError::NotFound => denied(),
             e => e.into(),
         })?;
-        if !app.limits.allow(format!("user {}", s.user.id), 1200.0, 300.0) {
+        if !app.limits.allow(format!("user {}", s.user.id), app.cfg.requests_per_minute, app.cfg.requests_per_minute / 4.0) {
             return Err(fail(ErrorCode::RateLimited, "too many requests; please wait a moment"));
         }
         Ok(Self(s))

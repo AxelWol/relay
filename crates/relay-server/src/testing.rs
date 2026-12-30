@@ -23,7 +23,7 @@ impl TestServer {
         let mut cfg = Config {
             server: name.into(), display_name: "Test".into(), database_url: db.url.clone(), master_key: relay_crypto::Key::from_slice(&key).unwrap(),
             listen: String::new(), data_dir: std::env::temp_dir().join(format!("relay-test-{}", DeviceId::new())), profile: CryptoProfile::default(),
-            open_registration: true, max_upload: 20 * 1024 * 1024, imprint_url: None, privacy_url: None, trust_proxy: false, audit_days: 365,
+            open_registration: true, max_upload: 20 * 1024 * 1024, imprint_url: None, privacy_url: None, trust_proxy: false, audit_days: 365, requests_per_minute: 1e6,
         };
         change(&mut cfg);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

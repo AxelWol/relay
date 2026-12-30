@@ -369,10 +369,15 @@ struct Page {
     before: Option<i64>,
     #[serde(default = "page")]
     limit: i64,
+    #[serde(default)]
+    commits: bool,
 }
 fn page() -> i64 { 100 }
 async fn events(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Query(p): Query<Page>) -> Answer<Json<Vec<Event>>> {
     app.store.channel_for(c, &auth.actor()).await?;
+    if p.commits {
+        return Ok(Json(app.store.commits(c, p.after, p.limit).await?));
+    }
     Ok(Json(app.store.events(c, p.after, p.before, p.limit).await?))
 }
 async fn send(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(e): Input<SendEvent>) -> Answer<Json<Value>> {

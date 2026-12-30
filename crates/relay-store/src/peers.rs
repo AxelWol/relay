@@ -127,11 +127,11 @@ impl Store {
             if e.seq != have + 1 {
                 break; // The answer tells the hub where to continue.
             }
-            let text = match serde_json::from_value::<Content>(e.payload.clone()) {
-                Ok(Content::Text { body, .. }) if e.kind == EventKind::Message => Some(body),
-                _ => None,
-            };
-            insert_event(&mut tx, e, text.as_deref()).await?;
+            let content = (e.kind == EventKind::Message).then(|| serde_json::from_value::<Content>(e.payload.clone()).ok()).flatten();
+            insert_event(&mut tx, e, content.as_ref().and_then(|c| c.search_text()).as_deref()).await?;
+            if let Some(Content::Edit { target, body }) = &content {
+                crate::channels::apply_edit(&mut tx, ch.id, *target, &e.sender, body).await?;
+            }
             if e.kind == EventKind::Deleted && let Some(t) = e.payload.get("target").and_then(|t| t.as_str()).and_then(|t| t.parse().ok()) {
                 erase_event(&mut tx, ch.id, t).await?;
             }
