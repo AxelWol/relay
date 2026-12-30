@@ -45,6 +45,20 @@ pub struct ReportRow {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelRow {
+    pub id: ChannelId,
+    pub hub: String,
+    pub kind: String,
+    pub name: String,
+    pub team: Option<String>,
+    pub visibility: String,
+    pub level: String,
+    pub federated: bool,
+    pub members: i64,
+    pub events: i64,
+}
+
 fn audit_hash(prev: &[u8], e: &AuditEntry) -> Vec<u8> {
     let body = json!([e.id, e.at.timestamp_micros(), e.actor, e.action, e.target, e.detail]).to_string();
     Sha256::digest([prev, body.as_bytes()].concat()).to_vec()
@@ -113,6 +127,11 @@ impl Store {
         Ok(())
     }
 
+    /// What an administrator may see about channels: names and sizes, never contents.
+    pub async fn all_channels(&self) -> Result<Vec<ChannelRow>> {
+        sqlx::query("SELECT c.id, c.hub, c.kind, c.name, c.visibility, c.level, c.federated, t.name AS team, (SELECT count(*) FROM channel_members m WHERE m.channel_id = c.id) AS members, c.last_seq FROM channels c LEFT JOIN teams t ON t.id = c.team_id ORDER BY c.kind, c.name").fetch_all(&self.pool).await?.iter()
+            .map(|r| Ok(ChannelRow { id: ChannelId(r.try_get("id")?), hub: r.try_get("hub")?, kind: r.try_get("kind")?, name: r.try_get("name")?, team: r.try_get("team")?, visibility: r.try_get("visibility")?, level: r.try_get("level")?, federated: r.try_get("federated")?, members: r.try_get("members")?, events: r.try_get("last_seq")? })).collect()
+    }
     pub async fn stats(&self) -> Result<Stats> {
         let r = sqlx::query("SELECT (SELECT count(*) FROM users WHERE NOT erased) u, (SELECT count(*) FROM teams) t, (SELECT count(*) FROM channels) c, (SELECT count(*) FROM channels WHERE level <> 'open') ec,
              (SELECT count(*) FROM events) e, (SELECT count(*) FROM blobs) b, (SELECT coalesce(sum(size),0)::bigint FROM blobs) bb, (SELECT count(*) FROM peers WHERE enabled) p").fetch_one(&self.pool).await?;

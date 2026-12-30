@@ -245,6 +245,12 @@ impl Store {
         Ok(())
     }
 
+    /// When the organisation gives up recovery, nothing it could still open must remain.
+    pub async fn clear_org_recovery(&self) -> Result<()> {
+        sqlx::query("UPDATE users SET org_recovery = NULL").execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn remove_passkey(&self, user: Uuid, label: &str) -> Result<()> {
         let n = sqlx::query("DELETE FROM credentials WHERE user_id = $1 AND kind = 'passkey' AND label = $2 AND EXISTS (SELECT 1 FROM credentials WHERE user_id = $1 AND kind = 'password')")
             .bind(user).bind(label).execute(&self.pool).await?.rows_affected();
