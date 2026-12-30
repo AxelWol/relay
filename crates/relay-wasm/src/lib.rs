@@ -2,7 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::{Object, Reflect};
-use relay_client::{Client, Error, Login, Register, Secret, client, web::WebStorage};
+use relay_client::{Client, Error, Key, Login, Register, Reset, Secret, client, web::WebStorage};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_wasm_bindgen::Serializer;
 use std::sync::Arc;
@@ -33,6 +33,7 @@ fn secret(kind: &str, value: JsValue) -> Js<Secret> {
         "password" => Secret::Password(value.as_string().unwrap_or_default()),
         "recovery_code" => Secret::RecoveryCode(value.as_string().unwrap_or_default()),
         "passkey" => Secret::Passkey(js_sys::Uint8Array::new(&value).to_vec()),
+        "key_file" => Secret::KeyFile(Key::from_slice(&js_sys::Uint8Array::new(&value).to_vec()).map_err(bad)?),
         k => return Err(bad(format!("unknown kind {k}"))),
     })
 }
@@ -44,6 +45,17 @@ pub async fn server_info(base: String) -> Js {
 #[wasm_bindgen]
 pub async fn sign_in_methods(base: String, username: String) -> Js {
     out(&client::sign_in_methods(&base, &username).await.map_err(err)?)
+}
+/// Resolves to `[user name, secret]`; the secret is for sign-in with the kind `key_file`.
+#[wasm_bindgen]
+pub async fn read_key_file(text: String, passphrase: Option<String>) -> Js<js_sys::Array> {
+    let (user, s) = client::read_key_file(&text, passphrase.as_deref()).map_err(err)?;
+    let Secret::KeyFile(k) = s else { return Err(bad("unexpected")) };
+    Ok(js_sys::Array::of2(&user.name().into(), &js_sys::Uint8Array::from(k.as_bytes().as_slice()).into()))
+}
+#[wasm_bindgen]
+pub async fn request_password_code(base: String, username: String) -> Js<()> {
+    client::request_password_code(&base, &username).await.map_err(err)
 }
 
 #[wasm_bindgen]
@@ -61,6 +73,11 @@ impl RelayClient {
         let l = Login { username, secret: secret(&kind, value)?, totp, device_name, cookie: true };
         Client::login(&base, Arc::new(WebStorage), l).await.map(Self).map_err(err)
     }
+    /// Starts again with new keys. Resolves to `[client, recoveryCode]`.
+    pub async fn reset_account(base: String, username: String, code: String, totp: Option<String>, password: String, device_name: String, allow_org_recovery: bool) -> Js<js_sys::Array> {
+        let r = Client::reset_account(&base, Arc::new(WebStorage), Reset { username, code, totp, password, device_name, allow_org_recovery, cookie: true }).await.map_err(err)?;
+        Ok(js_sys::Array::of2(&Self(r.client).into(), &r.recovery_code.into()))
+    }
     pub async fn resume() -> Js<Option<RelayClient>> {
         Ok(Client::resume(Arc::new(WebStorage)).await.map_err(err)?.map(Self))
     }
@@ -70,6 +87,11 @@ impl RelayClient {
     }
     pub async fn snapshot(&self) -> Js {
         out(&self.0.snapshot().await)
+    }
+    /// What to tell the person now. `reading` is the conversation on the screen.
+    pub async fn notices(&self, reading: Option<String>) -> Js {
+        let c = reading.map(|r| id(&r)).transpose()?;
+        out(&self.0.notices(c).await)
     }
     pub async fn timeline(&self, channel: String) -> Js {
         out(&self.0.timeline(id(&channel)?).await)
@@ -112,6 +134,13 @@ impl RelayClient {
     pub async fn add_member(&self, channel: String, user: String, role: String) -> Js<()> {
         self.0.add_member(id(&channel)?, &id(&user)?, id(&role)?).await.map_err(err)
     }
+    pub async fn add_members(&self, channel: String, users: Vec<String>, role: String) -> Js<()> {
+        let users = users.iter().map(|u| id(u)).collect::<Js<Vec<_>>>()?;
+        self.0.add_members(id(&channel)?, &users, id(&role)?).await.map_err(err)
+    }
+    pub async fn readmit(&self, channel: String, user: String) -> Js<()> {
+        self.0.readmit(id(&channel)?, &id(&user)?).await.map_err(err)
+    }
     pub async fn remove_member(&self, channel: String, user: String) -> Js<()> {
         self.0.remove_member(id(&channel)?, &id(&user)?).await.map_err(err)
     }
@@ -131,6 +160,25 @@ impl RelayClient {
 
     pub async fn change_password(&self, kind: String, current: JsValue, new: String) -> Js<()> {
         self.0.change_password(&secret(&kind, current)?, &new).await.map_err(err)
+    }
+    pub async fn change_password_by_mail(&self, code: String, new: String) -> Js<()> {
+        self.0.change_password_by_mail(&code, &new).await.map_err(err)
+    }
+    pub async fn set_mail_address(&self, kind: String, current: JsValue, address: String, language: String) -> Js<()> {
+        self.0.set_mail_address(&secret(&kind, current)?, &address, &language).await.map_err(err)
+    }
+    pub async fn new_key_file(&self, kind: String, current: JsValue, passphrase: Option<String>) -> Js<String> {
+        self.0.new_key_file(&secret(&kind, current)?, passphrase.as_deref()).await.map_err(err)
+    }
+    /// For actions of administrators that need the password.
+    pub async fn proof(&self, kind: String, current: JsValue) -> Js {
+        out(&self.0.proof(&secret(&kind, current)?).await.map_err(err)?)
+    }
+    pub async fn earlier_keys(&self) -> Js {
+        out(&self.0.earlier_keys().await.map_err(err)?)
+    }
+    pub async fn open_earlier_keys(&self, keys: JsValue, kind: String, old: JsValue) -> Js<()> {
+        self.0.open_earlier_keys(&input(keys)?, &secret(&kind, old)?).await.map_err(err)
     }
     pub async fn new_recovery_code(&self, kind: String, current: JsValue) -> Js<String> {
         self.0.new_recovery_code(&secret(&kind, current)?).await.map_err(err)

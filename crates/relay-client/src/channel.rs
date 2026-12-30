@@ -17,6 +17,7 @@ impl Client {
         let id = s.id;
         let ch = st.chans.entry(id).or_default();
         ch.read_seq = s.read_seq;
+        ch.notify = s.notify;
         let newest = ch.items.keys().next_back().copied().unwrap_or(0);
         if ch.info.is_some() && ch.version == s.version && newest >= s.last_seq && !ch.waiting {
             return Ok(());
@@ -119,6 +120,7 @@ impl Client {
         }
         st.crypto_seq.insert(id, after.max(applied));
         self.take_in(st, id, fresh);
+        self.meet(st, id).await;
         // Keys that just arrived may open earlier messages.
         st.retry_locked(id);
         let locked = st.chans[&id].items.values().filter(|i| i.problem == Some(crate::state::Problem::NoKey)).count();
@@ -134,6 +136,22 @@ impl Client {
             self.tidy(st, id).await?;
         }
         self.save(st).await
+    }
+
+    /// Fetches the names of people who write in a large channel, whose list is shortened.
+    async fn meet(&self, st: &mut State, id: ChannelId) {
+        let Some(ch) = st.chans.get(&id).filter(|c| c.info.as_ref().is_some_and(|i| i.is_partial())) else { return };
+        let named = ch.items.values().filter_map(|i| i.event.payload.get("user")?.as_str()?.parse().ok());
+        let mut who: Vec<UserAddr> = ch.items.values().map(|i| i.event.sender.clone()).chain(named).filter(|u| !ch.people.contains_key(u) && member(ch, u).is_none()).collect();
+        who.sort();
+        who.dedup();
+        for part in who.chunks(100) {
+            let list = part.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            // Without an answer, addresses are shown instead of names until next time.
+            let Ok(p) = self.http.get::<Page<Member>>(&format!("/v1/channels/{id}/members?limit=200&users={}", escape(&list))).await else { return };
+            let ch = st.chans.entry(id).or_default();
+            ch.people.extend(part.iter().map(|u| (u.clone(), p.items.iter().find(|m| &m.user == u).cloned())));
+        }
     }
 
     fn take_in(&self, st: &mut State, id: ChannelId, events: Vec<Event>) {
@@ -340,6 +358,7 @@ impl Client {
         if let Some(c) = st.chans.get_mut(&id) {
             c.from = first;
         }
+        self.meet(st, id).await;
         Ok(first > 1)
     }
     pub async fn mark_read(&self, id: ChannelId) -> Result<()> {
@@ -363,7 +382,7 @@ impl Client {
         let st = &mut *self.st.lock().await;
         let mut out: Vec<SearchResult> = vec![];
         for h in hits {
-            let info = st.chans.get(&h.event.channel).and_then(|c| c.info.as_ref());
+            let info = st.chans.get(&h.event.channel);
             if let Some(Content::Text { body, .. }) = st_content(&h.event) {
                 out.push(SearchResult { channel: h.event.channel, channel_title: h.channel_name, id: h.event.id, at: h.event.at, sender_name: name(info, &h.event.sender), body });
             }
@@ -506,9 +525,13 @@ impl Client {
     }
 
     pub async fn add_member(&self, id: ChannelId, user: &UserAddr, role: Role) -> Result<()> {
+        self.add_members(id, std::slice::from_ref(user), role).await
+    }
+    /// Adds people. In encrypted channels, many at once cost no more than one.
+    pub async fn add_members(&self, id: ChannelId, users: &[UserAddr], role: Role) -> Result<()> {
         let st = &mut *self.st.lock().await;
         let info = self.info(st, id).await?;
-        let change = MemberChange { user: user.clone(), role: Some(role) };
+        let change = |u: &UserAddr| MemberChange { user: u.clone(), role: Some(role) };
         if info.level.is_e2ee() {
             if info.role_of(st.me()).is_none() || !allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) {
                 return Err(Error::Invalid("not_allowed", "you cannot add people to this channel"));
@@ -516,16 +539,47 @@ impl Client {
             if st.device.epoch(id).is_none() {
                 self.catch_up(st, id).await?;
             }
-            let k = self.claim(st, user).await?;
-            if k.devices.is_empty() {
-                self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change).await?;
-                self.catch_up(st, id).await?;
-                self.send_locked(st, id, EventId::new(), Content::Invite { user: user.clone() }).await?;
-            } else {
-                self.change_group(st, id, &[k], &|_, _| false, vec![change]).await?;
+            for part in users.chunks(50) {
+                let (mut now, mut later) = (vec![], vec![]);
+                for u in part {
+                    let k = self.claim(st, u).await?;
+                    if k.devices.is_empty() { later.push(u) } else { now.push(k) }
+                }
+                if !now.is_empty() {
+                    let changes = now.iter().map(|k| change(&k.user)).collect();
+                    self.change_group(st, id, &now, &|_, _| false, changes).await?;
+                }
+                for u in later {
+                    self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change(u)).await?;
+                    self.catch_up(st, id).await?;
+                    self.send_locked(st, id, EventId::new(), Content::Invite { user: u.clone() }).await?;
+                }
             }
         } else {
-            self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change).await?;
+            for u in users {
+                self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change(u)).await?;
+            }
+        }
+        self.catch_up(st, id).await
+    }
+    /// Lets somebody in again who lost their keys and started with new ones. Call this only after
+    /// asking them, in person or by phone, whether it was really them.
+    pub async fn readmit(&self, id: ChannelId, user: &UserAddr) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        let info = self.info(st, id).await?;
+        if info.kind != ChannelKind::Direct && !allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) {
+            return Err(Error::Invalid("not_allowed", "you cannot add people to this channel"));
+        }
+        if info.role_of(user).is_none() {
+            return Err(Error::Invalid("not_member", "this person is not in the channel"));
+        }
+        let k = self.accept(st, user).await?;
+        if k.devices.is_empty() {
+            return Err(Error::Invalid("no_device", "this person has no device yet; try again once they are signed in"));
+        }
+        let (u, new) = (user.clone(), k.identity_key.clone());
+        if !st.device.members(id)?.iter().any(|c| c.user == u && c.identity_key == new) {
+            self.change_group(st, id, &[k], &move |_, c| c.user == u && c.identity_key != new, vec![]).await?;
         }
         self.catch_up(st, id).await
     }

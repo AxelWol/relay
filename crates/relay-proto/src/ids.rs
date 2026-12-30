@@ -27,6 +27,8 @@ id!(
     /// A channel or direct conversation. Unique across all servers.
     ChannelId,
     TeamId,
+    /// People who are given access together.
+    GroupId,
     EventId,
     DeviceId,
     BlobId,

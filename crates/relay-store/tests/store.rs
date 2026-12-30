@@ -22,13 +22,13 @@ fn remove(u: &User) -> MemberChange {
 async fn accounts_sign_in_and_lockout() {
     let db = TestDb::new("a.test").await;
     let s = &db.store;
-    assert!(matches!(s.register(&registration("a.test", "eve", None), false).await, Err(StoreError::Forbidden(_))), "no invitation, no account");
+    assert!(matches!(s.register(&registration("a.test", "eve", None), Registration::Invite).await, Err(StoreError::Forbidden(_))), "no invitation, no account");
     let anna = db.user("anna", ServerRole::Member).await;
-    let (inv, _) = s.create_invite("test", ServerRole::Member, None, 1, 1).await.unwrap();
-    assert!(matches!(s.register(&registration("a.test", "anna", Some(inv.clone())), false).await, Err(StoreError::Conflict(_))));
+    let (inv, _) = s.create_invite("test", ServerRole::Member, None, None, 1, 1).await.unwrap();
+    assert!(matches!(s.register(&registration("a.test", "anna", Some(inv.clone())), Registration::Invite).await, Err(StoreError::Conflict(_))));
     // The failed attempt did not use up the invitation; a successful one does.
-    s.register(&registration("a.test", "ben", Some(inv.clone())), false).await.unwrap();
-    assert!(s.register(&registration("a.test", "carl", Some(inv)), false).await.is_err());
+    s.register(&registration("a.test", "ben", Some(inv.clone())), Registration::Invite).await.unwrap();
+    assert!(s.register(&registration("a.test", "carl", Some(inv)), Registration::Invite).await.is_err());
 
     // Whether an account exists stays secret.
     let (real, fake) = (s.prelogin("anna").await.unwrap(), s.prelogin("nobody").await.unwrap());
@@ -219,7 +219,7 @@ async fn keys_are_single_use_and_vault_is_stable() {
     let s = &db.store;
     let anna = db.user("anna", ServerRole::Member).await;
     let device = DeviceId(sqlx::query_scalar("SELECT id FROM devices").fetch_one(&s.pool).await.unwrap());
-    s.add_key_packages(device, &KeyPackageUpload { packages: vec![B64(vec![1]), B64(vec![2])], last_resort: Some(B64(vec![9])) }).await.unwrap();
+    s.add_key_packages(device, &KeyPackageUpload { packages: vec![B64(vec![1]), B64(vec![2])], last_resort: Some(B64(vec![9])), replace: false }).await.unwrap();
     let mut got = vec![];
     for r in futures(4, |_| { let s = s.clone(); async move { s.claim_keys("anna").await } }).await {
         got.push(r.unwrap().devices[0].key_package.0[0]);

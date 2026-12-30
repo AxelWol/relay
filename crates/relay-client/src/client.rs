@@ -1,7 +1,9 @@
-use crate::{Error, Result, http::{Http, escape}, state::State, storage::Storage, view::*};
-use relay_crypto::{Key, group::Device, identity::{Account, verify_certificate}, recovery, suite::Suite, vault::{self, RecoveryCode}};
+use crate::{Error, Result, http::{Http, escape}, state::{Pin, State}, storage::Storage, view::*};
+use chrono::{DateTime, Utc};
+use relay_crypto::{Key, group::Device, identity::{Account, verify_certificate}, keyfile, recovery, suite::Suite, vault::{self, RecoveryCode}};
 use relay_proto::*;
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex as Now};
 use tokio::sync::Mutex;
@@ -23,13 +25,16 @@ pub enum Secret {
     RecoveryCode(String),
     /// Output of the WebAuthn PRF extension.
     Passkey(Vec<u8>),
+    /// From a key file; see [`read_key_file`].
+    KeyFile(Key),
 }
 impl Secret {
-    fn kind(&self) -> CredentialKind {
+    pub fn kind(&self) -> CredentialKind {
         match self {
             Self::Password(_) => CredentialKind::Password,
             Self::RecoveryCode(_) => CredentialKind::RecoveryCode,
             Self::Passkey(_) => CredentialKind::Passkey,
+            Self::KeyFile(_) => CredentialKind::KeyFile,
         }
     }
     fn with<T>(&self, f: impl FnOnce(vault::Secret) -> relay_crypto::Result<T>) -> Result<T> {
@@ -37,6 +42,7 @@ impl Secret {
             Self::Password(p) => f(vault::Secret::Password(p))?,
             Self::RecoveryCode(c) => f(RecoveryCode::parse(c)?.secret())?,
             Self::Passkey(b) => f(vault::Secret::HighEntropy(b))?,
+            Self::KeyFile(k) => f(vault::Secret::HighEntropy(k.as_bytes()))?,
         })
     }
 }
@@ -65,6 +71,80 @@ pub struct Login {
     pub cookie: bool,
 }
 
+/// For people who lost every way to sign in, but still read their e-mail.
+pub struct Reset {
+    pub username: String,
+    pub code: String,
+    pub totp: Option<String>,
+    pub password: String,
+    pub device_name: String,
+    pub allow_org_recovery: bool,
+    pub cookie: bool,
+}
+/// Keys from before a new start, still locked with the secrets of that time.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]
+pub struct EarlierKeys {
+    pub id: String,
+    pub at: DateTime<Utc>,
+    pub methods: Vec<PreloginCredential>,
+}
+#[derive(Deserialize)]
+struct RetiredKeys {
+    sealed_account_key: B64,
+    identity_key: B64,
+    sealed_identity: B64,
+    vault: Vec<VaultEntry>,
+}
+
+/// Reads a key file. Its owner's address comes along, so that nobody has to type it.
+pub fn read_key_file(text: &str, passphrase: Option<&str>) -> Result<(UserAddr, Secret)> {
+    let bad = |_| Error::Invalid("key_file", "this is not a key file of Relay, or it is damaged");
+    if passphrase.is_none_or(str::is_empty) && keyfile::needs_passphrase(text).map_err(bad)? {
+        return Err(Error::Invalid("key_file_passphrase", "this key file is protected with a passphrase"));
+    }
+    match keyfile::read(text, passphrase) {
+        Ok(o) => Ok((o.user, Secret::KeyFile(o.secret))),
+        Err(e @ relay_crypto::CryptoError::Decrypt) => Err(e.into()),
+        Err(e) => Err(bad(e)),
+    }
+}
+
+/// Asks for a code by e-mail. The answer is the same whether the account exists or not.
+pub async fn request_password_code(base: &str, username: &str) -> Result<()> {
+    Http::new(base, None)?.call(Method::POST, "/v1/password-code", &json!({ "username": username.trim().to_ascii_lowercase() })).await
+}
+
+/// A new account key with everything that belongs to it.
+struct Fresh {
+    account: Account,
+    device: Device,
+    credentials: Vec<CredentialSetup>,
+    org_recovery: Option<B64>,
+    code: RecoveryCode,
+}
+impl Fresh {
+    fn new(server: &ServerInfo, username: &str, password: &str, allow_org_recovery: bool) -> Result<Self> {
+        check_password(password, username)?;
+        let user = UserAddr::new(username.trim(), &server.server)
+            .map_err(|_| Error::Invalid("username", "the user name has 2 to 32 characters: small letters, digits, dot, dash and underscore"))?;
+        let account = Account::create(user.clone(), Suite(server.crypto_profile))?;
+        let device = Device::create(&account, DeviceId::new())?;
+        let code = RecoveryCode::generate();
+        let credentials = vec![
+            vault::new_credential(&user, &account.key, CredentialKind::Password, "", vault::Secret::Password(password), None)?,
+            vault::new_credential(&user, &account.key, CredentialKind::RecoveryCode, "", code.secret(), None)?,
+        ];
+        let org_recovery = match (&server.org_recovery, allow_org_recovery) {
+            (Some(o), true) => Some(recovery::seal_for_org(account.suite, &o.public_key, &user, &account.key)?),
+            _ => None,
+        };
+        Ok(Self { account, device, credentials, org_recovery, code })
+    }
+    fn setup(&self, name: String) -> DeviceSetup {
+        DeviceSetup { id: self.device.id(), name, certificate: self.device.certificate.clone() }
+    }
+}
+
 pub async fn server_info(base: &str) -> Result<ServerInfo> {
     let i: ServerInfo = Http::new(base, None)?.get("/.well-known/relay").await?;
     if i.protocol != PROTOCOL_VERSION {
@@ -91,29 +171,31 @@ fn check_password(p: &str, username: &str) -> Result<()> {
 impl Client {
     pub async fn register(base: &str, storage: Arc<dyn Storage>, r: Register) -> Result<Registered> {
         let server = server_info(base).await?;
-        check_password(&r.password, &r.username)?;
-        let user = UserAddr::new(r.username.trim(), &server.server)
-            .map_err(|_| Error::Invalid("username", "the user name has 2 to 32 characters: small letters, digits, dot, dash and underscore"))?;
-        let account = Account::create(user.clone(), Suite(server.crypto_profile))?;
-        let device = Device::create(&account, DeviceId::new())?;
-        let code = RecoveryCode::generate();
-        let credentials = vec![
-            vault::new_credential(&user, &account.key, CredentialKind::Password, "", vault::Secret::Password(&r.password), None)?,
-            vault::new_credential(&user, &account.key, CredentialKind::RecoveryCode, "", code.secret(), None)?,
-        ];
-        let org_recovery = match (&server.org_recovery, r.allow_org_recovery) {
-            (Some(o), true) => Some(recovery::seal_for_org(account.suite, &o.public_key, &user, &account.key)?),
-            _ => None,
-        };
+        let f = Fresh::new(&server, &r.username, &r.password, r.allow_org_recovery)?;
         let q = RegisterRequest {
-            username: user.name().into(), display_name: r.display_name, invite: r.invite, credentials, identity_key: account.identity.public.clone().into(),
-            sealed_identity: account.sealed_identity(), org_recovery, cookie: r.cookie,
-            device: DeviceSetup { id: device.id(), name: r.device_name, certificate: device.certificate.clone() },
+            username: f.account.user.name().into(), display_name: r.display_name, invite: r.invite, credentials: f.credentials.clone(), identity_key: f.account.identity.public.clone().into(),
+            sealed_identity: f.account.sealed_identity(), org_recovery: f.org_recovery.clone(), cookie: r.cookie, device: f.setup(r.device_name),
         };
+        Self::enter(base, storage, server, f, "/v1/register", &q).await
+    }
+    async fn enter(base: &str, storage: Arc<dyn Storage>, server: ServerInfo, f: Fresh, path: &str, q: &impl serde::Serialize) -> Result<Registered> {
         let http = Http::new(base, None)?;
-        let a: SessionResponse = http.call(Method::POST, "/v1/register", &q).await?;
-        let client = Self::start(http, storage, State::new(base.into(), a.token.clone(), server, a.user, account, device)).await?;
-        Ok(Registered { client, recovery_code: code.to_string() })
+        let a: SessionResponse = http.call(Method::POST, path, q).await?;
+        let client = Self::start(http, storage, State::new(base.into(), a.token.clone(), server, a.user, f.account, f.device)).await?;
+        Ok(Registered { client, recovery_code: f.code.to_string() })
+    }
+
+    /// Starts again with new keys, after proving with a code from an e-mail who this is. Encrypted
+    /// conversations open again once their members agree; earlier messages in them need one of the
+    /// old secrets, see [`Self::open_earlier_keys`].
+    pub async fn reset_account(base: &str, storage: Arc<dyn Storage>, r: Reset) -> Result<Registered> {
+        let server = server_info(base).await?;
+        let f = Fresh::new(&server, &r.username, &r.password, r.allow_org_recovery)?;
+        let q = ResetRequest {
+            username: f.account.user.name().into(), code: r.code, totp: r.totp, credentials: f.credentials.clone(), identity_key: f.account.identity.public.clone().into(),
+            sealed_identity: f.account.sealed_identity(), org_recovery: f.org_recovery.clone(), device: f.setup(r.device_name), cookie: r.cookie,
+        };
+        Self::enter(base, storage, server, f, "/v1/reset", &q).await
     }
 
     pub async fn login(base: &str, storage: Arc<dyn Storage>, l: Login) -> Result<Self> {
@@ -179,14 +261,14 @@ impl Client {
     }
     pub(crate) async fn top_up(&self, st: &mut State) -> Result<()> {
         let n = self.http.get::<Value>("/v1/keys/count").await?["count"].as_u64().unwrap_or(0) as usize;
-        if n < KEY_PACKAGES / 2 {
-            let packages = (n..KEY_PACKAGES).map(|_| st.device.key_package(false)).collect::<relay_crypto::Result<Vec<_>>>()?;
-            let last = st.device.key_package(true)?;
-            // Save first: a key whose secret half is lost would lock this device out.
-            self.save(st).await?;
-            self.http.call::<_, Value>(Method::POST, "/v1/keys", &KeyPackageUpload { packages, last_resort: Some(last) }).await?;
-        }
-        Ok(())
+        if n < KEY_PACKAGES / 2 { self.fresh_keys(st, KEY_PACKAGES - n, false).await } else { Ok(()) }
+    }
+    async fn fresh_keys(&self, st: &mut State, n: usize, replace: bool) -> Result<()> {
+        let packages = (0..n).map(|_| st.device.key_package(false)).collect::<relay_crypto::Result<Vec<_>>>()?;
+        let last = st.device.key_package(true)?;
+        // Save first: a key whose secret half is lost would lock this device out.
+        self.save(st).await?;
+        self.http.call::<_, Value>(Method::POST, "/v1/keys", &KeyPackageUpload { packages, last_resort: Some(last), replace }).await.map(|_| ())
     }
     pub(crate) async fn fetch_vault(&self, st: &mut State) -> Result<()> {
         for e in self.http.get::<Vec<VaultEntry>>("/v1/vault").await? {
@@ -215,6 +297,13 @@ impl Client {
             return Ok(false);
         }
         let st = &mut *self.st.lock().await;
+        // A new sign-in has nothing from before.
+        if st.restored.as_ref().is_some_and(|x| *x != r.restored) {
+            st.go_back(&r.channels)?;
+            self.fetch_vault(st).await?;
+            self.fresh_keys(st, KEY_PACKAGES, true).await?;
+        }
+        st.restored = Some(r.restored.clone());
         let ids: Vec<_> = r.channels.iter().map(|c| c.id).collect();
         // Channels this person left disappear, together with their keys for writing.
         let gone: Vec<_> = st.chans.keys().filter(|c| !ids.contains(c)).copied().collect();
@@ -223,6 +312,12 @@ impl Client {
             st.device.forget(c)?;
         }
         st.typing = r.typing;
+        st.user = r.me;
+        // The profile decides how keys work; it never changes.
+        if r.server.crypto_profile == st.server.crypto_profile && r.server.server == st.server.server {
+            st.server = r.server;
+        }
+        st.notify = r.notify;
         let mut ok = true;
         for c in &r.channels {
             // A problem in one channel must not stop the others.
@@ -243,7 +338,43 @@ impl Client {
         let st = self.st.lock().await;
         let mut channels: Vec<ChannelView> = st.chans.iter().filter_map(|(id, c)| channel(&st, *id, c)).collect();
         channels.sort_by_key(|c| (c.info.kind == ChannelKind::Direct, c.title.to_lowercase()));
-        Snapshot { me: st.user.clone(), server: st.server.clone(), channels }
+        Snapshot { me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify }
+    }
+
+    /// What to tell the owner of this device now, according to their choices. Each message is
+    /// reported once. `reading` is the conversation they are looking at.
+    pub async fn notices(&self, reading: Option<ChannelId>) -> Vec<Notice> {
+        let st = &mut *self.st.lock().await;
+        let now = Utc::now();
+        let (first, mut done, mut out) = (!st.notified.started, st.notified.channels.clone(), vec![]);
+        done.retain(|id, _| st.chans.contains_key(id));
+        for (id, ch) in &st.chans {
+            let Some(newest) = ch.items.keys().next_back().copied() else { continue };
+            let (seq, at) = done.get(id).copied().unwrap_or((if first { newest } else { 0 }, DateTime::UNIX_EPOCH));
+            let pause = ch.notify.app.unwrap_or(st.notify.app).pause();
+            // Later choices apply to later messages.
+            let (Some(pause), false) = (pause, reading == Some(*id)) else {
+                done.insert(*id, (newest, at));
+                continue;
+            };
+            let count = news(st, ch).iter().filter(|m| m.seq > seq).count();
+            if count == 0 {
+                done.insert(*id, (seq, at));
+            } else if now - at >= pause && let Some(i) = &ch.info {
+                done.insert(*id, (newest, now));
+                out.push(Notice { channel: *id, title: title(i, st.me()), count });
+            }
+        }
+        (st.notified.started, st.notified.channels) = (true, done);
+        if first || !out.is_empty() {
+            // After a crash, a notice comes twice at worst.
+            let _ = self.save(st).await;
+        }
+        out
+    }
+    /// Address of the server, for example `https://chat.example.org`.
+    pub fn address(&self) -> &str {
+        &self.http.base
     }
     pub async fn me(&self) -> UserAddr {
         self.st.lock().await.me().clone()
@@ -281,6 +412,67 @@ impl Client {
         self.set_credential(&st, current, c).await?;
         Ok(code.to_string())
     }
+    /// Changes a forgotten password on a device that is still signed in. Nothing is lost.
+    pub async fn change_password_by_mail(&self, code: &str, new: &str) -> Result<()> {
+        let st = self.st.lock().await;
+        check_password(new, st.me().name())?;
+        let c = vault::new_credential(st.me(), &st.account.key, CredentialKind::Password, "", vault::Secret::Password(new), None)?;
+        self.http.call(Method::POST, "/v1/me/credentials", &json!({ "confirm": { "email_code": code }, "credential": c })).await
+    }
+    /// Sends a code to a new e-mail address of this account.
+    pub async fn set_mail_address(&self, current: &Secret, address: &str, language: &str) -> Result<()> {
+        let confirm = self.confirm(&*self.st.lock().await, current).await?;
+        self.http.call(Method::POST, "/v1/me/mail", &json!({ "confirm": confirm, "address": address, "language": language })).await
+    }
+    /// Makes a key file. An older one stops working.
+    pub async fn new_key_file(&self, current: &Secret, passphrase: Option<&str>) -> Result<String> {
+        let st = self.st.lock().await;
+        let k = Key::generate();
+        let text = keyfile::write(st.me(), &k, &Utc::now().format("%Y-%m-%d").to_string(), passphrase)?;
+        let c = vault::new_credential(st.me(), &st.account.key, CredentialKind::KeyFile, "", vault::Secret::HighEntropy(k.as_bytes()), None)?;
+        self.set_credential(&st, current, c).await?;
+        Ok(text)
+    }
+    /// Proof of who is asking, for administrative actions that need it.
+    pub async fn proof(&self, current: &Secret) -> Result<Value> {
+        self.confirm(&*self.st.lock().await, current).await
+    }
+
+    pub async fn earlier_keys(&self) -> Result<Vec<EarlierKeys>> {
+        self.http.get("/v1/me/retired").await
+    }
+    /// Opens messages from before a new start with a secret from that time.
+    pub async fn open_earlier_keys(&self, k: &EarlierKeys, secret: &Secret) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        let me = st.me().clone();
+        let mut tried = Err(Error::Invalid("no_such_method", "this account has no such way to sign in"));
+        for m in k.methods.iter().filter(|m| m.kind == secret.kind()) {
+            let u = secret.with(|s| vault::unlock(&me, s, &m.salt.0, &m.kdf))?;
+            tried = self.http.call::<_, RetiredKeys>(Method::POST, &format!("/v1/me/retired/{}", escape(&k.id)), &json!({ "kind": m.kind, "auth_key": u.auth })).await.map(|r| (r, u));
+            if tried.is_ok() {
+                break;
+            }
+        }
+        let (r, u) = tried?;
+        let key = u.open_account_key(&me, &r.sealed_account_key)?;
+        // Only somebody with the old account key could have made this, so it is really the old identity.
+        let old = Account::restore(me.clone(), st.account.suite, key, &r.identity_key, &r.sealed_identity)?;
+        for e in &r.vault {
+            if let Ok(k) = vault::open_epoch_key(&old.key, e) {
+                st.learn(e.channel, e.epoch, k);
+            }
+        }
+        if let Some(p) = st.pins.get_mut(&me) && !p.old.contains(&r.identity_key) {
+            p.old.push(r.identity_key);
+            p.since = p.since.max(Some(k.at));
+        }
+        for c in st.chans.keys().copied().collect::<Vec<_>>() {
+            st.unroll(c);
+            st.retry_locked(c);
+        }
+        self.save(st).await
+    }
+
     /// `salt` is the value the passkey was asked to transform into `prf`.
     pub async fn add_passkey(&self, current: &Secret, credential_id: &str, salt: [u8; 32], prf: &[u8]) -> Result<()> {
         let st = self.st.lock().await;
@@ -359,12 +551,31 @@ impl Client {
     /// Accepts the new key of somebody who had to set up their account again.
     pub async fn accept_new_identity(&self, u: &UserAddr) -> Result<()> {
         let st = &mut *self.st.lock().await;
+        self.accept(st, u).await?;
+        self.save(st).await
+    }
+    pub(crate) async fn accept(&self, st: &mut State, u: &UserAddr) -> Result<ClaimedKeys> {
         if u == st.me() {
             return Err(Error::Invalid("own_identity", "your own key never changes"));
         }
-        st.pins.remove(u);
-        self.claim(st, u).await?;
-        self.save(st).await
+        let old = st.pins.remove(u);
+        let r = self.claim(st, u).await;
+        // The clock of this device may be behind the server's.
+        let news = st.chans.values().flat_map(|c| c.items.values()).filter(|i| i.event.kind == EventKind::Membership && i.event.payload.get("user").and_then(|x| x.as_str()) == Some(&u.to_string())).map(|i| i.event.at).max();
+        let since = Some(Utc::now()).max(news);
+        match (st.pins.get_mut(u), old) {
+            (None, Some(o)) => { st.pins.insert(u.clone(), o); }
+            (Some(p), Some(o)) if o.key == p.key => *p = Pin { since, ..o },
+            (Some(p), o) => {
+                p.old = o.into_iter().flat_map(|o| [o.old, vec![o.key]].concat()).collect();
+                p.since = since;
+            }
+            (None, None) => {}
+        }
+        for c in st.chans.keys().copied().collect::<Vec<_>>() {
+            st.retry_locked(c);
+        }
+        r
     }
     pub async fn find_people(&self, q: &str) -> Result<Vec<UserInfo>> {
         self.http.get(&format!("/v1/users?q={}", escape(q))).await

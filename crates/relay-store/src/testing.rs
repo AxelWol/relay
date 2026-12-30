@@ -44,8 +44,18 @@ impl TestDb {
 
     /// An account with made-up keys. Enough for everything that does not decrypt.
     pub async fn user(&self, name: &str, role: ServerRole) -> User {
-        let (token, _) = self.store.create_invite("test", role, None, 1, 1).await.unwrap();
-        self.store.register(&registration(&self.store.server, name, Some(token)), false).await.unwrap()
+        let (token, _) = self.store.create_invite("test", role, None, None, 1, 1).await.unwrap();
+        self.store.register(&registration(&self.store.server, name, Some(token)), Registration::Invite).await.unwrap()
+    }
+}
+
+impl Store {
+    /// Accounts that nobody can sign in to: `user0001` is "Person 1" and so on. Some are guests or
+    /// newcomers.
+    pub async fn fill(&self, people: i32) {
+        sqlx::query("INSERT INTO users (id,username,display_name,role,identity_key,sealed_identity) SELECT gen_random_uuid(), 'user' || lpad(i::text, 4, '0'), 'Person ' || i, CASE WHEN i % 50 = 0 THEN 'guest' WHEN i % 77 = 0 THEN 'newcomer' ELSE 'member' END, '\\x01', '\\x01' FROM generate_series(1, $1) i")
+            .bind(people).execute(&self.pool).await.unwrap();
+        sqlx::query("ANALYZE users").execute(&self.pool).await.unwrap();
     }
 }
 
@@ -64,7 +74,7 @@ pub fn actor(u: &User) -> Actor {
     Actor { addr: u.info.user.clone(), role: u.info.role, device: None }
 }
 pub fn channel(level: SecurityLevel, visibility: Visibility) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false }
 }
 pub fn message(text: &str) -> SendEvent {
     SendEvent::Message { id: EventId::new(), content: Content::text(text) }

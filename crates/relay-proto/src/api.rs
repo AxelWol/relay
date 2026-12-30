@@ -20,6 +20,130 @@ pub struct ServerInfo {
     pub privacy_url: Option<String>,
     /// Set when the organisation can recover accounts; clients must show this to the user.
     pub org_recovery: Option<OrgRecoveryInfo>,
+    /// People who sign up without an invitation start as newcomers.
+    #[serde(default)]
+    pub starts_as_newcomer: bool,
+    /// Notices about new messages by e-mail are possible.
+    #[serde(default)]
+    pub email_notices: bool,
+    /// A forgotten password can be replaced with a code from an e-mail.
+    #[serde(default)]
+    pub email_reset: bool,
+    /// Teams and channels are created by administrators only.
+    #[serde(default)]
+    pub teams_by_admins: bool,
+    #[serde(default)]
+    pub channels_by_admins: bool,
+    /// Storage period that new channels start with.
+    #[serde(default)]
+    pub retention_days: Option<u32>,
+}
+
+/// What administrators can change while the server runs. `None` means: as in the environment of the
+/// server, or the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServerSettings {
+    pub display_name: Option<String>,
+    pub registration: Option<Registration>,
+    /// Newcomers become members after this many days. `None`: an administrator decides.
+    pub newcomer_days: Option<u32>,
+    /// Every new account joins these groups. Newcomers do so when they become members.
+    pub default_groups: Vec<GroupId>,
+    /// Only administrators create teams.
+    pub teams_by_admins: Option<bool>,
+    /// Only administrators create channels. Direct conversations are always possible.
+    pub channels_by_admins: Option<bool>,
+    /// Storage period that new channels start with.
+    pub retention_days: Option<u32>,
+    pub max_upload_mb: Option<u32>,
+    /// Days without use after which a device has to sign in again.
+    pub session_days: Option<u32>,
+    pub imprint_url: Option<String>,
+    pub privacy_url: Option<String>,
+    /// Notices about new messages by e-mail.
+    pub email_notices: Option<bool>,
+    /// A new password by e-mail.
+    pub email_reset: Option<bool>,
+}
+impl ServerSettings {
+    pub fn check(&self) -> Result<(), &'static str> {
+        let within = |v: Option<u32>, min, max| v.is_none_or(|v| (min..=max).contains(&v));
+        let url = |u: &Option<String>| u.as_ref().is_none_or(|u| u.len() <= 500 && (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace));
+        if self.display_name.as_ref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 80) {
+            return Err("the name has 1 to 80 characters");
+        }
+        if !within(self.newcomer_days, 1, 3650) || !within(self.retention_days, 1, 36500) {
+            return Err("the number of days is out of range");
+        }
+        if !within(self.max_upload_mb, 1, 10_000) {
+            return Err("files can have 1 to 10000 MB");
+        }
+        if !within(self.session_days, 1, 365) {
+            return Err("devices stay signed in for 1 to 365 days");
+        }
+        if !url(&self.imprint_url) || !url(&self.privacy_url) {
+            return Err("addresses start with https://");
+        }
+        Ok(())
+    }
+}
+
+/// Somebody as administrators see them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    #[serde(flatten)]
+    pub info: UserInfo,
+    pub created_at: DateTime<Utc>,
+    pub last_seen: Option<DateTime<Utc>>,
+    pub totp: bool,
+    pub groups: Vec<String>,
+}
+/// Selects accounts in a long list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    pub q: String,
+    pub role: Option<ServerRole>,
+    pub blocked: Option<bool>,
+    pub group: Option<GroupId>,
+    pub offset: i64,
+    pub limit: Option<i64>,
+}
+/// Whom an administrative action is for: named people, or everybody a filter finds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whom {
+    Users(Vec<UserAddr>),
+    All(Filter),
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum AccountAction {
+    Role { role: ServerRole },
+    Block,
+    Unblock,
+    SignOut,
+    ResetTotp,
+    Join { group: GroupId },
+    Leave { group: GroupId },
+}
+
+/// Somebody proves with a code from an e-mail who they are, and starts with new keys.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResetRequest {
+    pub username: String,
+    pub code: String,
+    #[serde(default)]
+    pub totp: Option<String>,
+    pub credentials: Vec<CredentialSetup>,
+    pub identity_key: B64,
+    pub sealed_identity: B64,
+    #[serde(default)]
+    pub org_recovery: Option<B64>,
+    pub device: DeviceSetup,
+    #[serde(default)]
+    pub cookie: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +179,8 @@ pub enum CredentialKind {
     Password,
     Passkey,
     RecoveryCode,
+    /// Secret inside a key file that the person keeps.
+    KeyFile,
 }
 impl CredentialKind {
     pub fn as_str(self) -> &'static str {
@@ -62,6 +188,7 @@ impl CredentialKind {
             Self::Password => "password",
             Self::Passkey => "passkey",
             Self::RecoveryCode => "recovery_code",
+            Self::KeyFile => "key_file",
         }
     }
 }
@@ -72,6 +199,7 @@ impl std::str::FromStr for CredentialKind {
             "password" => Ok(Self::Password),
             "passkey" => Ok(Self::Passkey),
             "recovery_code" => Ok(Self::RecoveryCode),
+            "key_file" => Ok(Self::KeyFile),
             _ => Err(format!("unknown credential kind '{s}'")),
         }
     }
@@ -179,6 +307,9 @@ pub struct KeyPackageUpload {
     pub packages: Vec<B64>,
     /// Reusable fallback for when the single-use ones run out.
     pub last_resort: Option<B64>,
+    /// Throw away earlier ones, whose secret halves this device no longer has.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +345,9 @@ pub struct CreateChannel {
     /// The other person or people of a direct conversation.
     #[serde(default)]
     pub members: Vec<UserAddr>,
+    /// Lets people in who signed up on their own. Public channels only.
+    #[serde(default)]
+    pub newcomers: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -221,6 +355,8 @@ pub struct UpdateChannel {
     pub name: Option<String>,
     pub topic: Option<String>,
     pub archived: Option<bool>,
+    #[serde(default)]
+    pub newcomers: Option<bool>,
     /// `Some(None)` keeps messages forever.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     pub retention_days: Option<Option<u32>>,
@@ -294,12 +430,21 @@ pub struct VaultEntry {
     pub sealed: B64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncResponse {
     /// Pass back as `since`. The server answers as soon as anything differs.
     pub cursor: String,
+    /// Name and role, which administrators can change at any time.
+    pub me: UserInfo,
+    /// Rules and limits of the server, for the same reason.
+    pub server: ServerInfo,
     pub channels: Vec<ChannelState>,
+    #[serde(default)]
+    pub notify: DefaultNotify,
     pub typing: Vec<Typing>,
+    /// Changes when the server was restored from a backup and may know less than its clients.
+    #[serde(default)]
+    pub restored: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelState {
@@ -310,6 +455,29 @@ pub struct ChannelState {
     pub read_seq: i64,
     /// Grows with every change of settings or membership.
     pub version: i64,
+    /// Own choice for this conversation; `None` follows the choice for all.
+    #[serde(default)]
+    pub notify: ChannelNotify,
+    /// The epoch this channel had when the server was restored from a backup.
+    #[serde(default)]
+    pub restored_epoch: Option<u64>,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChannelNotify {
+    pub app: Option<Notify>,
+    pub mail: Option<Notify>,
+}
+/// What applies to conversations without a choice of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefaultNotify {
+    pub app: Notify,
+    pub mail: Notify,
+}
+impl Default for DefaultNotify {
+    fn default() -> Self {
+        Self { app: Notify::Direct, mail: Notify::Off }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Typing {
@@ -347,6 +515,10 @@ pub enum ErrorCode {
     Forbidden,
     NotFound,
     Conflict,
+    /// Access that comes from a group cannot be changed for one person.
+    ByGroup,
+    /// A code from an e-mail or an app is wrong or too old.
+    WrongCode,
     /// The encryption epoch moved on; sync and try again.
     StaleEpoch,
     TooLarge,

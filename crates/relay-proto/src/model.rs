@@ -30,10 +30,31 @@ text_enum! {
     ServerRole {
         /// Outside person: sees only channels they were explicitly added to.
         Guest = "guest",
+        /// Signed up without an invitation: finds and joins only channels that are open to newcomers.
+        Newcomer = "newcomer",
         /// Automated account. Always labelled as such in every client.
         Bot = "bot",
         Member = "member",
         Admin = "admin",
+    }
+    /// How often somebody wants to hear about new messages in a conversation.
+    Notify {
+        Off = "off",
+        /// As soon as something arrives.
+        Direct = "direct",
+        /// At most once in this time.
+        Hourly = "hourly",
+        Daily = "daily",
+        Weekly = "weekly",
+    }
+    /// Who can create an account.
+    Registration {
+        /// Only people with an invitation.
+        Invite = "invite",
+        /// Everybody, but as a newcomer.
+        Newcomer = "newcomer",
+        /// Everybody, with all rights of a member.
+        Member = "member",
     }
     /// Role within a team or channel. Ordered from least to most powerful.
     Role { Reader = "reader", Member = "member", Admin = "admin" }
@@ -71,6 +92,25 @@ text_enum! {
         ChannelUpdate = "channel_update",
         /// Content that was removed; the original payload is gone from the server.
         Deleted = "deleted",
+    }
+}
+
+impl ServerRole {
+    /// Outside people and those nobody has vouched for yet.
+    pub fn is_limited(self) -> bool {
+        self <= Self::Newcomer
+    }
+}
+impl Notify {
+    /// Shortest time between two notices.
+    pub fn pause(self) -> Option<chrono::Duration> {
+        Some(match self {
+            Self::Off => return None,
+            Self::Direct => chrono::Duration::zero(),
+            Self::Hourly => chrono::Duration::hours(1),
+            Self::Daily => chrono::Duration::days(1),
+            Self::Weekly => chrono::Duration::weeks(1),
+        })
     }
 }
 
@@ -127,6 +167,37 @@ pub struct TeamInfo {
     pub my_role: Option<Role>,
 }
 
+/// People who are given access together, managed by the administrators of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub id: GroupId,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub members: i64,
+}
+/// A group that has access to a team or channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupLink {
+    pub group: GroupId,
+    #[serde(default)]
+    pub name: String,
+    pub role: Role,
+    /// People of the group that the encryption of the channel does not include yet.
+    #[serde(default)]
+    pub missing: Vec<UserAddr>,
+    #[serde(default)]
+    pub members: i64,
+}
+/// Part of a long list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// How many there are altogether.
+    pub total: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     pub user: UserAddr,
@@ -155,14 +226,25 @@ pub struct ChannelInfo {
     /// Days until messages are erased; `None` keeps them until someone deletes them.
     pub retention_days: Option<u32>,
     pub archived: bool,
+    /// Open to people who signed up on their own.
+    #[serde(default)]
+    pub newcomers: bool,
     pub last_seq: i64,
     /// Current encryption epoch; `None` until the creator set up encryption.
     pub epoch: Option<u64>,
+    /// Everybody in encrypted channels. In large open channels only the reader, the administrators
+    /// and people the server mentions for another reason; `member_count` tells how many there are.
     #[serde(default)]
     pub members: Vec<Member>,
+    #[serde(default)]
+    pub member_count: i64,
 }
 
 impl ChannelInfo {
+    /// Whether [`Self::members`] is only a part.
+    pub fn is_partial(&self) -> bool {
+        self.member_count > self.members.len() as i64
+    }
     pub fn role_of(&self, user: &UserAddr) -> Option<Role> {
         self.members.iter().find(|m| &m.user == user).map(|m| m.role)
     }
@@ -214,4 +296,8 @@ pub enum MembershipPayload {
     Added { user: UserAddr, role: Role },
     Removed { user: UserAddr },
     Role { user: UserAddr, role: Role },
+    /// Many at once, for example through a group.
+    Several { added: u32, removed: u32, #[serde(default, skip_serializing_if = "Option::is_none")] group: Option<String> },
+    /// Somebody lost their keys and started with new ones. Members should check who that is.
+    NewKeys { user: UserAddr },
 }

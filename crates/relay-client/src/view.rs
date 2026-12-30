@@ -11,6 +11,7 @@ pub struct Snapshot {
     pub me: UserInfo,
     pub server: ServerInfo,
     pub channels: Vec<ChannelView>,
+    pub notify: DefaultNotify,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChannelView {
@@ -22,6 +23,12 @@ pub struct ChannelView {
     pub mentions: usize,
     /// Something was posted that is not loaded yet, or not counted.
     pub has_news: bool,
+    /// Everything after this position is new to the reader. Remember it when somebody opens the
+    /// conversation: reading moves it on.
+    pub read_seq: i64,
+    pub notify: ChannelNotify,
+    /// People who started with new keys and wait for somebody to let them in again.
+    pub new_keys: Vec<UserAddr>,
     pub typing: Vec<String>,
     /// This device cannot read the channel until another member's device is online.
     pub waiting: bool,
@@ -39,6 +46,8 @@ pub struct Can {
     pub remove: bool,
     pub settings: bool,
     pub moderate: bool,
+    /// Let somebody read again who started with new keys.
+    pub readmit: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Timeline {
@@ -92,6 +101,15 @@ pub enum System {
     Left,
     Role { user: String, role: Role },
     Settings { name: String },
+    Several { added: u32, removed: u32, group: Option<String> },
+    NewKeys { user: String },
+}
+/// Something to tell a person who is not looking at the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    pub channel: ChannelId,
+    pub title: String,
+    pub count: usize,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchResult {
@@ -110,8 +128,11 @@ pub struct PersonView {
     pub safety_number: Option<String>,
 }
 
-pub(crate) fn name(ch: Option<&ChannelInfo>, u: &UserAddr) -> String {
-    ch.and_then(|c| c.members.iter().find(|m| &m.user == u)).map(|m| m.display_name.clone()).unwrap_or_else(|| u.to_string())
+pub(crate) fn member<'a>(ch: &'a Chan, u: &UserAddr) -> Option<&'a Member> {
+    ch.info.as_ref().and_then(|c| c.members.iter().find(|m| &m.user == u)).or_else(|| ch.people.get(u)?.as_ref())
+}
+pub(crate) fn name(ch: Option<&Chan>, u: &UserAddr) -> String {
+    ch.and_then(|c| member(c, u)).map(|m| m.display_name.clone()).unwrap_or_else(|| u.to_string())
 }
 
 pub(crate) fn title(info: &ChannelInfo, me: &UserAddr) -> String {
@@ -122,20 +143,43 @@ pub(crate) fn title(info: &ChannelInfo, me: &UserAddr) -> String {
     if v.is_empty() { me.to_string() } else { v.join(", ") }
 }
 
+/// What somebody has not read yet. Changes of the channel and own messages do not count.
+pub(crate) fn news(st: &State, ch: &Chan) -> Vec<MessageView> {
+    if ch.items.keys().next_back().is_none_or(|s| *s <= ch.read_seq) {
+        return vec![];
+    }
+    timeline(st, ch).messages.into_iter().filter(|m| m.seq > ch.read_seq && !m.mine && m.system.is_none() && m.state != MessageState::Deleted).collect()
+}
+
+/// People who announced new keys that the encryption group does not contain yet.
+fn new_keys(st: &State, id: ChannelId, ch: &Chan) -> Vec<UserAddr> {
+    let mut out: Vec<UserAddr> = vec![];
+    let Ok(group) = st.device.members(id) else { return out };
+    for i in ch.items.values().filter(|i| i.event.kind == EventKind::Membership) {
+        let Ok(MembershipPayload::NewKeys { user }) = serde_json::from_value(i.event.payload.clone()) else { continue };
+        let is_new = |key: &B64| st.pins.get(&user).is_none_or(|p| (p.key == *key) == p.since.is_some_and(|s| s >= i.event.at));
+        let still = ch.info.as_ref().is_some_and(|c| c.role_of(&user).is_some());
+        if &user != st.me() && still && !out.contains(&user) && !group.iter().any(|c| c.user == user && is_new(&c.identity_key)) {
+            out.push(user);
+        }
+    }
+    out
+}
+
 pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelView> {
     let info = ch.info.clone()?;
     let me = st.me();
-    let news: Vec<_> = timeline(st, ch).messages.into_iter().filter(|m| m.seq > ch.read_seq && !m.mine && m.system.is_none() && m.state != MessageState::Deleted).collect();
+    let news = news(st, ch);
     let mut other: Vec<_> = info.members.iter().map(|m| m.user.server().to_owned()).filter(|s| *s != st.server.server).collect();
     other.sort();
     other.dedup();
     let may = |a| policy::allowed(&info, st.user.role, info.role_of(me), a);
-    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate) };
+    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember) };
     Some(ChannelView {
-        can,
+        can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
         id, title: title(&info, me), my_role: info.role_of(me), unread: news.len(), mentions: news.iter().filter(|m| m.mentions_me).count(),
         has_news: !news.is_empty(), waiting: ch.waiting, other_servers: other,
-        typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(&info), &t.user)).collect(),
+        typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(ch), &t.user)).collect(),
         can_read: if info.level.is_e2ee() { st.device.people(id).unwrap_or_default() } else { info.members.iter().map(|m| m.user.clone()).collect() },
         info,
     })
@@ -144,7 +188,7 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
 /// Turns the raw events into what people expect to see: edits applied, reactions counted,
 /// deleted messages gone.
 pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
-    let (me, info) = (st.me(), ch.info.as_ref());
+    let (me, info) = (st.me(), Some(ch));
     let mut out: Vec<MessageView> = vec![];
     let mut at: HashMap<EventId, usize> = HashMap::new();
     let mut reactions: HashMap<EventId, BTreeMap<String, Vec<UserAddr>>> = HashMap::new();
@@ -152,7 +196,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
     let blank = |i: &Item| MessageView {
         id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
-        bot: info.is_some_and(|c| c.members.iter().any(|m| m.user == i.event.sender && m.bot)), mine: &i.event.sender == me,
+        bot: member(ch, &i.event.sender).is_some_and(|m| m.bot), mine: &i.event.sender == me,
         body: String::new(), spans: vec![], edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
     };
     for i in ch.items.values() {
@@ -199,6 +243,8 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
                     MembershipPayload::Added { user, .. } => System::Added { user: name(info, &user) },
                     MembershipPayload::Removed { user } if user == i.event.sender => System::Left,
                     MembershipPayload::Removed { user } => System::Removed { user: name(info, &user) },
+                    MembershipPayload::Several { added, removed, group } => System::Several { added, removed, group },
+                    MembershipPayload::NewKeys { user } => System::NewKeys { user: name(info, &user) },
                     MembershipPayload::Role { user, role } => System::Role { user: name(info, &user), role },
                 });
             }

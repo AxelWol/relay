@@ -32,10 +32,13 @@ impl Store {
             "format": "relay-export-1",
             "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL) FROM users WHERE id = $1", false).await?,
             "sign_in_methods": list("SELECT jsonb_build_object('kind',kind,'created_at',created_at) FROM credentials WHERE user_id = $1", false).await?,
+            "email": self.mail_settings(u.id).await?,
+            "groups": list("SELECT jsonb_build_object('group',g.name) FROM group_members m JOIN groups g ON g.id = m.group_id WHERE user_id = $1", false).await?,
+            "earlier_keys": list("SELECT jsonb_build_object('retired_at',retired_at) FROM retired_keys WHERE user_id = $1", false).await?,
             "devices": list("SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'last_seen',last_seen) FROM devices WHERE user_id = $1", false).await?,
             "sessions": list("SELECT jsonb_build_object('label',label,'created_at',created_at,'last_used',last_used) FROM sessions WHERE user_id = $1", false).await?,
             "teams": list("SELECT jsonb_build_object('team',t.name,'role',m.role) FROM team_members m JOIN teams t ON t.id = m.team_id WHERE user_id = $1", false).await?,
-            "channels": list("SELECT jsonb_build_object('id',c.id,'name',c.name,'level',c.level,'role',m.role,'joined_at',m.joined_at) FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE member = $1", true).await?,
+            "channels": list("SELECT jsonb_build_object('id',c.id,'name',c.name,'level',c.level,'role',m.role,'joined_at',m.joined_at,'notify_app',m.notify_app,'notify_mail',m.notify_mail) FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE member = $1", true).await?,
             "messages": list("SELECT jsonb_build_object('channel',channel_id,'id',id,'at',at,'kind',kind,'payload',payload) FROM events WHERE sender = $1 AND kind IN ('message','encrypted') ORDER BY at", true).await?,
             "files": list("SELECT jsonb_build_object('id',id,'channel',channel_id,'size',size,'created_at',created_at) FROM blobs WHERE uploader = $1", true).await?,
             "reports": list("SELECT jsonb_build_object('reason',reason,'created_at',created_at) FROM reports WHERE reporter = $1", true).await?,
@@ -50,7 +53,7 @@ impl Store {
         let pseudonym = format!("erased-{}", &Uuid::new_v4().simple().to_string()[..12]);
         let paddr = self.addr(&pseudonym)?.to_string();
         let mut tx = self.pool.begin().await?;
-        for t in ["credentials", "devices", "sessions", "vault", "team_members"] {
+        for t in ["credentials", "devices", "sessions", "vault", "team_members", "group_members", "email_codes", "retired_keys"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t} WHERE user_id = $1"))).bind(u.id).execute(&mut *tx).await?;
         }
         // Encryption commits contain the person's address.
@@ -78,7 +81,7 @@ impl Store {
         for c in ch {
             bump(&mut tx, ChannelId(c)).await?;
         }
-        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, totp_secret = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
+        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, totp_secret = NULL, email = NULL, email_since = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -91,6 +94,7 @@ impl Store {
         let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = jsonb_build_object('target', e.id), search = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
         let old_commits = sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND at < now() - make_interval(days => $1) AND payload->>'commit' <> ''").bind(COMMIT_DAYS).execute(&mut *tx).await?.rows_affected();
         let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
+        sqlx::query("DELETE FROM email_codes WHERE expires_at < now()").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
         sqlx::query("SET LOCAL relay.audit_retention = 'on'").execute(&mut *tx).await?;
         let audit_entries = sqlx::query("DELETE FROM audit WHERE at < now() - make_interval(days => $1)").bind(audit_days).execute(&mut *tx).await?.rows_affected();

@@ -24,7 +24,8 @@ pub fn allowed(channel: &ChannelInfo, server_role: ServerRole, role: Option<Role
         return action == Action::Read
             && channel.visibility == Visibility::Public
             && channel.level == SecurityLevel::Open
-            && server_role != ServerRole::Guest;
+            && server_role != ServerRole::Guest
+            && (channel.newcomers || server_role != ServerRole::Newcomer);
     };
     let writable = !channel.archived;
     match action {
@@ -37,7 +38,7 @@ pub fn allowed(channel: &ChannelInfo, server_role: ServerRole, role: Option<Role
                 && channel.kind == ChannelKind::Channel
                 && match channel.level {
                     SecurityLevel::Confidential => role == Role::Admin,
-                    _ => role >= Role::Member && server_role != ServerRole::Guest,
+                    _ => role >= Role::Member && !server_role.is_limited(),
                 }
         }
         Action::RemoveMember | Action::ChangeSettings | Action::Moderate => {
@@ -51,8 +52,8 @@ pub fn may_be_member(channel: &ChannelInfo, user: &UserAddr, server_role: Server
     if user.server() != channel.hub && !channel.federated {
         return Err("this channel is not shared with other servers");
     }
-    if channel.level == SecurityLevel::Confidential && matches!(server_role, ServerRole::Bot | ServerRole::Guest) {
-        return Err("guests and bots cannot join confidential channels");
+    if channel.level == SecurityLevel::Confidential && (server_role.is_limited() || server_role == ServerRole::Bot) {
+        return Err("guests, new members and bots cannot join confidential channels");
     }
     Ok(())
 }
@@ -85,6 +86,9 @@ pub fn validate_channel(
     Ok(())
 }
 
+/// Encrypting for each device of each member costs the devices time, so there is an end.
+pub const MAX_ENCRYPTED_MEMBERS: usize = 1000;
+
 pub fn may_create_channel(role: ServerRole) -> bool {
     matches!(role, ServerRole::Member | ServerRole::Admin)
 }
@@ -98,8 +102,8 @@ mod tests {
         ChannelInfo {
             id: ChannelId::new(), hub: "a.org".into(), team: None, kind: ChannelKind::Channel, name: "x".into(),
             topic: String::new(), visibility: vis, level, federated: false, created_by: owner,
-            created_at: chrono::Utc::now(), retention_days: None, archived: false, last_seq: 0, epoch: None,
-            members: vec![],
+            created_at: chrono::Utc::now(), retention_days: None, archived: false, newcomers: false, last_seq: 0, epoch: None,
+            members: vec![], member_count: 0,
         }
     }
 
@@ -120,6 +124,19 @@ mod tests {
         assert!(!allowed(&c, ServerRole::Guest, None, Action::Read));
         assert!(!allowed(&c, ServerRole::Member, None, Action::Post));
         assert!(!allowed(&chan(Visibility::Team, SecurityLevel::Open), ServerRole::Member, None, Action::Read));
+    }
+
+    #[test]
+    fn newcomers_only_see_what_is_open_to_them() {
+        let mut c = chan(Visibility::Public, SecurityLevel::Open);
+        assert!(!allowed(&c, ServerRole::Newcomer, None, Action::Read));
+        c.newcomers = true;
+        assert!(allowed(&c, ServerRole::Newcomer, None, Action::Read));
+        assert!(!allowed(&c, ServerRole::Guest, None, Action::Read));
+        assert!(allowed(&c, ServerRole::Newcomer, Some(Role::Member), Action::Post));
+        assert!(!allowed(&c, ServerRole::Newcomer, Some(Role::Member), Action::AddMember));
+        assert!(!may_create_channel(ServerRole::Newcomer));
+        assert!(may_be_member(&chan(Visibility::Private, SecurityLevel::Confidential), &UserAddr::new("bob", "a.org").unwrap(), ServerRole::Newcomer).is_err());
     }
 
     #[test]

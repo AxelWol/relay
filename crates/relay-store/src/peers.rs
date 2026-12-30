@@ -151,7 +151,7 @@ impl Store {
                 }
             }
             keep.push(m.user.to_string());
-            sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,bot,guest) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (channel_id,member) DO UPDATE SET display_name = EXCLUDED.display_name, role = EXCLUDED.role, bot = EXCLUDED.bot, guest = EXCLUDED.guest")
+            sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,own_role,bot,guest) VALUES ($1,$2,$3,$4,$5,$5,$6,$7) ON CONFLICT (channel_id,member) DO UPDATE SET display_name = EXCLUDED.display_name, role = EXCLUDED.role, own_role = EXCLUDED.own_role, bot = EXCLUDED.bot, guest = EXCLUDED.guest")
                 .bind(ch.id.0).bind(m.user.to_string()).bind(m.user.server()).bind(clean_name(&m.display_name).unwrap_or_else(|| m.user.name().into())).bind(m.role.as_str()).bind(m.bot).bind(m.guest).execute(&mut *tx).await?;
         }
         sqlx::query("DELETE FROM channel_members WHERE channel_id = $1 AND NOT member = ANY($2)").bind(ch.id.0).bind(&keep).execute(&mut *tx).await?;

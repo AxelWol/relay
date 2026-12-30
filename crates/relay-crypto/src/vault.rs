@@ -150,6 +150,22 @@ impl std::fmt::Display for RecoveryCode {
     }
 }
 
+/// A code to copy from an e-mail: 50 random bits as two groups of five characters. Safe because
+/// it works only for a short time and only a few attempts are allowed.
+pub fn short_code() -> String {
+    let c: String = random_array::<10>().iter().map(|b| ALPHABET[(b & 31) as usize] as char).collect();
+    format!("{}-{}", &c[..5], &c[5..])
+}
+/// Brings a typed code into one form, with the usual look-alikes corrected.
+pub fn clean_code(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| match c.to_ascii_uppercase() {
+        'O' => '0',
+        'I' | 'L' => '1',
+        'U' => 'V',
+        c => c,
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +233,14 @@ mod tests {
         let _ = RecoveryCode::parse(&flipped).map_err(|e| assert!(matches!(e, CryptoError::Malformed(_))));
         assert!(RecoveryCode::parse("ABC").is_err());
         assert!(RecoveryCode::parse(&s.replace(s.chars().next().unwrap(), "$")).is_err());
+    }
+
+    #[test]
+    fn short_codes_survive_typing() {
+        let c = short_code();
+        assert_eq!(c.len(), 11);
+        assert_ne!(c, short_code());
+        assert_eq!(clean_code(&format!(" {} ", c.to_lowercase().replace('1', "l").replace('0', "o"))), c.replace('-', ""));
     }
 
     #[test]

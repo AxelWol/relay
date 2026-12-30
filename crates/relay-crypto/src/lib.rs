@@ -9,6 +9,7 @@
 //! See `docs/security/cryptography.md` for the reasoning and the limits of this design.
 
 pub mod attachment;
+pub mod keyfile;
 pub mod primitives;
 pub mod recovery;
 pub mod totp;

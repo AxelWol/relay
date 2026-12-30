@@ -20,7 +20,7 @@ const PEOPLE: [(&str, &str, ServerRole); 4] = [
 const PASSWORD: &str = "korrekt pferd batterie";
 
 fn channel(name: &str, topic: &str, visibility: Visibility, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, newcomers: false, members: vec![] }
 }
 fn pdf(text: &str) -> Vec<u8> {
     let body = format!("BT /F 24 Tf 40 320 Td ({text}) Tj ET");
@@ -40,7 +40,7 @@ fn pdf(text: &str) -> Vec<u8> {
 async fn fill(s: &TestServer) -> Result<()> {
     let mut people = vec![];
     for (name, shown, role) in PEOPLE {
-        let (invite, _) = s.app.store.create_invite("demo", role, None, 1, 1).await.expect("invitation");
+        let (invite, _) = s.app.store.create_invite("demo", role, None, None, 1, 1).await.expect("invitation");
         let r = Register { username: name.into(), display_name: shown.into(), password: PASSWORD.into(), invite: Some(invite), device_name: "Example".into(), allow_org_recovery: false, cookie: false };
         people.push(Client::register(&s.url, Arc::new(MemoryStorage::default()), r).await?.client);
     }

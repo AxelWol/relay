@@ -55,7 +55,10 @@ pub struct ChannelRow {
     pub visibility: String,
     pub level: String,
     pub federated: bool,
+    pub archived: bool,
+    pub newcomers: bool,
     pub members: i64,
+    pub admins: i64,
     pub events: i64,
 }
 
@@ -80,8 +83,9 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
-    pub async fn audit_log(&self, limit: i64) -> Result<Vec<AuditEntry>> {
-        sqlx::query("SELECT * FROM audit ORDER BY id DESC LIMIT $1").bind(limit).fetch_all(&self.pool).await?.iter().map(audit_row).collect()
+    /// Newest first; `before` continues an earlier page.
+    pub async fn audit_log(&self, before: Option<i64>, limit: i64) -> Result<Vec<AuditEntry>> {
+        sqlx::query("SELECT * FROM audit WHERE $1::bigint IS NULL OR id < $1 ORDER BY id DESC LIMIT $2").bind(before).bind(limit).fetch_all(&self.pool).await?.iter().map(audit_row).collect()
     }
     /// Recomputes the chain. Returns the first entry that does not fit.
     pub async fn verify_audit(&self) -> Result<Result<i64, i64>> {
@@ -100,38 +104,6 @@ impl Store {
         Ok(Ok(rows.len() as i64))
     }
 
-    pub async fn set_role(&self, username: &str, role: ServerRole) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        let n = sqlx::query("UPDATE users SET role = $2 WHERE username = $1 AND NOT erased").bind(username).bind(role.as_str()).execute(&mut *tx).await?.rows_affected();
-        if n == 0 {
-            return Err(StoreError::NotFound);
-        }
-        let addr = self.addr(username)?.to_string();
-        let mut touched: Vec<Uuid> = sqlx::query_scalar("UPDATE channel_members SET bot = $2, guest = $3 WHERE member = $1 RETURNING channel_id").bind(&addr).bind(role == ServerRole::Bot).bind(role == ServerRole::Guest).fetch_all(&mut *tx).await?;
-        if matches!(role, ServerRole::Bot | ServerRole::Guest) {
-            touched.extend(sqlx::query_scalar::<_, Uuid>("DELETE FROM channel_members WHERE member = $1 AND channel_id IN (SELECT id FROM channels WHERE level = 'confidential') RETURNING channel_id").bind(&addr).fetch_all(&mut *tx).await?);
-        }
-        for c in touched {
-            bump(&mut tx, ChannelId(c)).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-    /// Blocks or unblocks an account. Blocking ends all sessions at once.
-    pub async fn set_deactivated(&self, username: &str, off: bool) -> Result<()> {
-        let u = self.user(username).await?;
-        sqlx::query("UPDATE users SET deactivated = $2, failed_logins = 0, locked_until = NULL WHERE id = $1").bind(u.id).bind(off).execute(&self.pool).await?;
-        if off {
-            self.end_all_sessions(u.id).await?;
-        }
-        Ok(())
-    }
-
-    /// What an administrator may see about channels: names and sizes, never contents.
-    pub async fn all_channels(&self) -> Result<Vec<ChannelRow>> {
-        sqlx::query("SELECT c.id, c.hub, c.kind, c.name, c.visibility, c.level, c.federated, t.name AS team, (SELECT count(*) FROM channel_members m WHERE m.channel_id = c.id) AS members, c.last_seq FROM channels c LEFT JOIN teams t ON t.id = c.team_id ORDER BY c.kind, c.name").fetch_all(&self.pool).await?.iter()
-            .map(|r| Ok(ChannelRow { id: ChannelId(r.try_get("id")?), hub: r.try_get("hub")?, kind: r.try_get("kind")?, name: r.try_get("name")?, team: r.try_get("team")?, visibility: r.try_get("visibility")?, level: r.try_get("level")?, federated: r.try_get("federated")?, members: r.try_get("members")?, events: r.try_get("last_seq")? })).collect()
-    }
     pub async fn stats(&self) -> Result<Stats> {
         let r = sqlx::query("SELECT (SELECT count(*) FROM users WHERE NOT erased) u, (SELECT count(*) FROM teams) t, (SELECT count(*) FROM channels) c, (SELECT count(*) FROM channels WHERE level <> 'open') ec,
              (SELECT count(*) FROM events) e, (SELECT count(*) FROM blobs) b, (SELECT coalesce(sum(size),0)::bigint FROM blobs) bb, (SELECT count(*) FROM peers WHERE enabled) p").fetch_one(&self.pool).await?;

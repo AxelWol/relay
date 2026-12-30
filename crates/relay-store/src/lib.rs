@@ -5,11 +5,16 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod backup;
 pub mod channels;
 pub mod config;
 pub mod files;
+pub mod groups;
+pub mod mail;
+pub mod manage;
 pub mod peers;
 pub mod privacy;
+pub mod recover;
 pub mod teams;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -17,14 +22,20 @@ pub mod testing;
 pub use accounts::*;
 pub use admin::*;
 pub use channels::*;
-pub use config::Config;
+pub use config::{Config, Effective, Mail};
 pub use files::*;
+pub(crate) use groups::*;
+pub use mail::*;
 pub use peers::*;
+pub use recover::*;
+pub use manage::ManageChannel;
+pub use teams::*;
 
 use relay_crypto::Key;
-use relay_proto::UserAddr;
-use sqlx::{PgPool, postgres::PgPoolOptions};
-use std::time::Duration;
+use relay_proto::{Page, ServerSettings, UserAddr};
+use sqlx::{PgPool, Row, postgres::{PgPoolOptions, PgRow}};
+use uuid::Uuid;
+use std::{sync::{Arc, RwLock}, time::Duration};
 
 pub use sqlx;
 
@@ -38,12 +49,18 @@ pub enum StoreError {
     Conflict(String),
     #[error("the encryption epoch is {0:?} now")]
     StaleEpoch(Option<u64>),
+    #[error("the code is not correct or too old")]
+    WrongCode,
+    #[error("this comes from a group; change the group, or its access here")]
+    ByGroup,
     #[error("{0}")]
     Invalid(String),
     #[error("database: {0}")]
     Db(#[from] sqlx::Error),
     #[error("stored data is damaged: {0}")]
     Corrupt(String),
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
 }
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -61,6 +78,9 @@ impl From<serde_json::Error> for StoreError {
 /// PostgreSQL channel used to wake up waiting clients on every server process.
 pub const NOTIFY: &str = "relay_changes";
 
+/// Every step of the database schema.
+pub static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
+
 #[derive(Clone)]
 pub struct Store {
     pub pool: PgPool,
@@ -69,6 +89,9 @@ pub struct Store {
     /// guess passwords.
     pub(crate) mac_key: Key,
     pub(crate) seal_key: Key,
+    settings: Arc<RwLock<Arc<ServerSettings>>>,
+    /// Set when the database came out of a backup.
+    pub restored: Option<String>,
 }
 
 impl Store {
@@ -78,8 +101,33 @@ impl Store {
             .acquire_timeout(Duration::from_secs(10))
             .connect(url)
             .await?;
-        sqlx::migrate!().run(&pool).await.map_err(|e| StoreError::Db(e.into()))?;
-        Ok(Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1") })
+        MIGRATIONS.run(&pool).await.map_err(|e| StoreError::Db(e.into()))?;
+        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), restored: None };
+        s.reload_settings().await?;
+        s.restored = s.setting::<backup::Restored>("restored").await?.map(|r| r.id);
+        Ok(s)
+    }
+
+    /// What administrators changed. Kept in memory; a notice from the database refreshes it.
+    pub fn settings(&self) -> Arc<ServerSettings> {
+        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub async fn reload_settings(&self) -> Result<()> {
+        let s = self.setting::<ServerSettings>("server").await?.unwrap_or_default();
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+        Ok(())
+    }
+    pub async fn change_settings(&self, s: &ServerSettings) -> Result<()> {
+        s.check().map_err(StoreError::invalid)?;
+        for g in &s.default_groups {
+            self.group(*g).await?;
+        }
+        self.set_setting("server", Some(s)).await?;
+        sqlx::query("SELECT pg_notify($1, 'settings')").bind(NOTIFY).execute(&self.pool).await?;
+        self.reload_settings().await
+    }
+    pub(crate) fn session_days(&self) -> i32 {
+        self.settings().session_days.map_or(SESSION_DAYS, |d| d as i32)
     }
 
     pub fn addr(&self, username: &str) -> Result<UserAddr> {
@@ -95,6 +143,19 @@ impl Store {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
     }
+}
+
+/// Pattern that finds the text anywhere, taken literally.
+pub(crate) fn like(q: &str) -> String {
+    format!("%{}%", q.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+}
+/// Rows of a query with `count(*) OVER () AS total`.
+pub(crate) fn page<T>(rows: &[PgRow], f: impl Fn(&PgRow) -> Result<T>) -> Result<Page<T>> {
+    let total = rows.first().map_or(Ok(0), |r| r.try_get("total"))?;
+    Ok(Page { items: rows.iter().map(f).collect::<Result<_>>()?, total })
+}
+pub(crate) fn taken(e: sqlx::Error, message: &str) -> StoreError {
+    if e.as_database_error().is_some_and(|d| d.is_unique_violation()) { StoreError::Conflict(message.into()) } else { e.into() }
 }
 
 pub(crate) fn parse<T: std::str::FromStr>(s: &str) -> Result<T>

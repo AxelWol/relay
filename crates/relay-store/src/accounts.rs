@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 /// Wrong attempts before an account pauses. The pause doubles up to an hour.
 const FREE_ATTEMPTS: i32 = 5;
-const SESSION_DAYS: i32 = 30;
+pub(crate) const SESSION_DAYS: i32 = 30;
 pub const MAX_KEY_PACKAGES: i64 = 100;
 
 #[derive(Debug, Clone)]
@@ -62,7 +62,7 @@ impl Store {
         })
     }
 
-    async fn insert_credential(&self, c: &mut PgConnection, user: Uuid, s: &CredentialSetup) -> Result<()> {
+    pub(crate) async fn insert_credential(&self, c: &mut PgConnection, user: Uuid, s: &CredentialSetup) -> Result<()> {
         if s.auth_key.0.len() != 32 || s.salt.0.len() != 32 || !s.kdf.acceptable() || s.label.len() > 512 {
             return Err(StoreError::invalid("invalid sign-in method"));
         }
@@ -75,7 +75,7 @@ impl Store {
     }
 
     /// Creates an account. Without `open`, a valid invitation is needed.
-    pub async fn register(&self, r: &RegisterRequest, open: bool) -> Result<User> {
+    pub async fn register(&self, r: &RegisterRequest, open: Registration) -> Result<User> {
         let addr = self.addr(&r.username)?;
         let name = clean_name(&r.display_name).unwrap_or_else(|| addr.name().to_owned());
         if !r.credentials.iter().any(|c| c.kind == CredentialKind::RecoveryCode) || r.credentials.len() < 2 || r.credentials.len() > 5 {
@@ -85,14 +85,15 @@ impl Store {
             return Err(StoreError::invalid("the device certificate does not match the account"));
         }
         let mut tx = self.pool.begin().await?;
-        let (role, team) = match &r.invite {
+        let (role, team, group) = match &r.invite {
             Some(token) => {
-                let row = sqlx::query("UPDATE invites SET uses_left = uses_left - 1 WHERE token_hash = $1 AND uses_left > 0 AND expires_at > now() RETURNING role, team_id")
+                let row = sqlx::query("UPDATE invites SET uses_left = uses_left - 1 WHERE token_hash = $1 AND uses_left > 0 AND expires_at > now() RETURNING role, team_id, group_id")
                     .bind(token_hash(token)).fetch_optional(&mut *tx).await?
                     .ok_or(StoreError::Forbidden("this invitation is not valid any more"))?;
-                (parse::<ServerRole>(row.try_get("role")?)?, row.try_get::<Option<Uuid>, _>("team_id")?)
+                (parse::<ServerRole>(row.try_get("role")?)?, row.try_get::<Option<Uuid>, _>("team_id")?, row.try_get::<Option<Uuid>, _>("group_id")?)
             }
-            None if open => (ServerRole::Member, None),
+            None if open == Registration::Member => (ServerRole::Member, None, None),
+            None if open == Registration::Newcomer => (ServerRole::Newcomer, None, None),
             None => return Err(StoreError::Forbidden("an invitation is needed to join this server")),
         };
         let id = Uuid::now_v7();
@@ -106,9 +107,15 @@ impl Store {
             self.insert_credential(&mut tx, id, c).await?;
         }
         if let Some(t) = team {
-            sqlx::query("INSERT INTO team_members (team_id,user_id,role) VALUES ($1,$2,'member')").bind(t).bind(id).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO team_members (team_id,user_id,role,own_role) VALUES ($1,$2,'member','member')").bind(t).bind(id).execute(&mut *tx).await?;
         }
         insert_device(&mut tx, id, &r.device).await?;
+        if let Some(g) = group {
+            self.join_groups(&mut tx, &[g], &[id], &addr).await?;
+        }
+        if matches!(role, ServerRole::Member | ServerRole::Admin) {
+            self.join_default_groups(&mut tx, &[id]).await?;
+        }
         tx.commit().await?;
         Ok(User { id, info: UserInfo { user: addr, display_name: name, role, deactivated: false } })
     }
@@ -219,7 +226,7 @@ impl Store {
             }
         }
         self.insert_credential(&mut tx, s.user.id, c).await?;
-        if c.kind != CredentialKind::Passkey {
+        if c.kind == CredentialKind::Password || c.kind == CredentialKind::RecoveryCode {
             sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2").bind(s.user.id).bind(&s.token_hash).execute(&mut *tx).await?;
         }
         tx.commit().await?;
@@ -257,11 +264,11 @@ impl Store {
         if n == 0 { Err(StoreError::NotFound) } else { Ok(()) }
     }
 
-    fn open_totp(&self, user: Uuid, sealed: &[u8]) -> Result<Vec<u8>> {
+    pub(crate) fn open_totp(&self, user: Uuid, sealed: &[u8]) -> Result<Vec<u8>> {
         primitives::open(&self.seal_key, &[b"totp", user.as_bytes()], sealed).map(|z| z.to_vec()).map_err(|_| StoreError::Corrupt("two-factor secret".into()))
     }
     pub async fn enable_totp(&self, user: Uuid, secret: &[u8], code: &str) -> Result<()> {
-        let step = totp::verify(secret, code, Utc::now().timestamp() as u64, 0).ok_or(StoreError::Forbidden("the code is not correct"))?;
+        let step = totp::verify(secret, code, Utc::now().timestamp() as u64, 0).ok_or(StoreError::WrongCode)?;
         sqlx::query("UPDATE users SET totp_secret = $2, totp_last_step = $3 WHERE id = $1").bind(user)
             .bind(primitives::seal(&self.seal_key, &[b"totp", user.as_bytes()], secret)).bind(step as i64).execute(&self.pool).await?;
         Ok(())
@@ -277,7 +284,7 @@ impl Store {
     pub async fn create_session(&self, user: Uuid, device: Option<DeviceId>, label: &str) -> Result<String> {
         let token = new_token();
         sqlx::query("INSERT INTO sessions (token_hash,user_id,device_id,label,expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5))")
-            .bind(token_hash(&token)).bind(user).bind(device.map(|d| d.0)).bind(label.chars().take(100).collect::<String>()).bind(SESSION_DAYS)
+            .bind(token_hash(&token)).bind(user).bind(device.map(|d| d.0)).bind(label.chars().take(100).collect::<String>()).bind(self.session_days())
             .execute(&self.pool).await?;
         Ok(token)
     }
@@ -290,7 +297,7 @@ impl Store {
             .bind(&h).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         let device: Option<Uuid> = r.try_get("device_id")?;
         if r.try_get("stale")? {
-            sqlx::query("UPDATE sessions SET last_used = now(), expires_at = now() + make_interval(days => $2) WHERE token_hash = $1").bind(&h).bind(SESSION_DAYS).execute(&self.pool).await?;
+            sqlx::query("UPDATE sessions SET last_used = now(), expires_at = now() + make_interval(days => $2) WHERE token_hash = $1").bind(&h).bind(self.session_days()).execute(&self.pool).await?;
             sqlx::query("UPDATE devices SET last_seen = now() WHERE id = $1").bind(device).execute(&self.pool).await?;
         }
         Ok(Session { user: self.user_row(&r)?, device: device.map(DeviceId), token_hash: h })
@@ -334,6 +341,9 @@ impl Store {
             return Err(StoreError::invalid("too many or too large key packages"));
         }
         let mut tx = self.pool.begin().await?;
+        if up.replace {
+            sqlx::query("DELETE FROM key_packages WHERE device_id = $1").bind(device.0).execute(&mut *tx).await?;
+        }
         if let Some(l) = &up.last_resort {
             sqlx::query("DELETE FROM key_packages WHERE device_id = $1 AND last_resort").bind(device.0).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO key_packages (id,device_id,package,last_resort) VALUES ($1,$2,$3,true)").bind(Uuid::now_v7()).bind(device.0).bind(&l.0).execute(&mut *tx).await?;
@@ -402,18 +412,18 @@ impl Store {
         })).collect()
     }
 
-    pub async fn create_invite(&self, by: &str, role: ServerRole, team: Option<TeamId>, uses: i32, days: i32) -> Result<(String, DateTime<Utc>)> {
+    pub async fn create_invite(&self, by: &str, role: ServerRole, team: Option<TeamId>, group: Option<GroupId>, uses: i32, days: i32) -> Result<(String, DateTime<Utc>)> {
         if !(1..=1000).contains(&uses) || !(1..=90).contains(&days) {
             return Err(StoreError::invalid("an invitation allows 1 to 1000 uses and 1 to 90 days"));
         }
         let token = new_token();
-        let exp = sqlx::query_scalar("INSERT INTO invites (token_hash,role,team_id,created_by,uses_left,expires_at) VALUES ($1,$2,$3,$4,$5, now() + make_interval(days => $6)) RETURNING expires_at")
-            .bind(token_hash(&token)).bind(role.as_str()).bind(team.map(|t| t.0)).bind(by).bind(uses).bind(days).fetch_one(&self.pool).await?;
+        let exp = sqlx::query_scalar("INSERT INTO invites (token_hash,role,team_id,created_by,uses_left,expires_at,group_id) VALUES ($1,$2,$3,$4,$5, now() + make_interval(days => $6), $7) RETURNING expires_at")
+            .bind(token_hash(&token)).bind(role.as_str()).bind(team.map(|t| t.0)).bind(by).bind(uses).bind(days).bind(group.map(|g| g.0)).fetch_one(&self.pool).await?;
         Ok((token, exp))
     }
 }
 
-async fn insert_device(c: &mut PgConnection, user: Uuid, d: &DeviceSetup) -> Result<()> {
+pub(crate) async fn insert_device(c: &mut PgConnection, user: Uuid, d: &DeviceSetup) -> Result<()> {
     let name = clean_name(&d.name).unwrap_or_else(|| "Device".into());
     sqlx::query("INSERT INTO devices (id,user_id,name,certificate) VALUES ($1,$2,$3,$4)").bind(d.id.0).bind(user).bind(name).bind(Json(&d.certificate)).execute(c).await?;
     Ok(())

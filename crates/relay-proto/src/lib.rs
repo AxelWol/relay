@@ -14,7 +14,7 @@ pub use ids::*;
 pub use model::*;
 
 /// Version of the client and federation protocol. A breaking change bumps this.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Longest accepted message body, in bytes of UTF-8.
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// Longest accepted JSON event payload (ciphertext included).

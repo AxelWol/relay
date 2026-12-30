@@ -3,7 +3,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use relay_crypto::Key;
-use relay_proto::{CryptoProfile, valid_server_name};
+use relay_proto::{CryptoProfile, Registration, valid_server_name};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -15,7 +15,8 @@ pub struct Config {
     pub listen: String,
     pub data_dir: PathBuf,
     pub profile: CryptoProfile,
-    pub open_registration: bool,
+    /// Who can sign up without an invitation. Administrators can change it later in the settings.
+    pub registration: Registration,
     pub max_upload: u64,
     pub imprint_url: Option<String>,
     pub privacy_url: Option<String>,
@@ -26,11 +27,32 @@ pub struct Config {
     pub requests_per_minute: f64,
     /// New accounts per hour from one network address. Raise it while a whole office signs up.
     pub sign_ups_per_hour: f64,
+    /// Without it, everything works except notices and new passwords by e-mail.
+    pub mail: Option<Mail>,
+}
+
+/// How to send e-mail. The address of the mail server may contain a password, so it is never
+/// shown or stored in the database.
+#[derive(Clone)]
+pub struct Mail {
+    pub url: String,
+    pub from: String,
+}
+impl std::fmt::Debug for Mail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Mail({})", self.from)
+    }
+}
+impl Mail {
+    fn from_env() -> Result<Option<Self>, String> {
+        let Some(url) = var("RELAY_SMTP_URL")? else { return Ok(None) };
+        Ok(Some(Self { url, from: need("RELAY_MAIL_FROM")? }))
+    }
 }
 
 fn var(name: &str) -> Result<Option<String>, String> {
     if let Ok(path) = std::env::var(format!("{name}_FILE")) {
-        return std::fs::read_to_string(&path).map(|s| Some(s.trim().to_owned())).map_err(|e| format!("{name}_FILE ({path}): {e}"));
+        return std::fs::read_to_string(&path).map(|s| Some(s.trim().to_owned()).filter(|s| !s.is_empty())).map_err(|e| format!("{name}_FILE ({path}): {e}"));
     }
     Ok(std::env::var(name).ok().filter(|s| !s.is_empty()))
 }
@@ -50,6 +72,31 @@ pub fn parse_master_key(s: &str) -> Result<Key, String> {
         .ok_or_else(|| "the master key must be 32 random bytes in base64; create one with: openssl rand -base64 32".into())
 }
 
+/// What applies: the settings of the administrators, and for every gap the environment.
+pub trait Effective {
+    fn with(&self, c: &Config) -> relay_proto::ServerSettings;
+}
+impl Effective for relay_proto::ServerSettings {
+    fn with(&self, c: &Config) -> Self {
+        let mail = c.mail.is_some();
+        Self {
+            display_name: Some(self.display_name.clone().unwrap_or_else(|| c.display_name.clone())),
+            registration: Some(self.registration.unwrap_or(c.registration)),
+            newcomer_days: self.newcomer_days,
+            default_groups: self.default_groups.clone(),
+            teams_by_admins: Some(self.teams_by_admins.unwrap_or(false)),
+            channels_by_admins: Some(self.channels_by_admins.unwrap_or(false)),
+            retention_days: self.retention_days,
+            max_upload_mb: Some(self.max_upload_mb.unwrap_or((c.max_upload / 1024 / 1024) as u32)),
+            session_days: Some(self.session_days.unwrap_or(crate::SESSION_DAYS as u32)),
+            imprint_url: self.imprint_url.clone().or_else(|| c.imprint_url.clone()),
+            privacy_url: self.privacy_url.clone().or_else(|| c.privacy_url.clone()),
+            email_notices: Some(mail && self.email_notices.unwrap_or(true)),
+            email_reset: Some(mail && self.email_reset.unwrap_or(true)),
+        }
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let server = need("RELAY_SERVER_NAME")?;
@@ -63,7 +110,13 @@ impl Config {
             listen: var("RELAY_LISTEN")?.unwrap_or_else(|| "127.0.0.1:8080".into()),
             data_dir: var("RELAY_DATA_DIR")?.unwrap_or_else(|| "data".into()).into(),
             profile: var("RELAY_CRYPTO_PROFILE")?.map_or(Ok(CryptoProfile::default()), |s| s.parse())?,
-            open_registration: flag("RELAY_OPEN_REGISTRATION")?,
+            registration: match var("RELAY_REGISTRATION")? {
+                Some(s) => s.parse().map_err(|e| format!("RELAY_REGISTRATION: {e}"))?,
+                // The older setting. Whoever nobody has vouched for starts as a newcomer today.
+                None if flag("RELAY_OPEN_REGISTRATION")? => Registration::Newcomer,
+                None => Registration::Invite,
+            },
+            mail: Mail::from_env()?,
             max_upload: var("RELAY_MAX_UPLOAD_MB")?.map_or(Ok(200), |s| s.parse::<u64>().map_err(|e| format!("RELAY_MAX_UPLOAD_MB: {e}")))? * 1024 * 1024,
             imprint_url: var("RELAY_IMPRINT_URL")?,
             privacy_url: var("RELAY_PRIVACY_URL")?,

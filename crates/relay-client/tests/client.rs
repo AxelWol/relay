@@ -23,7 +23,7 @@ fn pw() -> Secret {
     Secret::Password(PW.into())
 }
 fn channel(name: &str, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, members: vec![] }
 }
 fn direct(with: &[&UserAddr]) -> CreateChannel {
     CreateChannel { kind: ChannelKind::Direct, members: with.iter().map(|u| (*u).clone()).collect(), ..channel("", SecurityLevel::Protected) }

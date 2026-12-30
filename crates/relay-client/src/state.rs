@@ -1,4 +1,5 @@
 use crate::{Error, Result};
+use chrono::{DateTime, Utc};
 use relay_crypto::{Key, group::Device, identity::Account, suite::Suite, vault};
 use relay_proto::*;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,18 @@ pub(crate) struct Saved {
     /// Position up to which group changes were applied.
     pub crypto_seq: BTreeMap<ChannelId, i64>,
     pub pins: BTreeMap<UserAddr, Pin>,
+    #[serde(default)]
+    pub notified: Notified,
+    #[serde(default)]
+    pub restored: Option<String>,
+}
+
+/// What this device has already told its owner about.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Notified {
+    /// Nothing is reported that was there before the first start.
+    pub started: bool,
+    pub channels: BTreeMap<ChannelId, (i64, DateTime<Utc>)>,
 }
 
 /// The identity key first seen for a person.
@@ -27,6 +40,21 @@ pub struct Pin {
     pub key: B64,
     /// Compared in person or by phone.
     pub verified: bool,
+    /// Keys from before this person started anew. They still prove who wrote older messages.
+    #[serde(default)]
+    pub old: Vec<B64>,
+    /// When the current key took the place of an older one.
+    #[serde(default)]
+    pub since: Option<DateTime<Utc>>,
+}
+impl Pin {
+    pub fn new(key: B64, verified: bool) -> Self {
+        Self { key, verified, old: vec![], since: None }
+    }
+    /// Whether `key` counted at that time.
+    pub fn was(&self, key: &B64, at: DateTime<Utc>) -> bool {
+        self.old.contains(key) && self.since.is_some_and(|s| at < s)
+    }
 }
 
 /// One event with everything known about it.
@@ -64,6 +92,10 @@ pub(crate) struct Chan {
     /// People somebody asked to add once they have a device.
     pub invited: BTreeSet<UserAddr>,
     pub sending: Vec<(EventId, Content)>,
+    pub notify: ChannelNotify,
+    /// People who write here but are not in the shortened list of a large channel. `None`: asked
+    /// for, but not a member any more.
+    pub people: BTreeMap<UserAddr, Option<Member>>,
 }
 
 pub(crate) struct State {
@@ -82,14 +114,18 @@ pub(crate) struct State {
     /// Keys not yet archived for the other devices.
     pub to_vault: Vec<VaultEntry>,
     pub my_devices: Vec<DeviceId>,
+    pub notify: DefaultNotify,
+    pub notified: Notified,
+    /// Which backup the server was last restored from, if any. The outer `None`: not known yet.
+    pub restored: Option<Option<String>>,
 }
 
 impl State {
     pub fn new(base: String, token: Option<String>, server: ServerInfo, user: UserInfo, account: Account, device: Device) -> Self {
         let sealed_identity = account.sealed_identity();
         let mut pins = BTreeMap::new();
-        pins.insert(account.user.clone(), Pin { key: account.identity.public.clone().into(), verified: true });
-        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![] }
+        pins.insert(account.user.clone(), Pin::new(account.identity.public.clone().into(), true));
+        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: Notified::default(), restored: None }
     }
     pub fn export(&self) -> Result<Vec<u8>> {
         let s = Saved {
@@ -97,7 +133,7 @@ impl State {
             account_key: self.account.key.as_bytes().as_slice().into(), identity_key: self.account.identity.public.clone().into(), sealed_identity: self.sealed_identity.clone(),
             device: self.device.export()?.as_slice().into(),
             keys: self.keys.iter().flat_map(|(c, m)| m.iter().map(|(e, k)| (*c, *e, k.as_bytes().as_slice().into()))).collect(),
-            crypto_seq: self.crypto_seq.clone(), pins: self.pins.clone(),
+            crypto_seq: self.crypto_seq.clone(), pins: self.pins.clone(), notified: self.notified.clone(), restored: self.restored.clone().flatten(),
         };
         serde_json::to_vec(&s).map_err(|e| Error::Storage(e.to_string()))
     }
@@ -109,7 +145,7 @@ impl State {
         for (c, e, k) in s.keys {
             keys.entry(c).or_default().insert(e, Key::from_slice(&k.0)?);
         }
-        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![] })
+        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored) })
     }
 
     pub fn me(&self) -> &UserAddr {
@@ -124,6 +160,22 @@ impl State {
             self.to_vault.push(vault::seal_epoch_key(&self.account.key, c, epoch, &k));
             e.insert(k);
         }
+    }
+    /// The server went back in time. Forgets what happened after the backup, keeps every key from
+    /// before, and joins the groups anew.
+    pub fn go_back(&mut self, channels: &[ChannelState]) -> Result<()> {
+        for id in self.chans.keys().chain(self.keys.keys()).chain(self.crypto_seq.keys()).copied().collect::<BTreeSet<_>>() {
+            self.device.forget(id)?;
+        }
+        self.chans.clear();
+        self.crypto_seq.clear();
+        self.notified = Notified::default();
+        // Where the server does not say, its archive has what is still valid.
+        let last: HashMap<ChannelId, u64> = channels.iter().filter_map(|c| Some((c.id, c.restored_epoch?))).collect();
+        self.keys.retain(|c, k| last.get(c).is_some_and(|last| { k.retain(|e, _| e <= last); true }));
+        // The archive on the server may lack keys, too.
+        self.to_vault = self.keys.iter().flat_map(|(c, m)| m.iter().map(|(e, k)| vault::seal_epoch_key(&self.account.key, *c, *e, k))).collect();
+        Ok(())
     }
     /// Remembers the key of the current epoch.
     pub fn learn_current(&mut self, c: ChannelId) -> Result<()> {
@@ -152,7 +204,7 @@ impl State {
 
     /// Trust on first use: the first key seen for a person counts from then on.
     pub fn pin(&mut self, user: &UserAddr, key: &B64) -> bool {
-        self.pins.entry(user.clone()).or_insert_with(|| Pin { key: key.clone(), verified: false }).key == *key
+        self.pins.entry(user.clone()).or_insert_with(|| Pin::new(key.clone(), false)).key == *key
     }
 
     /// Reads an event as far as the available keys allow.
@@ -166,7 +218,7 @@ impl State {
                 match (p, k) {
                     (Some(p), Some(k)) => match relay_crypto::message::open_content(self.account.suite, &k, e.channel, e.id, &p) {
                         Ok((c, cert)) if cert.user == e.sender && Some(cert.device) == e.device => {
-                            if !self.pin(&cert.user, &cert.identity_key) {
+                            if !self.pin(&cert.user, &cert.identity_key) && !self.pins[&cert.user].was(&cert.identity_key, e.at) {
                                 problem = Some(Problem::IdentityChanged);
                             }
                             content = Some(c);
@@ -181,10 +233,10 @@ impl State {
         }
         Item { event: e, content, problem }
     }
-    /// Tries again to read what could not be read before.
+    /// Tries again to read what could not be read before, or came with an unknown key.
     pub fn retry_locked(&mut self, c: ChannelId) {
         let Some(ch) = self.chans.get(&c) else { return };
-        let locked: Vec<Event> = ch.items.values().filter(|i| i.problem == Some(Problem::NoKey)).map(|i| i.event.clone()).collect();
+        let locked: Vec<Event> = ch.items.values().filter(|i| matches!(i.problem, Some(Problem::NoKey | Problem::IdentityChanged))).map(|i| i.event.clone()).collect();
         for e in locked {
             let i = self.read(e);
             self.insert(i);

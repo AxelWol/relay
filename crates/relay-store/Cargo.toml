@@ -25,11 +25,12 @@ hmac = "0.13"
 tracing.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 
-tokio = { workspace = true, optional = true }
+tokio = { version = "1.55", default-features = false, features = ["fs", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [features]
 # Throw-away databases for tests.
-testing = ["dep:tokio"]
+testing = []
 
 [dev-dependencies]
 relay-store = { path = ".", features = ["testing"] }
