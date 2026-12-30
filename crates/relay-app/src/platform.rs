@@ -1,10 +1,22 @@
 //! Where the platforms differ: storage, settings, files, the address of the server.
 
 use relay_client::{Result, Storage};
+use relay_proto::ChannelId;
 use std::sync::Arc;
 
 pub const WEB: bool = cfg!(target_arch = "wasm32");
 pub const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+
+/// What became of a file for the person.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved {
+    Done,
+    /// In a place the person did not choose.
+    #[cfg_attr(any(target_arch = "wasm32", feature = "desktop"), allow(dead_code))]
+    At(String),
+    #[cfg_attr(any(target_arch = "wasm32", not(feature = "desktop")), allow(dead_code))]
+    Cancelled,
+}
 
 #[cfg(target_arch = "wasm32")]
 mod imp {
@@ -32,7 +44,18 @@ mod imp {
     pub async fn pdf_page(p: &Pdf, page: usize, width: u32) -> Option<String> { relay_pdf_page(p.id, page as u32, width).await.ok()?.as_string() }
     pub async fn pdf_text(p: &Pdf, page: usize) -> Option<String> { relay_pdf_text(p.id, page as u32).await.ok()?.as_string() }
     pub fn pdf_close(p: &Pdf) { relay_pdf_close(p.id); }
-    pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Option<String>> { relay_save_file(&bytes, name); Ok(None) }
+    pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Saved> { relay_save_file(&bytes, name); Ok(Saved::Done) }
+    pub fn may_notify() -> bool { relay_notice_state() == "granted" }
+    /// `default` (not asked yet), `granted`, `denied`, or empty where there are no notices.
+    pub fn notice_state() -> String { relay_notice_state() }
+    pub async fn ask_notices() { relay_notice_ask().await; }
+    pub fn notice(title: &str, body: &str, channel: ChannelId) { relay_notice(title, body, &channel.to_string()); }
+    /// Here the page itself reports the click.
+    pub async fn notice_clicked() -> ChannelId { std::future::pending().await }
+    pub fn can_remember_password() -> bool { relay_can_remember() }
+    /// The browser fills the field itself.
+    pub async fn password(_: &str, _: &str) -> Option<String> { None }
+    pub async fn remember_password(_: &str, user: &str, password: Option<&str>) { if let Some(p) = password { relay_remember(user, p).await; } }
     pub async fn sleep(ms: u32) {
         let p = js_sys::Promise::new(&mut |ok, _| {
             use wasm_bindgen::JsCast;
@@ -104,6 +127,95 @@ mod imp {
         Ok(Arc::new(FileStorage { path, key }))
     }
 
+    pub fn can_remember_password() -> bool { true }
+    /// The password, if the person wanted this device to keep it.
+    pub async fn password(server: &str, user: &str) -> Option<String> {
+        let (server, user) = (server.to_owned(), user.to_owned());
+        tokio::task::spawn_blocking(move || kept(&server, &user)).await.ok()?
+    }
+    /// Keeps it in the keychain of the operating system, or forgets it.
+    pub async fn remember_password(server: &str, user: &str, password: Option<&str>) {
+        let (server, user, password) = (server.to_owned(), user.to_owned(), password.map(str::to_owned));
+        // Without it, the person types the password next time.
+        let _ = tokio::task::spawn_blocking(move || keep(&server, &user, password.as_deref())).await;
+    }
+    #[cfg(not(target_os = "android"))]
+    fn entry(server: &str, user: &str) -> Result<keyring::Entry> {
+        let place = std::env::var("RELAY_DATA").map(|d| format!(" in {d}")).unwrap_or_default();
+        keyring::Entry::new("Relay", &format!("password of {user} at {server}{place}")).map_err(bad)
+    }
+    #[cfg(not(target_os = "android"))]
+    fn kept(server: &str, user: &str) -> Option<String> { entry(server, user).ok()?.get_password().ok() }
+    #[cfg(not(target_os = "android"))]
+    fn keep(server: &str, user: &str, password: Option<&str>) -> Result<()> {
+        let e = entry(server, user)?;
+        match password { Some(p) => e.set_password(p), None => e.delete_credential() }.map_err(bad)
+    }
+    #[cfg(target_os = "android")]
+    fn kept(server: &str, user: &str) -> Option<String> {
+        let text = relay_android::open(&std::fs::read(folder()?.join("password")).ok()?).ok()?;
+        let [s, u, p]: [String; 3] = serde_json::from_slice(&text).ok()?;
+        (s == server && u == user).then_some(p)
+    }
+    #[cfg(target_os = "android")]
+    fn keep(server: &str, user: &str, password: Option<&str>) -> Result<()> {
+        let file = folder().ok_or_else(|| bad("no folder"))?.join("password");
+        let Some(p) = password else { return std::fs::remove_file(file).map_err(bad) };
+        let text = serde_json::to_vec(&[server, user, p]).map_err(bad)?;
+        std::fs::write(file, relay_android::seal(&text).map_err(bad)?).map_err(bad)
+    }
+
+    /// The conversation of the notice somebody clicked on.
+    static CLICKED: Mutex<Option<ChannelId>> = Mutex::new(None);
+    static CLICK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    fn clicked(c: ChannelId) {
+        *CLICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        CLICK.notify_one();
+    }
+    pub async fn notice_clicked() -> ChannelId {
+        loop {
+            CLICK.notified().await;
+            if let Some(c) = CLICKED.lock().unwrap_or_else(|e| e.into_inner()).take() { return c }
+        }
+    }
+    pub fn may_notify() -> bool { cfg!(feature = "desktop") }
+    pub fn notice_state() -> String { if may_notify() { "granted".into() } else { String::new() } }
+    pub async fn ask_notices() {}
+    #[cfg(feature = "desktop")]
+    pub fn notice(title: &str, body: &str, channel: ChannelId) {
+        let (title, body) = (title.to_owned(), body.to_owned());
+        // Showing waits for other programs, on Linux even until the notice is gone.
+        std::thread::spawn(move || if let Err(e) = show(&title, &body, channel) { eprintln!("no notice: {e}") });
+    }
+    #[cfg(not(feature = "desktop"))]
+    pub fn notice(_: &str, _: &str, _: ChannelId) {}
+    #[cfg(all(feature = "desktop", windows))]
+    fn show(title: &str, body: &str, channel: ChannelId) -> std::result::Result<(), String> {
+        const APP: &str = "org.relaychat.app";
+        // Windows shows notices only of programs it knows by name.
+        windows_registry::CURRENT_USER.create(format!("Software\\Classes\\AppUserModelId\\{APP}")).and_then(|k| k.set_string("DisplayName", "Relay")).map_err(|e| e.to_string())?;
+        tauri_winrt_notification::Toast::new(APP).title(title).text1(body).on_activated(move |_| { clicked(channel); Ok(()) }).show().map_err(|e| e.to_string())
+    }
+    #[cfg(all(feature = "desktop", not(windows)))]
+    fn show(title: &str, body: &str, channel: ChannelId) -> std::result::Result<(), String> {
+        let mut n = notify_rust::Notification::new();
+        n.appname("Relay").summary(title).body(body);
+        #[cfg(target_os = "macos")]
+        {
+            // Can be set only once; later calls change nothing.
+            let _ = notify_rust::set_application("org.relaychat.app");
+            let _ = channel;
+            n.show().map(drop).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            n.icon("relay").action("default", "Relay");
+            n.show().map_err(|e| e.to_string())?.wait_for_action(|a| if a == "default" { clicked(channel) });
+            Ok(())
+        }
+    }
+
     static SETTINGS: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
     fn settings<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> T) -> T {
         let mut s = SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
@@ -116,7 +228,7 @@ mod imp {
         settings(|s| {
             s.insert(key.into(), value.into());
             if let (Some(d), Ok(b)) = (folder(), serde_json::to_vec(s)) {
-                // Language and colours only: starting with the defaults next time is no harm.
+                // Nothing secret and nothing important: starting with the defaults next time is no harm.
                 let _ = std::fs::create_dir_all(&d).and_then(|()| std::fs::write(d.join("settings.json"), b));
             }
         });
@@ -159,15 +271,13 @@ mod imp {
         aside(move || Some(f.text(page))).await
     }
     pub fn pdf_close(_: &Pdf) {}
-    /// Returns where the file went, if the person did not choose that.
-    pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Option<String>> {
+    pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Saved> {
         let name = super::file_name(name);
         #[cfg(feature = "desktop")]
         {
-            if let Some(f) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await {
-                f.write(&bytes).await.map_err(bad)?;
-            }
-            Ok(None)
+            let Some(f) = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await else { return Ok(Saved::Cancelled) };
+            f.write(&bytes).await.map_err(bad)?;
+            Ok(Saved::Done)
         }
         #[cfg(not(feature = "desktop"))]
         {
@@ -184,7 +294,7 @@ mod imp {
                 path = dir.join(format!("{i} {name}"));
             }
             tokio::fs::write(&path, bytes).await.map_err(bad)?;
-            Ok(Some(path.display().to_string()))
+            Ok(Saved::At(path.display().to_string()))
         }
     }
     pub async fn sleep(ms: u32) { tokio::time::sleep(std::time::Duration::from_millis(ms.into())).await; }

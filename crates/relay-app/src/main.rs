@@ -3,13 +3,16 @@
 //!
 //! The look, the texts and everything about encryption are shared with the React client.
 
+mod admin;
 mod auth;
 mod conversation;
 mod details;
 mod dom;
+mod lists;
 mod media;
 mod people;
 mod platform;
+mod secret;
 mod settings;
 mod sidebar;
 mod store;
@@ -64,7 +67,19 @@ fn page() -> String {
 fn App() -> Element {
     use_hook(|| boot(false));
     // The page exists only now: before that there is nothing to set the language on.
-    use_effect(|| { auth::apply_look(); dom::relay_keys(); });
+    use_effect(|| { auth::apply_look(); dom::relay_keys(); dom::relay_watch(); });
+    use_hook(|| {
+        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+        let window = dioxus::desktop::window();
+        go(async move {
+            loop {
+                let c = platform::notice_clicked().await;
+                #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+                { window.set_minimized(false); window.set_focus(); }
+                open(Some(c)).await;
+            }
+        });
+    });
     use_effect(|| {
         let n: usize = SNAPSHOT.read().iter().flat_map(|s| &s.channels).map(|c| c.unread).sum();
         let title = if n > 0 { format!("({n}) Relay") } else { "Relay".into() };
@@ -100,6 +115,9 @@ fn App() -> Element {
                 }
             },
         }
+        // What the page tells the app, see `tell` in dom.js.
+        input { r#type: "hidden", id: "window-state", oninput: move |e| window_state(e.value()) }
+        input { r#type: "hidden", id: "notice-open", oninput: move |e| if let Ok(c) = e.value().parse() { go(open(Some(c))) } }
         ui::AskDialog {}
         div { id: "live", class: "sr", aria_live: "polite", for (i, x) in LIVE() { p { key: "{i}", "{x}" } } }
         div { class: "sr", role: "status", if offline { {t("app.offline")} } }

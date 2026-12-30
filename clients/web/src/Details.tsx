@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, useRelay } from './relay';
-import type { ChannelView, Role } from './types';
-import { Copy, Field, Form, Problem, Select, useAsk, useTask } from './ui';
+import { GroupAccess, More, usePages } from './Lists';
+import { often } from './Settings';
+import type { ChannelView, Member, Notify, Role } from './types';
+import { Check, Copy, Field, Form, Problem, Select, useAsk, useChoices, useTask } from './ui';
 import { PersonPicker, short } from './People';
 import { LevelText } from './Sidebar';
 
@@ -21,31 +23,44 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
     return () => p?.removeEventListener('keydown', key);
   }, []);
   const me = snapshot?.me.user ?? '';
+  const [q, setQ] = useState('');
+  const [many, setMany] = useState(50);
+  // Of large channels, this device knows only a part of the people.
+  const large = c.info.member_count > c.info.members.length;
+  const paged = usePages<Member>(large ? `/v1/channels/${c.id}/members` : undefined, { q });
+  const word = q.trim().toLowerCase();
+  const known = c.info.members.filter((m) => !word || m.display_name.toLowerCase().includes(word) || m.user.includes(word));
+  const list = large ? paged : { ...paged, items: known.slice(0, many), total: known.length, loaded: true, more: async () => setMany(many + 50) };
   const channel = c.info.kind === 'channel';
+  const change = (f: () => Promise<unknown>) => task.run(async () => { await act(f()); if (large) await paged.reload(); });
   return (
     <aside ref={pane} className="details" aria-label={t('details.title')}>
       <header><h2 ref={head} tabIndex={-1} className="grow">{t('details.title')}</h2><button className="plain" onClick={onClose}>{t('common.close')}</button></header>
       <p><LevelText level={c.info.level} /></p>
       <p>{t(`level.${c.info.level}_text`)}</p>
       {c.other_servers.length > 0 && <p>{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
-      <h3>{t('details.people')} ({c.info.members.length})</h3>
-      <Problem text={task.error} />
+      <h3>{t('details.people')} ({c.info.member_count})</h3>
+      {c.info.member_count > 20 && <Field label={t('details.find')} value={q} onChange={(v) => { setQ(v); setMany(50); }} />}
+      <Problem text={task.error ?? (large ? paged.error : undefined)} />
       <ul className="plain-list">
-        {c.info.members.map((m) => (
+        {list.items.map((m) => (
           <li key={m.user} className="row">
             <button className="link grow" onClick={() => onPerson(m.user, m.display_name)}>{m.display_name}{m.user === me && ` (${t('common.you')})`}<br /><span className="quiet small">{short(m.user)}</span></button>
             {m.bot && <span className="tag">{t('role.bot')}</span>}{m.guest && <span className="tag">{t('role.guest')}</span>}
             {channel && (c.can.settings && m.user !== me
-              ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void task.run(() => act(core.set_role(c.id, m.user, r as Role)))} />
+              ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void change(() => core.set_role(c.id, m.user, r as Role))} />
               : <span className="small">{t(`role.${m.role}`)}</span>)}
             {c.can.remove && m.user !== me && (
-              <button className="plain" aria-label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove_ask', { name: m.display_name }), t('common.remove'))) void task.run(() => act(core.remove_member(c.id, m.user))); }}>{t('common.remove')}</button>
+              <button className="plain" aria-label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove_ask', { name: m.display_name }), t('common.remove'))) void change(() => core.remove_member(c.id, m.user)); }}>{t('common.remove')}</button>
             )}
           </li>
         ))}
       </ul>
-      {c.can.add && <PersonPicker label={t('details.add')} hint={c.info.federated ? t('new.hint') : undefined} exclude={c.info.members.map((m) => m.user)} onPick={(u) => void task.run(() => act(core.add_member(c.id, u.user, 'member')))} />}
+      {c.info.member_count > 20 && <More list={list} />}
+      {c.can.add && <PersonPicker label={t('details.add')} hint={c.info.federated ? t('new.hint') : undefined} exclude={list.items.map((m) => m.user)} onPick={(u) => void change(() => core.add_member(c.id, u.user, 'member'))} />}
       <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
+      {channel && c.info.hub === snapshot?.server.server && ['member', 'admin'].includes(snapshot.me.role) && <GroupAccess kind="channels" id={c.id} admin={c.can.settings} onChange={paged.reload} />}
+      <Notices c={c} />
       {c.can.settings && <Edit c={c} />}
       {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
       {channel && <button onClick={async () => { if (await ask(t('details.leave_ask'), t('details.leave'))) void task.run(async () => { await core.remove_member(c.id, me); await open(undefined); await act(Promise.resolve()); }); }}>{t('details.leave')}</button>}
@@ -53,20 +68,37 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
   );
 }
 
+function Notices({ c }: { c: ChannelView }) {
+  const { snapshot } = useRelay();
+  const { now: n, change, error } = useChoices(c.notify, (v) => act(core.api('PUT', `/v1/channels/${c.id}/notify`, v)));
+  const options: [string, string][] = [['', t('notify.default')], ...often()];
+  return (
+    <details>
+      <summary>{t('details.notify')}</summary>
+      <Select label={t('set.notice_app')} value={n.app ?? ''} options={options} onChange={(v) => change({ app: (v || null) as Notify | null })} />
+      {snapshot?.server.email_notices && <Select label={t('set.notice_mail')} value={n.mail ?? ''} options={options} onChange={(v) => change({ mail: (v || null) as Notify | null })} />}
+      <Problem text={error} />
+    </details>
+  );
+}
+
 function Edit({ c }: { c: ChannelView }) {
   const [name, setName] = useState(c.info.name);
   const [topic, setTopic] = useState(c.info.topic);
   const [keep, setKeep] = useState(String(c.info.retention_days ?? ''));
+  const [fresh, setFresh] = useState(c.info.newcomers);
   const [saved, setSaved] = useState(false);
+  const open = c.info.visibility === 'public' && c.info.level === 'open';
   const task = useTask();
   const days = [...new Set(['30', '90', '365', '3650', String(c.info.retention_days ?? '30')])];
   return (
     <details>
       <summary>{t('details.edit')}</summary>
-      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null })); setSaved(true); }}>
+      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null, ...(open && { newcomers: fresh }) })); setSaved(true); }}>
         <Field label={t('channel.name')} value={name} onChange={setName} required />
         <Field label={t('channel.topic')} value={topic} onChange={setTopic} optional />
         <Select label={t('details.keep')} value={keep} onChange={setKeep} options={[['', t('details.forever')], ...days.map((d): [string, string] => [d, t('details.days', { n: d })])]} />
+        {open && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
         <p role="status">{saved && t('common.saved')}</p>
       </Form>
       <button onClick={() => void task.run(() => act(core.update_channel(c.id, { archived: !c.info.archived })))}>{c.info.archived ? t('details.unarchive') : t('details.archive')}</button>

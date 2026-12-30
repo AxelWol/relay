@@ -9,10 +9,18 @@ public static class W {
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32")] static extern bool EnumChildWindows(IntPtr d, P p, IntPtr l);
+  [DllImport("user32")] static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
   [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+  // The field for the name: 1148 when opening, 1001 when saving.
+  public static IntPtr Name(IntPtr d) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(d, (h, l) => { var s = new StringBuilder(64); GetClassName(h, s, 64); int id = GetDlgCtrlID(h);
+      if (s.ToString() == "Edit" && IsWindowVisible(h) && (id == 1148 || id == 1001)) { found = h; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
   public static IntPtr Dialog(uint pid) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); var s = new StringBuilder(64); GetClassName(h, s, 64);
@@ -24,7 +32,7 @@ public static class W {
 for ($i = 0; $i -lt 50; $i++) {
   $d = [W]::Dialog($Process)
   if ($d -ne 0) {
-    $e = [W]::FindWindowEx([W]::FindWindowEx([W]::FindWindowEx($d, 0, 'ComboBoxEx32', $null), 0, 'ComboBox', $null), 0, 'Edit', $null)
+    $e = [W]::Name($d)
     if ($e -ne 0) {
       Start-Sleep -Milliseconds 500
       [void][W]::SendMessage($e, 0x000C, 0, $File)

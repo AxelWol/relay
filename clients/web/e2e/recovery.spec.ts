@@ -1,0 +1,130 @@
+import { expect, type Page } from '@playwright/test';
+import { a11y, DEV, mailCode, PASSWORD, person, settings, startChat, test, write } from './help';
+
+test.skip(!DEV, 'needs the throw-away server');
+
+const NEW = 'neues pferd batterie';
+async function signOut(page: Page) {
+  await page.getByRole('button', { name: 'Sign out', exact: true }).last().click();
+  await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeVisible();
+}
+const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+async function giveMail(page: Page, address: string) {
+  const d = await settings(page);
+  await d.getByRole('button', { name: 'Set address' }).click();
+  await d.getByLabel('E-mail address', { exact: true }).fill(address);
+  await d.getByLabel('Current password').fill(PASSWORD);
+  await d.getByRole('button', { name: 'Send code' }).click();
+  await expect(d.getByText(`We sent a code to ${address}.`)).toBeVisible();
+  await d.getByLabel('Code from the e-mail').fill(await mailCode(address));
+  await d.getByRole('button', { name: 'Confirm address' }).click();
+  await expect(d.getByText(`Confirmed: ${address}`)).toBeVisible();
+  return d;
+}
+
+test('key file, notifications and a forgotten password on a signed-in device', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const anna = await person(browser, 'Anna');
+  const { page } = anna;
+  const address = `${anna.user}@example.org`;
+  const d = await giveMail(page, address);
+  await d.getByLabel('On your devices, while Relay is open').selectOption({ label: 'At most once an hour' });
+  await d.getByLabel('By e-mail, when you have not read something').selectOption({ label: 'At most once a day' });
+  await a11y(page, 'settings with e-mail');
+
+  await d.getByRole('button', { name: 'Save key file' }).click();
+  await d.getByLabel('Current password').fill(PASSWORD);
+  await d.getByLabel(/^Passphrase for the file/).fill('drei kleine worte');
+  const saved = page.waitForEvent('download');
+  await d.getByRole('button', { name: 'Save key file' }).last().click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toBe(`relay-${anna.user}.relaykey`);
+  const path = await file.path();
+  await expect(d.getByText('The key file was saved.')).toBeVisible();
+
+  await d.getByRole('button', { name: 'Change password' }).click();
+  await d.getByRole('button', { name: 'Forgot your password?' }).click();
+  await d.getByRole('button', { name: 'Send code' }).click();
+  await d.getByLabel('Code from the e-mail').fill(await mailCode(address, 1));
+  await d.getByLabel('New password').fill(NEW);
+  await d.getByRole('button', { name: 'Change password' }).last().click();
+  await expect(d.getByText(/^Password changed/)).toBeVisible();
+
+  // The choice is still there after a reload.
+  await page.reload();
+  await inside(page);
+  await expect((await settings(page)).getByLabel('On your devices, while Relay is open')).toHaveValue('hourly');
+  await signOut(page);
+  await page.getByRole('button', { name: 'Forgot your password?' }).click();
+  await page.getByRole('button', { name: 'Use key file' }).click();
+  await page.getByLabel('Key file', { exact: true }).setInputFiles({ name: 'falsch.relaykey', mimeType: 'text/plain', buffer: Buffer.from('{}') });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'not a key file' })).toBeVisible();
+  await page.getByLabel('Key file', { exact: true }).setInputFiles(path);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByLabel('Passphrase of the key file').fill('drei kleine worte');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await inside(page);
+  anna.check();
+});
+
+test('a new start by e-mail, and the way back to the old messages', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  const address = `${ben.user}@example.org`;
+  await giveMail(ben.page, address);
+  await ben.page.keyboard.press('Escape');
+  await startChat(anna.page, ben.user);
+  await write(anna.page, 'vor dem Verlust');
+  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await expect(ben.page.locator('.body', { hasText: 'vor dem Verlust' })).toBeVisible();
+  await ben.page.getByRole('button', { name: 'New channel' }).click();
+  await ben.page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Notizen');
+  await ben.page.getByRole('button', { name: 'Create channel' }).click();
+  await expect(ben.page.getByRole('heading', { name: 'Notizen' })).toBeVisible();
+  await write(ben.page, 'nur für mich');
+  await settings(ben.page);
+  await signOut(ben.page);
+
+  const { page } = ben;
+  await page.getByRole('button', { name: 'Forgot your password?' }).click();
+  await page.getByRole('button', { name: 'New start with an e-mail' }).click();
+  await a11y(page, 'new start');
+  await page.getByLabel('User name').fill(ben.user);
+  await page.getByRole('button', { name: 'Send code' }).click();
+  await page.getByLabel('Code from the e-mail').fill('AAAAA-AAAAA');
+  await page.getByLabel('New password').fill(NEW);
+  await page.getByRole('button', { name: 'Start with new keys' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'not correct or too old' })).toBeVisible();
+  await page.getByLabel('Code from the e-mail').fill(await mailCode(address, 1));
+  await page.getByRole('button', { name: 'Start with new keys' }).click();
+  await page.getByLabel('I wrote the code down').check();
+  await page.getByRole('button', { name: 'Start chatting' }).click();
+  await inside(page);
+
+  // Anna is told, and decides.
+  await expect(anna.page.getByText(/Ben started with new keys, for example/)).toBeVisible();
+  await a11y(anna.page, 'new keys');
+  await anna.page.getByRole('button', { name: 'Let Ben in again' }).click();
+  await page.getByRole('button', { name: /^Anna/ }).click();
+  await write(anna.page, 'willkommen zurück');
+  await expect(page.locator('.body', { hasText: 'willkommen zurück' })).toBeVisible();
+  // New members of a letter may read what was written before, so somebody who comes back may, too.
+  await expect(page.locator('.body', { hasText: 'vor dem Verlust' })).toBeVisible();
+  await page.getByRole('button', { name: /^Notizen/ }).click();
+  await expect(page.getByRole('heading', { name: 'Notizen' })).toBeVisible();
+  await expect(page.locator('.body', { hasText: 'nur für mich' })).toHaveCount(0);
+
+  // The old recovery code turns up again.
+  const d = await settings(page);
+  await d.getByLabel('Open with').selectOption({ label: 'Recovery code' });
+  await d.getByLabel('Recovery code', { exact: true }).fill(ben.code);
+  await a11y(page, 'settings with earlier keys');
+  await d.getByRole('button', { name: 'Open earlier messages' }).click();
+  await expect(d.getByText('You can read the earlier messages again.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.body', { hasText: 'nur für mich' })).toBeVisible();
+  anna.check();
+  ben.check();
+});

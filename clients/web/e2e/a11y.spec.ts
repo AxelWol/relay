@@ -8,6 +8,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await start.goto(START);
     await expect(start.getByLabel('User name')).toBeVisible();
     await a11y(start, 'sign in');
+    await start.getByRole('button', { name: 'Forgot your password?' }).click();
+    await a11y(start, 'ways back');
+    await start.getByRole('button', { name: 'Use key file' }).click();
+    await a11y(start, 'key file');
+    await start.getByRole('button', { name: 'Forgot your password?' }).click();
     await start.getByRole('button', { name: 'Use recovery code' }).click();
     await a11y(start, 'recovery');
     await start.getByRole('button', { name: 'Create account' }).click();

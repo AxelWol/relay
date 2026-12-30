@@ -11,8 +11,10 @@ const exe = process.env['RELAY_DESKTOP'];
 test.skip(!exe, 'needs RELAY_DESKTOP');
 test.use({ trace: 'off' });
 
-test('Windows app: register, chat, restart, key in the credential manager', async () => {
-  test.setTimeout(90_000);
+const server = new URL(process.env['RELAY_API'] ?? 'http://127.0.0.1:8080').host.replace('127.0.0.1', 'localhost');
+
+/** Starts the app with a folder of its own, and removes everything it left behind. */
+async function installed(run: (data: string, start: () => Promise<Page>, stop: () => Promise<void>, pid: () => number) => Promise<void>, entries: (data: string) => string[] = () => []) {
   const data = mkdtempSync(path.join(tmpdir(), 'relay-desktop-'));
   const port = 9300 + (process.pid % 500);
   let app: ChildProcess | undefined;
@@ -28,18 +30,34 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     page.setDefaultTimeout(15_000);
     return page;
   };
-  const stop = async () => { const gone = new Promise((ok) => app?.once('exit', ok)); app?.kill(); await gone; };
+  const stop = async () => { if (!app || app.exitCode !== null || app.signalCode) return; const gone = new Promise((ok) => app?.once('exit', ok)); app.kill(); await gone; };
   try {
+    await run(data, start, stop, () => app?.pid ?? 0);
+  } finally {
+    await stop();
+    for (const e of [data, ...entries(data)]) try { execFileSync('cmdkey', [`/delete:${e}.Relay`], { stdio: 'ignore' }); } catch { /* the app never got that far */ }
+    await expect(() => rmSync(data, { recursive: true, force: true })).toPass({ timeout: 10_000 });
+  }
+}
+async function join(page: Page, name: string, user: string) {
+  await page.getByLabel('Address of the server').fill(server);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.getByLabel('Your name').fill(name);
+  await page.getByLabel('User name', { exact: true }).fill(user);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.getByLabel('I wrote the code down').check({ timeout: 40_000 });
+  await page.getByRole('button', { name: 'Start chatting' }).click();
+}
+/** The file window belongs to Windows, not to the page. */
+const inFileWindow = (pid: number, file: string) => execFileSync('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'pick-file.ps1'), '-Process', String(pid), '-File', file]);
+
+test('Windows app: register, chat, restart, key in the credential manager', async () => {
+  test.setTimeout(90_000);
+  await installed(async (data, start, stop, pid) => {
     let page = await start();
-    await page.getByLabel('Address of the server').fill('localhost:8080');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await page.getByLabel('Your name').fill('Dora');
-    await page.getByLabel('User name').fill(unique('dora'));
-    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await page.getByLabel('I wrote the code down').check({ timeout: 40_000 });
-    await page.getByRole('button', { name: 'Start chatting' }).click();
+    await join(page, 'Dora', unique('dora'));
     await page.getByRole('button', { name: 'New channel' }).click();
     await page.getByLabel('Name', { exact: true }).fill('Werkstatt');
     await page.getByRole('button', { name: 'Create channel' }).click();
@@ -49,7 +67,7 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
       const file = path.join(data, name);
       writeFileSync(file, content);
       await page.getByText('Add file').click();
-      execFileSync('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'pick-file.ps1'), '-Process', String(app?.pid), '-File', file]);
+      inFileWindow(pid(), file);
       await expect(page.getByRole('button', { name: `Remove ${name}` })).toBeVisible();
     };
     await add('skizze.png', PNG);
@@ -77,9 +95,66 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     page = await start();
     await page.getByRole('button', { name: /Werkstatt/ }).click();
     await expect(page.locator('.body', { hasText: 'Vom Schreibtisch' })).toBeVisible();
-  } finally {
+  });
+});
+
+test('Windows app: remembers what it should, and a key file opens the account', async () => {
+  test.setTimeout(120_000);
+  const user = unique('emil');
+  await installed(async (data, start, stop, pid) => {
+    let page = await start();
+    const signOut = async (then = page.getByRole('heading', { name: /^Sign in/ })) => {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
+      await expect(then).toBeVisible();
+    };
+    const signIn = async () => {
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible({ timeout: 40_000 });
+    };
+    await join(page, 'Emil', user);
+    await signOut();
+    await expect(page.getByLabel('User name', { exact: true })).toHaveValue(user);
+    await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await page.getByLabel('Remember password').check();
+    await a11y(page, 'sign in');
+    await signIn();
+
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Save key file' }).first().click();
+    await page.getByLabel('Current password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Save key file' }).last().click();
+    const keys = path.join(data, 'emil.relaykey');
+    await page.waitForTimeout(1500);
+    inFileWindow(pid(), keys);
+    await expect(page.getByText('The key file was saved.')).toBeVisible();
+    expect(readFileSync(keys, 'utf8')).toContain('relay-key-1');
+    await page.keyboard.press('Escape');
+    await signOut();
     await stop();
-    try { execFileSync('cmdkey', [`/delete:${data}.Relay`]); } catch { /* the app never got that far */ }
-    await expect(() => rmSync(data, { recursive: true, force: true })).toPass({ timeout: 10_000 });
-  }
+
+    // After a restart everything is there, but the password only in the credential manager.
+    page = await start();
+    await expect(page.getByLabel('Password', { exact: true })).toHaveValue(PASSWORD);
+    expect(readFileSync(path.join(data, 'Relay', 'settings.json'), 'utf8')).not.toContain(PASSWORD);
+    await page.getByLabel('Remember server and user name').uncheck();
+    await expect(page.getByLabel('Remember password')).toHaveCount(0);
+    await signIn();
+    await signOut(page.getByLabel('Address of the server'));
+    await stop();
+
+    page = await start();
+    await expect(page.getByLabel('Address of the server')).toHaveValue('');
+    await page.getByLabel('Address of the server').fill(server);
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByLabel('User name', { exact: true })).toHaveValue('');
+    await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+    await page.getByRole('button', { name: 'Forgot your password?' }).click();
+    await page.getByRole('button', { name: 'Use key file' }).click();
+    await page.getByLabel('Key file', { exact: true }).click();
+    inFileWindow(pid(), keys);
+    await signIn();
+  }, (data) => [`password of ${user} at http://${server} in ${data}`]);
 });

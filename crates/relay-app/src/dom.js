@@ -26,6 +26,14 @@ export function relay_to(id) {
   });
 }
 export function relay_end(id) { const e = document.getElementById(id); if (e) e.scrollTop = e.scrollHeight; }
+/** Where a conversation starts: at the first new message, unless everything new fits on the screen. */
+export function relay_begin(id, mark) {
+  const e = document.getElementById(id);
+  if (!e) return;
+  const top = (document.getElementById(mark)?.offsetTop ?? Infinity) - e.offsetTop - 8;
+  e.scrollTop = top < e.scrollHeight - e.clientHeight - 60 ? top : e.scrollHeight;
+  e.dispatchEvent(new Event('scroll'));
+}
 /** Keeps the place while older messages appear above it. */
 export function relay_keep(id) {
   const e = document.getElementById(id);
@@ -46,6 +54,38 @@ export function relay_keys() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('.composer textarea')) { e.preventDefault(); e.target.form?.requestSubmit(); }
     if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); document.querySelector('[aria-keyshortcuts="Control+K"]')?.click(); }
   });
+}
+/** Tells the app something through a hidden field: that works the same in browsers and in windows. */
+function tell(id, value) {
+  const e = document.getElementById(id);
+  if (!e) return;
+  e.value = value;
+  e.dispatchEvent(new Event('input', { bubbles: true }));
+}
+/** Whether somebody looks at this window. */
+export function relay_watch() {
+  let last;
+  const now = () => {
+    const s = document.visibilityState === 'hidden' ? 'hidden' : document.hasFocus() ? 'focus' : 'visible';
+    if (s !== last) tell('window-state', last = s);
+  };
+  addEventListener('focus', now);
+  addEventListener('blur', now);
+  document.addEventListener('visibilitychange', now);
+  now();
+}
+export function relay_notice_state() { return 'Notification' in window ? Notification.permission : ''; }
+export async function relay_notice_ask() { return Notification.requestPermission(); }
+export function relay_notice(title, body, channel) {
+  try {
+    const x = new Notification(title, { body, tag: channel });
+    x.addEventListener('click', () => { window.focus(); tell('notice-open', channel); x.close(); });
+  } catch { /* phones allow this only to installed pages */ }
+}
+export function relay_can_remember() { return 'PasswordCredential' in window; }
+/** The browser asks, and keeps it in its own password store. */
+export async function relay_remember(id, password) {
+  try { await navigator.credentials.store(new PasswordCredential({ id, password })); } catch { /* not wanted */ }
 }
 export function relay_get(key) { try { return localStorage.getItem(key) ?? undefined; } catch { return undefined; } }
 export function relay_set(key, value) { try { localStorage.setItem(key, value); } catch { /* private window */ } }

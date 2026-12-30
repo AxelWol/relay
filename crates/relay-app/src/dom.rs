@@ -11,12 +11,14 @@ mod js {
         pub fn relay_focus(id: &str);
         pub fn relay_to(id: &str);
         pub fn relay_end(id: &str);
+        pub fn relay_begin(id: &str, mark: &str);
         pub fn relay_keep(id: &str);
         pub fn relay_look(lang: &str, theme: &str);
         pub fn relay_title(text: &str);
         pub fn relay_copy(text: &str);
         pub fn relay_print();
         pub fn relay_keys();
+        pub fn relay_watch();
     }
     #[wasm_bindgen(module = "/src/dom.js")]
     extern "C" {
@@ -26,6 +28,11 @@ mod js {
         pub fn relay_agent() -> String;
         pub fn relay_origin() -> String;
         pub fn relay_reload();
+        pub fn relay_notice_state() -> String;
+        pub async fn relay_notice_ask() -> JsValue;
+        pub fn relay_notice(title: &str, body: &str, channel: &str);
+        pub fn relay_can_remember() -> bool;
+        pub async fn relay_remember(id: &str, password: &str);
         pub fn relay_invite() -> String;
         pub fn relay_url(bytes: &[u8], mime: &str) -> String;
         pub fn relay_free(url: &str);
@@ -72,12 +79,14 @@ page! {
     relay_focus(id);
     relay_to(id);
     relay_end(id);
+    relay_begin(id, mark);
     relay_keep(id);
     relay_look(lang, theme);
     relay_title(text);
     relay_copy(text);
     relay_print();
     relay_keys();
+    relay_watch();
     relay_viewer_open(id);
     relay_viewer_do(id, what);
     relay_viewer_go(id, index);

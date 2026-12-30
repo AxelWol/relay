@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Auth, FirstCode, Page } from './Auth';
 import { Conversation } from './Conversation';
 import { t } from './i18n';
-import { boot, useRelay } from './relay';
+import { boot, core, get, open, useRelay } from './relay';
 import { Sidebar } from './Sidebar';
 import { AskProvider } from './ui';
 
@@ -29,23 +29,31 @@ export function App() {
   );
 }
 
+async function tell() {
+  if (!get().snapshot || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const reading = document.hasFocus() ? get().current : undefined;
+  for (const n of await core.notices(reading).catch(() => [])) {
+    try {
+      // Never the text: it would end up in the notification store of the system.
+      const x = new Notification(n.title, { body: t('notice.count', { n: n.count }), tag: n.channel, icon: '/icon.svg' });
+      x.addEventListener('click', () => { window.focus(); void open(n.channel); x.close(); });
+    } catch { /* phones allow this only to installed pages */ }
+  }
+}
+
 /** Unread messages in the tab title and, if wanted, as a notice of the operating system. */
 function useNews() {
   const { snapshot } = useRelay();
-  const before = useRef(new Map<string, number>());
+  const signedIn = !!snapshot;
   useEffect(() => {
-    const list = snapshot?.channels ?? [];
-    const n = list.reduce((a, c) => a + c.unread, 0);
+    const n = snapshot?.channels.reduce((a, c) => a + c.unread, 0);
     document.title = n ? `(${n}) Relay` : 'Relay';
-    let wanted = false;
-    try { wanted = localStorage.getItem('notify') === 'yes' && Notification.permission === 'granted'; } catch { /* not available */ }
-    for (const c of list) {
-      if (wanted && document.hidden && c.unread > (before.current.get(c.id) ?? c.unread)) {
-        // Only the name: the text would end up in the notification store of the system.
-        const x = new Notification('Relay', { body: c.title, tag: c.id });
-        x.addEventListener('click', () => window.focus());
-      }
-      before.current.set(c.id, c.unread);
-    }
+    void tell();
   }, [snapshot]);
+  useEffect(() => {
+    if (!signedIn) return;
+    // What waits for its hour or day comes without anything new happening.
+    const timer = setInterval(() => void tell(), 60_000);
+    return () => clearInterval(timer);
+  }, [signedIn]);
 }

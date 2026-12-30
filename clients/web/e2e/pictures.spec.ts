@@ -1,4 +1,4 @@
-import { pdf, person, startChat, test } from './help';
+import { administrator, DEV, pdf, person, startChat, test } from './help';
 
 // Makes the pictures of the documentation: PICTURES=../../docs/images npx playwright test pictures
 const dir = process.env['PICTURES'];
@@ -58,4 +58,28 @@ test('pictures for the documentation', async ({ browser }) => {
   await page.getByRole('button', { name: /Open picture/ }).click();
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${dir}/preview.png` });
+});
+
+test('pictures of the administration', async ({ browser }) => {
+  test.skip(!DEV, 'needs the throw-away server');
+  const { page } = await administrator(browser);
+  await page.getByRole('button', { name: 'Administration' }).click();
+  const admin = page.getByRole('dialog', { name: 'Administration' });
+  const shot = async (name: string) => { await page.mouse.move(0, 0); await page.waitForTimeout(700); await page.screenshot({ path: `${dir}/${name}.png` }); };
+  const area = (name: string) => admin.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  await area('Groups');
+  const group = `Nursing ${Date.now().toString(36).slice(-3)}`;
+  await admin.getByLabel('Name of the group').fill(group);
+  await admin.getByRole('button', { name: 'Create group' }).click();
+  await admin.getByText('Saved').waitFor();
+  await area('Accounts');
+  await admin.getByLabel('Find by name').fill('Person 12');
+  await page.waitForTimeout(800);
+  await admin.getByLabel('Select everybody shown').check();
+  await admin.getByLabel(/^Select everybody found/).check();
+  await admin.getByLabel('What should happen?').selectOption({ index: 1 });
+  await admin.getByText(/accounts selected/).scrollIntoViewIfNeeded();
+  await shot('accounts');
+  await area('Server settings');
+  await shot('settings');
 });

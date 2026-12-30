@@ -12,6 +12,14 @@ pub fn use_id() -> Signal<String> { use_signal(|| format!("r{}", store::number()
 pub struct Task { pub busy: Signal<bool>, pub error: Signal<Option<String>> }
 pub fn use_task() -> Task { Task { busy: use_signal(|| false), error: use_signal(|| None) } }
 impl Task {
+    /// Like `run`, but waits for its turn instead of ignoring a second action. For choices that are
+    /// saved at once, where the screen already shows the second one.
+    pub fn after(self, f: impl Future<Output = Result<()>> + 'static) {
+        store::go(async move {
+            while self.busy.try_peek().is_ok_and(|b| *b) { platform::sleep(20).await; }
+            self.run(f);
+        });
+    }
     pub fn run(self, f: impl Future<Output = Result<()>> + 'static) {
         let Self { mut busy, mut error } = self;
         if busy.try_peek().is_ok_and(|b| *b) { return }
@@ -37,7 +45,7 @@ pub fn Problem(text: Option<String>) -> Element {
 pub fn Field(
     label: String, mut value: Signal<String>, #[props(default)] hint: Option<String>, #[props(default = "text")] kind: &'static str, #[props(default)] required: bool,
     #[props(default)] optional: bool, #[props(default)] focus: bool, #[props(default)] mono: bool, #[props(default = "off")] autocomplete: &'static str,
-    #[props(default)] name: Option<&'static str>, #[props(default)] inputmode: Option<&'static str>, #[props(default)] minlength: Option<i64>, #[props(default)] lower: bool,
+    #[props(default)] name: Option<&'static str>, #[props(default)] inputmode: Option<&'static str>, #[props(default)] minlength: Option<i64>, #[props(default)] min: Option<i64>, #[props(default)] max: Option<i64>, #[props(default)] lower: bool,
 ) -> Element {
     let id = use_id();
     let mut show = use_signal(|| false);
@@ -49,11 +57,22 @@ pub fn Field(
             input {
                 id: "{id}", name, class: if mono { "mono" }, r#type: if secret && show() { "text" } else { kind }, value: "{value}",
                 oninput: move |e| value.set(if lower { e.value().to_lowercase() } else { e.value() }),
-                aria_describedby: hint.as_ref().map(|_| format!("{id}h")), autocomplete, required, inputmode, minlength, autocapitalize: "none", spellcheck: "false",
+                aria_describedby: hint.as_ref().map(|_| format!("{id}h")), autocomplete, required, inputmode, minlength, min, max, autocapitalize: "none", spellcheck: "false",
                 "data-focus": if focus { "" },
                 onmounted: move |_| if focus { dom::relay_focus(&id.peek()) },
             }
             if secret { Check { label: t("auth.show_password"), checked: show(), onchange: move |v| show.set(v) } }
+        }
+    }
+}
+#[component]
+pub fn FileField(label: String, hint: String, accept: &'static str, onchange: EventHandler<Option<dioxus::html::FileData>>) -> Element {
+    let id = use_id();
+    rsx! {
+        div { class: "field",
+            label { r#for: "{id}", "{label}" }
+            p { class: "hint", id: "{id}h", "{hint}" }
+            input { id: "{id}", r#type: "file", accept, required: true, onchange: move |e: FormEvent| onchange.call(e.files().into_iter().next()), aria_describedby: "{id}h" }
         }
     }
 }

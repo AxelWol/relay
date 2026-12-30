@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { day, t } from './i18n';
+import { look, type Mark } from './mark';
 import { act, core, discard, open, openAt, post, useRelay } from './relay';
 import type { Message } from './types';
-import { announce, LevelIcon, useTask } from './ui';
+import { announce, LevelIcon, Problem, useTask } from './ui';
 import { Composer } from './Composer';
 import { Details } from './Details';
 import { gather, Viewer } from './Media';
@@ -24,10 +25,35 @@ export function Conversation() {
   const heading = useRef<HTMLHeadingElement>(null);
   const older = useTask();
   const known = useRef<string>(undefined);
+  /** What the reader had not seen when they came here. It stays marked while they are here. */
+  const [mark, setMark] = useState<Mark>();
+  const placed = useRef<string>(undefined);
+  const news = useRef<HTMLLIElement>(null);
+  const access = useTask();
   const id = c?.id;
   const messages = timeline?.messages ?? [];
   const last = messages.at(-1);
+  // During the first drawing, before anything counts as read.
+  if (mark?.id !== c?.id) setMark(c && { id: c.id, from: c.read_seq });
+  const isNew = (m: Message) => !!mark && mark.id === id && m.seq > mark.from && m.seq <= (mark.to ?? Infinity) && !m.mine && !m.system && m.state !== 'deleted';
+  const firstNew = messages.find(isNew)?.id;
 
+  // Many new messages: begin with the first of them, not at the end.
+  useLayoutEffect(() => {
+    const l = list.current;
+    if (!id) placed.current = undefined;
+    if (!l || !timeline || placed.current === id) return;
+    placed.current = id;
+    const top = (news.current?.offsetTop ?? Infinity) - l.offsetTop - 8;
+    if (top < l.scrollHeight - l.clientHeight - 60) { l.scrollTop = top; setAtEnd(false); }
+  }, [timeline, id]);
+  const lastSeq = last?.seq;
+  useEffect(() => {
+    // Who comes back to this window sees what arrived meanwhile.
+    const away = () => { if (id && lastSeq && document.visibilityState === 'hidden') setMark({ id, from: lastSeq }); };
+    document.addEventListener('visibilitychange', away);
+    return () => document.removeEventListener('visibilitychange', away);
+  }, [id, lastSeq]);
   useEffect(() => { setShown(undefined); setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
   // Stay at the newest message, unless the person scrolled up to read.
   useLayoutEffect(() => { const l = list.current; if (l && atEnd) l.scrollTop = l.scrollHeight; }, [timeline, pending, atEnd, id]);
@@ -35,7 +61,12 @@ export function Conversation() {
     if (!id || !last) return;
     if (known.current && known.current !== last.id && !last.mine && last.state === 'ok' && !last.system) announce(t('msg.new_from', { name: last.via ?? last.sender_name, text: last.body || t('msg.file') }));
     known.current = last.id;
-    const read = () => { if (document.visibilityState === 'visible' && atEnd) void core.mark_read(id).then(() => {}, () => {}); };
+    const read = () => {
+      const l = list.current;
+      const caught = document.visibilityState === 'visible' && atEnd && !!l && l.scrollHeight - l.scrollTop - l.clientHeight < 60;
+      setMark((m) => (m?.id === id ? look(m, last.seq, caught) : m));
+      if (caught) void core.mark_read(id).then(() => {}, () => {});
+    };
     read();
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
@@ -84,7 +115,8 @@ export function Conversation() {
               return (
                 <Fragment key={m.id}>
                   {newDay && <li className="day"><h2>{day(m.at)}</h2></li>}
-                  <MessageRow c={c} m={m} head={head} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} onMedia={onMedia} />
+                  {m.id === firstNew && <li ref={news} className="new-mark"><h2>{t('chat.new')}</h2></li>}
+                  <MessageRow c={c} m={m} head={head || m.id === firstNew} fresh={isNew(m)} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} onMedia={onMedia} />
                 </Fragment>
               );
             })}
@@ -99,6 +131,11 @@ export function Conversation() {
           </ol>
         </div>
         {!atEnd && <button className="to-end" onClick={() => setAtEnd(true)}>{t('chat.to_end')}</button>}
+        {c.new_keys.map((u) => {
+          const name = c.info.members.find((m) => m.user === u)?.display_name ?? u;
+          return <div key={u} className="note warning"><p>{t('chat.new_keys', { name })}</p>{c.can.readmit && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.readmit(c.id, u))); }}>{t('chat.readmit', { name })}</button>}</div>;
+        })}
+        <Problem text={access.error} />
         {c.waiting && <p className="note">{t('chat.waiting')}</p>}
         {!c.waiting && locked.length > 0 && (
           <details className="note"><summary>{t('chat.no_access', { n: locked.length, names: locked.map((m) => m.display_name).join(', ') })}</summary><p>{t('chat.no_access_text')}</p></details>

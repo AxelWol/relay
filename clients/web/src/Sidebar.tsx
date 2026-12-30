@@ -4,10 +4,12 @@ import { act, core, open, useRelay } from './relay';
 import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
 import { Check, Choice, Dialog, Field, Form, LevelIcon, Problem, Select, useAsk, useTask } from './ui';
 import { NewMessage, PersonPicker, short } from './People';
+import { Admin } from './Admin';
+import { GroupAccess, More, usePages } from './Lists';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
 
-type Open = 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings';
+type Open = 'admin' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings';
 
 export function useTeams() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -56,7 +58,9 @@ export function Sidebar() {
     [t('side.channels'), channels.filter((c) => !teams.some((x) => x.id === c.info.team))],
     [t('side.direct'), direct],
   ];
-  const may = snapshot.me.role === 'member' || snapshot.me.role === 'admin';
+  const admin = snapshot.me.role === 'admin';
+  const newcomer = snapshot.me.role === 'newcomer';
+  const may = snapshot.me.role === 'member' || admin;
   return (
     <nav className="side" aria-label={t('side.label')}>
       <header>
@@ -66,18 +70,20 @@ export function Sidebar() {
       </header>
       {may && <button className="primary new" onClick={() => setDialog('message')}>{t('side.new_message')}</button>}
       <div className="lists">
-        {!snapshot.channels.length && <p>{t('side.empty')}</p>}
+        {newcomer && <p className="hint">{t('side.newcomer')}</p>}
+        {!newcomer && !snapshot.channels.length && <p>{t('side.empty')}</p>}
         {groups.filter((g) => g[1].length).map(([name, list]) => (
           <section key={name}>
             <h2>{name}</h2>
             <ul>{list.map((c) => <Entry key={c.id} c={c} current={c.id === current} />)}</ul>
           </section>
         ))}
-        {may && (
+        {(may || newcomer) && (
           <ul className="more">
-            <li><button className="link" onClick={() => setDialog('channel')}>{t('side.new_channel')}</button></li>
+            {may && (admin || !snapshot.server.channels_by_admins) && <li><button className="link" onClick={() => setDialog('channel')}>{t('side.new_channel')}</button></li>}
             <li><button className="link" onClick={() => setDialog('discover')}>{t('side.discover')}</button></li>
-            <li><button className="link" onClick={() => setDialog('teams')}>{t('side.teams')}</button></li>
+            {may && <li><button className="link" onClick={() => setDialog('teams')}>{t('side.teams')}</button></li>}
+            {admin && <li><button className="link" onClick={() => setDialog('admin')}>{t('side.admin')}</button></li>}
           </ul>
         )}
       </div>
@@ -89,6 +95,7 @@ export function Sidebar() {
       {dialog === 'message' && <NewMessage onClose={close} />}
       {dialog === 'channel' && <NewChannelDialog teams={teams} onClose={close} />}
       {dialog === 'discover' && <Discover onClose={close} />}
+      {dialog === 'admin' && <Admin onClose={close} />}
       {dialog === 'teams' && <Teams teams={teams} reload={load} onClose={close} />}
       {dialog === 'search' && <SearchDialog onClose={close} />}
       {dialog === 'settings' && <Settings onClose={close} />}
@@ -105,11 +112,12 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
   const [level, setLevel] = useState<Level>('protected');
   const [vis, setVis] = useState<Visibility>('private');
   const [fed, setFed] = useState(false);
+  const [fresh, setFresh] = useState(false);
   const task = useTask();
   const visibility: Visibility = level !== 'open' ? 'private' : vis === 'team' && !team ? 'private' : vis;
   const canFed = level !== 'confidential' && visibility !== 'team';
   const go = async () => {
-    const id = await act(core.create_channel({ kind: 'channel', team: team || null, name, topic, visibility, level, federated: fed && canFed, members: [] }));
+    const id = await act(core.create_channel({ kind: 'channel', team: team || null, name, topic, visibility, level, federated: fed && canFed, members: [], newcomers: fresh && visibility === 'public' }));
     onClose();
     await open(id);
   };
@@ -126,6 +134,7 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
           <Choice label={t('channel.who')} value={visibility} onChange={setVis} options={[
             { value: 'private' as Visibility, label: t('channel.private') }, ...(team ? [{ value: 'team' as Visibility, label: t('channel.team_vis') }] : []), { value: 'public' as Visibility, label: t('channel.public') }]} />
         )}
+        {visibility === 'public' && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
         {canFed && <Check label={t('channel.federated')} hint={t('channel.federated_hint')} checked={fed} onChange={setFed} />}
       </Form>
     </Dialog>
@@ -166,50 +175,56 @@ function Teams({ teams, reload, onClose }: { teams: TeamInfo[]; reload: () => Pr
   const [name, setName] = useState('');
   const [shown, setShown] = useState<string>();
   const task = useTask();
+  const { snapshot } = useRelay();
+  const may = snapshot?.me.role === 'admin' || !snapshot?.server.teams_by_admins;
   return (
     <Dialog title={t('teams.title')} onClose={onClose}>
       {!teams.length && <p>{t('teams.none')}</p>}
       {teams.map((x) => (
         <section key={x.id}>
           <h3><button className="link" aria-expanded={shown === x.id} onClick={() => setShown(shown === x.id ? undefined : x.id)}>{x.name}</button></h3>
-          {shown === x.id && <TeamMembers team={x} reload={reload} />}
+          {shown === x.id && <TeamMembers team={x} admin={x.my_role === 'admin' || snapshot?.me.role === 'admin'} reload={reload} leave />}
         </section>
       ))}
-      <h3>{t('teams.create')}</h3>
-      <Form task={task} submit={t('teams.create')} onSubmit={async () => { await core.api('POST', '/v1/teams', { name }); setName(''); await reload(); }}>
-        <Field label={t('teams.name')} value={name} onChange={setName} required />
-      </Form>
+      {may && <>
+        <h3>{t('teams.create')}</h3>
+        <Form task={task} submit={t('teams.create')} onSubmit={async () => { await core.api('POST', '/v1/teams', { name }); setName(''); await reload(); }}>
+          <Field label={t('teams.name')} value={name} onChange={setName} required />
+        </Form>
+      </>}
     </Dialog>
   );
 }
 
-function TeamMembers({ team, reload }: { team: TeamInfo; reload: () => Promise<void> }) {
+export function TeamMembers({ team, admin, reload, leave }: { team: { id: string; name: string }; admin: boolean; reload: () => Promise<void>; leave?: boolean }) {
   const { snapshot } = useRelay();
-  const [list, setList] = useState<Member[]>([]);
+  const [q, setQ] = useState('');
+  const list = usePages<Member>(`/v1/teams/${team.id}/members`, { q });
   const task = useTask();
-  const { run } = task;
   const ask = useAsk();
-  const load = async () => setList(await core.api('GET', `/v1/teams/${team.id}/members`, undefined) as Member[]);
-  useEffect(() => { void run(async () => setList(await core.api('GET', `/v1/teams/${team.id}/members`, undefined) as Member[])); }, [team.id, run]);
-  const change = (user: string, role: string | null) => run(async () => {
+  const me = snapshot?.me.user ?? '';
+  const change = (user: string, role: string | null) => task.run(async () => {
     await core.api('PUT', `/v1/teams/${team.id}/members`, { username: user.slice(1).split(':')[0], role });
-    if (role === null && user === snapshot?.me.user) await reload(); else await load();
+    // Who left may no longer look at the members.
+    await Promise.all([reload(), ...(role === null && user === me ? [] : [list.reload()])]);
   });
-  const admin = team.my_role === 'admin';
   return (
     <>
-      <Problem text={task.error} />
+      {(q || list.total > 20) && <Field label={t('details.find')} value={q} onChange={setQ} />}
+      <Problem text={task.error ?? list.error} />
       <ul className="plain-list" aria-label={t('teams.members', { name: team.name })}>
-        {list.map((m) => (
+        {list.items.map((m) => (
           <li key={m.user} className="row">
             <span className="grow">{m.display_name} <span className="quiet">{short(m.user)}</span></span>
             {admin ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void change(m.user, r)} /> : t(`role.${m.role}`)}
-            {admin && m.user !== snapshot?.me.user && <button className="plain" onClick={async () => { if (await ask(t('details.remove', { name: m.display_name }), t('common.remove'))) await change(m.user, null); }}>{t('details.remove', { name: m.display_name })}</button>}
+            {admin && m.user !== me && <button className="plain" onClick={async () => { if (await ask(t('details.remove', { name: m.display_name }), t('common.remove'))) await change(m.user, null); }}>{t('details.remove', { name: m.display_name })}</button>}
           </li>
         ))}
       </ul>
-      {admin && <PersonPicker label={t('teams.add')} exclude={list.map((m) => m.user)} onPick={(u) => void change(u.user, 'member')} />}
-      <button onClick={async () => { if (await ask(t('teams.leave'), t('teams.leave'))) await change(snapshot?.me.user ?? '', null); }}>{t('teams.leave')}</button>
+      <More list={list} />
+      {admin && <PersonPicker label={t('teams.add')} exclude={list.items.map((m) => m.user)} onPick={(u) => void change(u.user, 'member')} />}
+      <GroupAccess kind="teams" id={team.id} admin={admin} onChange={list.reload} />
+      {leave && <button onClick={async () => { if (await ask(t('teams.leave'), t('teams.leave'))) await change(me, null); }}>{t('teams.leave')}</button>}
     </>
   );
 }

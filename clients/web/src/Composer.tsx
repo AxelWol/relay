@@ -1,9 +1,9 @@
 import { type ChangeEvent, type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { errorText, t } from './i18n';
 import { act, core, post } from './relay';
-import type { ChannelView, Message } from './types';
+import type { ChannelView, Member, Message, Page } from './types';
 import { Field, Problem } from './ui';
-import { short } from './People';
+import { address, short } from './People';
 
 interface Command { name: string; help: string }
 interface Added { file: File; alt: string }
@@ -20,6 +20,14 @@ export function token(text: string, at: number): { sign: '@' | '/'; word: string
 export function mentions(text: string, members: { user: string }[]): string[] {
   const words = new Set([...text.matchAll(/(?:^|[^\w])(@[a-z0-9][a-z0-9._:-]*)/g)].map((m) => (m[1] ?? '').replace(/[.:-]+$/, '')));
   return members.map((m) => m.user).filter((u) => words.has(u) || words.has(short(u)));
+}
+
+/** Those of the mentioned people who are in a large channel. */
+async function named(c: ChannelView, text: string): Promise<{ user: string }[]> {
+  const server = c.info.hub;
+  const users = [...new Set([...text.matchAll(/(?:^|[^\w])(@[a-z0-9][a-z0-9._:-]*)/g)].flatMap((m) => address((m[1] ?? '').replace(/[.:-]+$/, ''), server) ?? []))];
+  if (!users.length) return [];
+  return core.api('GET', `/v1/channels/${c.id}/members?limit=200&users=${encodeURIComponent(users.slice(0, 50).join(','))}`, undefined).then((v) => (v as Page<Member>).items, () => []);
 }
 
 export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; reply?: Message | undefined; edit?: Message | undefined; onDone: () => void; onEdit: (m: Message) => void }) {
@@ -50,8 +58,18 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     }
   };
   const tok = token(text, cursor);
+  // Large channels: this device does not know everybody, so ask.
+  const large = c.info.member_count > c.info.members.length;
+  const [found, setFound] = useState<Member[]>([]);
+  const word = large && tok?.sign === '@' ? tok.word : undefined;
+  useEffect(() => {
+    if (word === undefined) return;
+    let old = false;
+    const timer = setTimeout(() => core.api('GET', `/v1/channels/${c.id}/members?q=${encodeURIComponent(word)}&limit=6`, undefined).then((v) => { if (!old) setFound((v as Page<Member>).items); }, () => {}), 150);
+    return () => { old = true; clearTimeout(timer); };
+  }, [word, c.id]);
   const options = !tok ? [] : tok.sign === '@'
-    ? c.info.members.filter((m) => short(m.user).slice(1).startsWith(tok.word) || m.display_name.toLowerCase().startsWith(tok.word)).slice(0, 6).map((m) => ({ value: short(m.user), label: m.display_name }))
+    ? (large ? found : c.info.members).filter((m) => short(m.user).slice(1).startsWith(tok.word) || m.display_name.toLowerCase().startsWith(tok.word)).slice(0, 6).map((m) => ({ value: short(m.user), label: m.display_name }))
     : commands.filter((x) => x.name.startsWith(tok.word)).slice(0, 6).map((x) => ({ value: `/${x.name}`, label: x.help }));
   const complete = (value: string) => {
     if (!tok) return;
@@ -70,7 +88,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     setFiles([]);
     box.current?.focus();
     onDone();
-    if (!edit) return post({ channel: c.id, text: body, files, mentions: mentions(body, c.info.members), reply_to: reply?.id });
+    if (!edit) return post({ channel: c.id, text: body, files, mentions: mentions(body, large ? await named(c, body) : c.info.members), reply_to: reply?.id });
     try {
       await act(core.send(c.id, { type: 'edit', target: edit.id, body }));
     } catch (e) {

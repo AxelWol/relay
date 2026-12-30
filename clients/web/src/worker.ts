@@ -56,9 +56,16 @@ const special: Record<string, Fn> = {
     start(c);
     return code;
   },
+  reset_account: async (...a) => {
+    const [c, code] = await core.RelayClient.reset_account(...(a as Parameters<typeof core.RelayClient.reset_account>)) as [core.RelayClient, string];
+    start(c);
+    return code;
+  },
   logout: async () => { const c = client; client = undefined; await c?.logout(); },
   erase_account: async (...a) => { const c = client; await c?.erase_account(...(a as [string, unknown])); client = undefined; },
   server_info: (b) => core.server_info(b as string),
+  read_key_file: (x, p) => core.read_key_file(x as string, p as string | undefined),
+  request_password_code: (b, u) => core.request_password_code(b as string, u as string),
   sign_in_methods: (b, u) => core.sign_in_methods(b as string, u as string),
 };
 

@@ -46,9 +46,9 @@ function File({ channel, a, onOpen }: { channel: string; a: Attachment; onOpen: 
 }
 
 const QUICK = ['👍', '❤️', '😄', '🎉', '👀', '✅'];
-export interface Row { c: ChannelView; m: Message; head: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void; onMedia: (key: string) => void }
+export interface Row { c: ChannelView; m: Message; head: boolean; fresh: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void; onMedia: (key: string) => void }
 
-export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply, onEdit, onPerson, onJump, onMedia }: Row) {
+export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, onReply, onEdit, onPerson, onJump, onMedia }: Row) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(false);
   const task = useTask();
@@ -56,7 +56,8 @@ export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply
   const by = m.sender_name;
   if (m.system) {
     const s = m.system;
-    const vars = { by, user: 'user' in s ? s.user : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
+    if (s.kind === 'several' && s.group) return <li id={`m-${m.id}`} className="system">{t('sys.several_group', { group: s.group, added: s.added, removed: s.removed })} <time dateTime={m.at}>{time(m.at)}</time></li>;
+    const vars = { by, added: 'added' in s ? s.added : 0, removed: 'removed' in s ? s.removed : 0, user: 'user' in s ? s.user : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
     return <li id={`m-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
   }
   const readable = m.state === 'ok' || m.state === 'identity_changed';
@@ -64,7 +65,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply
   const names = (users: string[]) => users.map((u) => c.info.members.find((x) => x.user === u)?.display_name ?? short(u)).join(', ');
   const status = { deleted: 'msg.deleted', no_key: 'msg.no_key', forged: 'msg.forged' }[m.state as string];
   return (
-    <li id={`m-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
+    <li id={`m-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${fresh ? ' fresh' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
       {head
         ? (
           <p className="by">
@@ -72,9 +73,10 @@ export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply
             {m.via && <span className="tag">{t('msg.via', { name: by === m.sender ? short(m.sender) : by })}</span>}
             {m.bot && <span className="tag">{t('msg.bot')}</span>}
             <time dateTime={m.at}>{time(m.at)}</time>
+            {fresh && <span className="tag new">{t('chat.new_mark')}</span>}
           </p>
         )
-        : <span className="sr">{by}, {time(m.at)}</span>}
+        : <span className="sr">{by}, {time(m.at)}{fresh && `, ${t('chat.new_mark')}`}</span>}
       {m.state === 'identity_changed' && <p className="warning">{t('msg.identity', { name: by })} <button onClick={() => onPerson(m.sender, by)}>{t('msg.check')}</button></p>}
       {m.reply_to && readable && (
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>

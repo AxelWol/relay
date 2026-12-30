@@ -1,0 +1,397 @@
+// What administrators of the server do. Nothing here gives access to messages. All lists are
+// searched and paged by the server, so they also work with many thousand accounts.
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { dateTime, language, size, t } from './i18n';
+import { GroupChoice, GroupPicker, More, usePages } from './Lists';
+import { PersonPicker, short } from './People';
+import { core, useRelay } from './relay';
+import { Invite } from './Settings';
+import { TeamMembers } from './Sidebar';
+import type { Account, AuditEntry, ChannelRow, GroupInfo, Overview, ServerRole, Settings, TeamRow } from './types';
+import { Check, Choice, Dialog, Field, Form, Problem, Select, useAsk, useTask } from './ui';
+
+const AREAS = ['overview', 'settings', 'accounts', 'groups', 'teams', 'channels', 'log'] as const;
+type Area = (typeof AREAS)[number];
+
+export function Admin({ onClose }: { onClose: () => void }) {
+  const [area, setArea] = useState<Area>('overview');
+  return (
+    <Dialog title={t('admin.title')} onClose={onClose} wide>
+      <nav className="areas" aria-label={t('admin.areas')}>
+        {AREAS.map((a) => <button key={a} aria-current={a === area ? 'page' : undefined} onClick={() => setArea(a)}>{t(`admin.${a}`)}</button>)}
+      </nav>
+      <h3>{t(`admin.${area}`)}</h3>
+      {area === 'overview' && <OverviewArea />}
+      {area === 'settings' && <SettingsArea />}
+      {area === 'accounts' && <Accounts />}
+      {area === 'groups' && <Groups />}
+      {area === 'teams' && <TeamsArea />}
+      {area === 'channels' && <Channels />}
+      {area === 'log' && <Log />}
+    </Dialog>
+  );
+}
+
+function OverviewArea() {
+  const [o, setO] = useState<Overview>();
+  const [to, setTo] = useState('');
+  const [sent, setSent] = useState(false);
+  const load = useTask();
+  const mail = useTask();
+  const { run } = load;
+  useEffect(() => void run(async () => setO(await core.api('GET', '/v1/admin/overview', undefined) as Overview)), [run]);
+  const row = (name: string, value: ReactNode) => <div><dt>{name}</dt><dd>{value}</dd></div>;
+  return (
+    <>
+      <p>{t('admin.no_content')}</p>
+      <Problem text={load.error} />
+      {o && (
+        <dl className="facts">
+          {row(t('admin.o_accounts'), o.stats.users)}
+          {row(t('admin.o_newcomers'), o.newcomers)}
+          {row(t('admin.teams'), o.stats.teams)}
+          {row(t('admin.o_channels'), t('admin.o_channels_value', { all: o.stats.channels, encrypted: o.stats.encrypted_channels }))}
+          {row(t('admin.o_files'), t('admin.o_files_value', { n: o.stats.files, size: size(o.stats.file_bytes) }))}
+          {row(t('admin.o_peers'), o.stats.peers)}
+          {row(t('admin.o_mail'), o.mail ?? t('admin.o_mail_off'))}
+          {row(t('admin.o_backup'), o.last_backup ? `${dateTime(o.last_backup.at)} (${size(o.last_backup.bytes)})` : t('admin.o_backup_none'))}
+          {row(t('admin.o_version'), o.version)}
+        </dl>
+      )}
+      {o?.mail && (
+        <Form task={mail} submit={t('admin.mail_test')} onSubmit={async () => { setSent(false); await core.api('POST', '/v1/admin/mail-test', { address: to.trim(), language: language() }); setSent(true); }}>
+          <Field label={t('admin.mail_test_to')} type="email" value={to} onChange={setTo} autoComplete="email" required />
+          <p role="status">{sent && t('admin.mail_test_done')}</p>
+        </Form>
+      )}
+    </>
+  );
+}
+
+function SettingsArea() {
+  const [now, setNow] = useState<{ settings: Settings; effective: Settings }>();
+  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const [saved, setSaved] = useState(false);
+  const task = useTask();
+  const { run } = task;
+  useEffect(() => void run(async () => {
+    const s = await core.api('GET', '/v1/admin/settings', undefined) as NonNullable<typeof now>;
+    if (s.settings.default_groups.length) {
+      const all: GroupInfo[] = [];
+      // Names for the few chosen groups.
+      for (let from = 0; from < 2000; from += 200) {
+        const p = await core.api('GET', `/v1/groups?limit=200&offset=${from}`, undefined) as { items: GroupInfo[]; total: number };
+        all.push(...p.items.filter((g) => s.settings.default_groups.includes(g.id)));
+        if (from + 200 >= p.total) break;
+      }
+      setGroups(all);
+    }
+    setNow(s);
+  }), [run]);
+  if (!now) return <Problem text={task.error} />;
+  const { settings: s, effective: e } = now;
+  const v = <K extends keyof Settings>(k: K) => s[k] ?? e[k];
+  const put = (c: Partial<Settings>) => { setSaved(false); setNow({ ...now, settings: { ...s, ...c } }); };
+  const text = (k: 'display_name' | 'imprint_url' | 'privacy_url') => (x: string) => put({ [k]: x || null });
+  const number = (k: 'newcomer_days' | 'retention_days' | 'max_upload_mb' | 'session_days') => (x: string) => put({ [k]: x ? Number(x) : null });
+  const yes = (k: 'teams_by_admins' | 'channels_by_admins' | 'email_notices' | 'email_reset') => (x: boolean) => put({ [k]: x });
+  const save = async () => {
+    setNow(await core.api('PUT', '/v1/admin/settings', { ...s, default_groups: groups.map((g) => g.id) }) as typeof now);
+    setSaved(true);
+  };
+  return (
+    <Form task={task} submit={t('common.save')} onSubmit={save}>
+      <fieldset>
+        <legend>{t('admin.s_general')}</legend>
+        <Field label={t('admin.s_name')} value={String(s.display_name ?? e.display_name ?? '')} onChange={text('display_name')} required />
+        <Field label={t('admin.s_imprint')} type="url" value={v('imprint_url') ?? ''} onChange={text('imprint_url')} optional />
+        <Field label={t('admin.s_privacy')} type="url" value={v('privacy_url') ?? ''} onChange={text('privacy_url')} optional />
+      </fieldset>
+      <fieldset>
+        <legend>{t('admin.s_joining')}</legend>
+        <Choice label={t('admin.s_registration')} value={v('registration') ?? 'invite'} onChange={(registration) => put({ registration })} options={[
+          { value: 'invite', label: t('admin.s_invite') },
+          { value: 'newcomer', label: t('admin.s_newcomer'), text: t('admin.s_newcomer_text') },
+          { value: 'member', label: t('admin.s_member') },
+        ]} />
+        {v('registration') === 'newcomer' && <Field label={t('admin.s_newcomer_days')} hint={t('admin.s_newcomer_days_hint')} type="number" min={1} max={3650} value={String(s.newcomer_days ?? '')} onChange={number('newcomer_days')} optional />}
+        {groups.length > 0 && <ul className="plain-list chosen" aria-label={t('admin.s_groups')}>{groups.map((g) => <li key={g.id}>{g.name} <button type="button" className="plain" aria-label={t('details.remove', { name: g.name })} onClick={() => { setSaved(false); setGroups(groups.filter((x) => x !== g)); }}>{t('common.remove')}</button></li>)}</ul>}
+        <GroupPicker label={t('admin.s_groups')} exclude={groups.map((g) => g.id)} onPick={(g) => { setSaved(false); setGroups([...groups, g]); }} />
+      </fieldset>
+      <fieldset>
+        <legend>{t('admin.s_rights')}</legend>
+        <Check label={t('admin.s_teams')} checked={!!v('teams_by_admins')} onChange={yes('teams_by_admins')} />
+        <Check label={t('admin.s_channels')} hint={t('admin.s_channels_hint')} checked={!!v('channels_by_admins')} onChange={yes('channels_by_admins')} />
+        <Field label={t('admin.s_retention')} hint={t('admin.s_retention_hint')} type="number" min={1} max={36500} value={String(s.retention_days ?? '')} onChange={number('retention_days')} optional />
+      </fieldset>
+      <fieldset>
+        <legend>{t('admin.o_mail')}</legend>
+        <Check label={t('admin.s_email_notices')} checked={!!v('email_notices')} onChange={yes('email_notices')} />
+        <Check label={t('admin.s_email_reset')} checked={!!v('email_reset')} onChange={yes('email_reset')} />
+      </fieldset>
+      <fieldset>
+        <legend>{t('admin.s_limits')}</legend>
+        <Field label={t('admin.s_upload')} type="number" min={1} max={10000} value={String(v('max_upload_mb') ?? '')} onChange={number('max_upload_mb')} required />
+        <Field label={t('admin.s_session')} type="number" min={1} max={365} value={String(v('session_days') ?? '')} onChange={number('session_days')} required />
+      </fieldset>
+      <p role="status">{saved && t('common.saved')}</p>
+    </Form>
+  );
+}
+
+const ROLES = ['newcomer', 'member', 'guest', 'bot', 'admin'] as const;
+type Deed = 'role' | 'join' | 'leave' | 'block' | 'unblock' | 'sign_out' | 'reset_totp';
+const DEEDS: [Deed, string][] = [['role', 'a_set_role'], ['join', 'a_join'], ['leave', 'a_leave'], ['block', 'a_block'], ['unblock', 'a_unblock'], ['sign_out', 'a_sign_out'], ['reset_totp', 'a_reset_totp']];
+
+function Accounts() {
+  const { snapshot } = useRelay();
+  const [q, setQ] = useState('');
+  const [role, setRole] = useState('');
+  const [state, setState] = useState('');
+  const [group, setGroup] = useState<{ id: string; name: string }>();
+  const [chosen, setChosen] = useState<Set<string> | 'all'>(new Set());
+  const [note, setNote] = useState('');
+  const list = usePages<Account>('/v1/admin/accounts', { q, role, blocked: state, group: group?.id });
+  const none = () => setChosen(new Set());
+  const n = chosen === 'all' ? list.total : chosen.size;
+  const toggle = (user: string, on: boolean) => {
+    const next = new Set(chosen === 'all' ? list.items.map((a) => a.user) : chosen);
+    if (on) next.add(user); else next.delete(user);
+    setChosen(next);
+  };
+  const whom = chosen === 'all'
+    ? { all: { q, ...(role && { role }), ...(state && { blocked: state === 'true' }), ...(group && { group: group.id }) } }
+    : { users: [...chosen] };
+  const shownAll = list.items.length > 0 && (chosen === 'all' || list.items.every((a) => chosen.has(a.user)));
+  return (
+    <>
+      <div className="filters">
+        <Field label={t('admin.a_find')} value={q} onChange={(x) => { setQ(x); none(); }} />
+        <Select label={t('admin.a_role')} value={role} onChange={(x) => { setRole(x); none(); }} options={[['', t('admin.a_all_roles')], ...ROLES.map((r): [string, string] => [r, t(`role.${r}`)])]} />
+        <Select label={t('admin.a_state')} value={state} onChange={(x) => { setState(x); none(); }} options={[['', t('admin.a_all')], ['false', t('admin.a_active')], ['true', t('admin.a_blocked')]]} />
+      </div>
+      <GroupChoice label={t('admin.a_group')} value={group} onChange={(g) => { setGroup(g); none(); }} />
+      <Problem text={list.error} />
+      {list.items.length > 0 && <Check label={t('admin.a_select_page')} checked={shownAll} onChange={(on) => setChosen(new Set(on ? list.items.map((a) => a.user) : []))} />}
+      {shownAll && list.total > list.items.length && <Check label={t('admin.a_select_all', { total: list.total })} checked={chosen === 'all'} onChange={(on) => setChosen(on ? 'all' : new Set(list.items.map((a) => a.user)))} />}
+      <ul className="plain-list accounts">
+        {list.items.map((a) => (
+          <li key={a.user} className="row">
+            <input type="checkbox" aria-label={t('admin.a_select', { name: `${a.display_name} ${short(a.user)}` })} checked={chosen === 'all' || chosen.has(a.user)} onChange={(e) => toggle(a.user, e.target.checked)} />
+            <span className="grow">
+              {a.display_name} <span className="quiet">{short(a.user)}{a.user === snapshot?.me.user && ` (${t('common.you')})`}</span><br />
+              <span className="quiet small">{a.last_seen ? t('admin.a_seen', { date: dateTime(a.last_seen) }) : t('admin.a_never')}{a.groups.length > 0 && `. ${t('admin.groups')}: ${a.groups.join(', ')}`}</span>
+            </span>
+            {a.deactivated && <span className="tag">{t('admin.a_blocked')}</span>}
+            <span className="tag">{t(`role.${a.role}`)}</span>
+          </li>
+        ))}
+      </ul>
+      <More list={list} />
+      <p role="status">{note}</p>
+      {n > 0 && <Bulk n={n} whom={whom} onDone={async (changed) => { setNote(t('admin.a_done', { n: changed })); none(); await list.reload(); }} />}
+      <Invite />
+    </>
+  );
+}
+
+function Bulk({ n, whom, onDone }: { n: number; whom: unknown; onDone: (changed: number) => Promise<void> }) {
+  const [deed, setDeed] = useState<Deed>('role');
+  const [role, setRole] = useState<ServerRole>('member');
+  const [group, setGroup] = useState<{ id: string; name: string }>();
+  const [password, setPassword] = useState('');
+  const task = useTask();
+  const ask = useAsk();
+  const grouped = deed === 'join' || deed === 'leave';
+  const admin = deed === 'role' && role === 'admin';
+  const go = async () => {
+    if (grouped && !group) return;
+    if ((n > 1 || deed === 'block' || deed === 'reset_totp') && !await ask(t('admin.a_apply_ask', { n }), t(`admin.${DEEDS.find(([d]) => d === deed)?.[1]}`))) return;
+    const action = { do: deed, ...(deed === 'role' && { role }), ...(grouped && { group: group?.id }) };
+    const r = await core.api('POST', '/v1/admin/accounts', { whom, action, ...(admin && { confirm: await core.proof('password', password) }) }) as { changed: number };
+    setPassword('');
+    await onDone(r.changed);
+  };
+  return (
+    <section className="bulk">
+      <h4>{t('admin.a_selected', { n })}</h4>
+      <Form task={task} submit={t('admin.a_apply')} onSubmit={go}>
+        <Select label={t('admin.a_action')} value={deed} onChange={(d) => setDeed(d as Deed)} options={DEEDS.map(([d, k]) => [d, t(`admin.${k}`)])} />
+        {deed === 'role' && <Select label={t('admin.a_role')} value={role} onChange={(r) => setRole(r as ServerRole)} options={ROLES.map((r) => [r, t(`role.${r}`)])} />}
+        {grouped && <GroupChoice label={t('admin.a_group')} value={group} onChange={setGroup} />}
+        {admin && <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />}
+      </Form>
+    </section>
+  );
+}
+
+/** A line that opens to show more. */
+function Item({ title, about, children }: { title: string; about: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button className="row" aria-expanded={open} onClick={() => setOpen(!open)}><strong>{title}</strong> <span className="quiet">{about}</span></button>
+      {open && <div className="inside">{children}</div>}
+    </li>
+  );
+}
+
+function NameForm({ name: n, about: a, submit, onSubmit }: { name?: string; about?: string; submit: string; onSubmit: (v: { name: string; description: string }) => Promise<void> }) {
+  const [name, setName] = useState(n ?? '');
+  const [about, setAbout] = useState(a ?? '');
+  const [saved, setSaved] = useState(false);
+  const task = useTask();
+  return (
+    <Form task={task} submit={submit} onSubmit={async () => { setSaved(false); await onSubmit({ name, description: about }); if (n === undefined) { setName(''); setAbout(''); } setSaved(true); }}>
+      <Field label={t('admin.g_name')} value={name} onChange={setName} required />
+      <Field label={t('admin.g_description')} value={about} onChange={setAbout} optional />
+      <p role="status">{saved && t('common.saved')}</p>
+    </Form>
+  );
+}
+
+function Groups() {
+  const [q, setQ] = useState('');
+  const list = usePages<GroupInfo>('/v1/groups', { q });
+  return (
+    <>
+      <p>{t('admin.g_text')}</p>
+      <Field label={t('details.find')} value={q} onChange={setQ} />
+      <Problem text={list.error} />
+      <ul className="plain-list">
+        {list.items.map((g) => <Item key={g.id} title={g.name} about={t('details.group_people', { n: g.members })}><GroupPane g={g} reload={list.reload} /></Item>)}
+      </ul>
+      <More list={list} />
+      <h4>{t('admin.g_create')}</h4>
+      <NameForm submit={t('admin.g_create')} onSubmit={async (v) => { await core.api('POST', '/v1/admin/groups', v); await list.reload(); }} />
+    </>
+  );
+}
+
+function GroupPane({ g, reload }: { g: GroupInfo; reload: () => Promise<void> }) {
+  const [q, setQ] = useState('');
+  const people = usePages<Account>('/v1/admin/accounts', { group: g.id, q });
+  const task = useTask();
+  const ask = useAsk();
+  const change = (user: string, what: Deed) => void task.run(async () => { await core.api('POST', '/v1/admin/accounts', { whom: { users: [user] }, action: { do: what, group: g.id } }); await Promise.all([people.reload(), reload()]); });
+  return (
+    <>
+      <PersonPicker label={t('admin.g_add')} exclude={people.items.map((a) => a.user)} onPick={(u) => change(u.user, 'join')} />
+      {(q || people.total > 20) && <Field label={t('details.find')} value={q} onChange={setQ} />}
+      <Problem text={task.error ?? people.error} />
+      <ul className="plain-list" aria-label={t('teams.members', { name: g.name })}>
+        {people.items.map((a) => (
+          <li key={a.user} className="row">
+            <span className="grow">{a.display_name} <span className="quiet">{short(a.user)}</span></span>
+            <button className="plain" aria-label={t('details.remove', { name: a.display_name })} onClick={() => change(a.user, 'leave')}>{t('common.remove')}</button>
+          </li>
+        ))}
+      </ul>
+      <More list={people} />
+      <NameForm name={g.name} about={g.description} submit={t('common.save')} onSubmit={async (v) => { await core.api('PATCH', `/v1/admin/groups/${g.id}`, v); await reload(); }} />
+      <button onClick={async () => { if (await ask(t('admin.g_delete_ask', { name: g.name }), t('admin.g_delete'))) await task.run(async () => { await core.api('DELETE', `/v1/admin/groups/${g.id}`, undefined); await reload(); }); }}>{t('admin.g_delete')}</button>
+    </>
+  );
+}
+
+function TeamsArea() {
+  const [q, setQ] = useState('');
+  const list = usePages<TeamRow>('/v1/admin/teams', { q });
+  return (
+    <>
+      <Field label={t('details.find')} value={q} onChange={setQ} />
+      <Problem text={list.error} />
+      <ul className="plain-list">
+        {list.items.map((x) => <Item key={x.id} title={x.name} about={`${t('details.group_people', { n: x.members })}, ${t('admin.t_channels', { n: x.channels })}`}><TeamPane team={x} reload={list.reload} /></Item>)}
+      </ul>
+      <More list={list} />
+      <h4>{t('teams.create')}</h4>
+      <NameForm submit={t('teams.create')} onSubmit={async (v) => { await core.api('POST', '/v1/teams', v); await list.reload(); }} />
+    </>
+  );
+}
+function TeamPane({ team, reload }: { team: TeamRow; reload: () => Promise<void> }) {
+  const task = useTask();
+  const ask = useAsk();
+  return (
+    <>
+      <TeamMembers team={team} admin reload={reload} />
+      <NameForm name={team.name} about={team.description} submit={t('common.save')} onSubmit={async (v) => { await core.api('PATCH', `/v1/admin/teams/${team.id}`, v); await reload(); }} />
+      <Problem text={task.error} />
+      <button onClick={async () => { if (await ask(t('admin.t_delete_ask', { name: team.name }), t('admin.t_delete'))) await task.run(async () => { await core.api('DELETE', `/v1/admin/teams/${team.id}`, undefined); await reload(); }); }}>{t('admin.t_delete')}</button>
+    </>
+  );
+}
+
+function Channels() {
+  const [q, setQ] = useState('');
+  const list = usePages<ChannelRow>('/v1/admin/channels', { q });
+  return (
+    <>
+      <p>{t('admin.c_text')}</p>
+      <Field label={t('details.find')} value={q} onChange={setQ} />
+      <Problem text={list.error} />
+      <ul className="plain-list">
+        {list.items.map((c) => (
+          <Item key={c.id} title={c.name} about={[c.team, t(`level.${c.level}`), t('details.group_people', { n: c.members }), c.newcomers && t('channel.newcomers'), c.archived && t('admin.c_archived'), !c.admins && t('admin.c_no_admin')].filter(Boolean).join(', ')}>
+            <ChannelPane c={c} reload={list.reload} />
+          </Item>
+        ))}
+      </ul>
+      <More list={list} />
+    </>
+  );
+}
+function ChannelPane({ c, reload }: { c: ChannelRow; reload: () => Promise<void> }) {
+  const [sure, setSure] = useState(false);
+  const [password, setPassword] = useState('');
+  const task = useTask();
+  const erase = useTask();
+  const change = (v: unknown) => void task.run(async () => { await core.api('PATCH', `/v1/admin/channels/${c.id}`, v); await reload(); });
+  return (
+    <>
+      <Problem text={task.error} />
+      {c.visibility === 'public' && c.level === 'open' && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={c.newcomers} onChange={(newcomers) => change({ newcomers })} />}
+      <PersonPicker label={t('admin.c_admin')} onPick={(u) => change({ admin: u.user })} />
+      <div className="buttons">
+        <button onClick={() => change({ archived: !c.archived })}>{c.archived ? t('details.unarchive') : t('details.archive')}</button>
+        <button aria-expanded={sure} onClick={() => setSure(!sure)}>{t('admin.c_delete')}</button>
+      </div>
+      {sure && (
+        <Form task={erase} danger submit={t('admin.c_delete')} working={t('auth.deriving')} onSubmit={async () => { await core.api('POST', `/v1/admin/channels/${c.id}/delete`, { confirm: await core.proof('password', password) }); await reload(); }}>
+          <p>{t('admin.c_delete_text', { name: c.name })}</p>
+          <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
+        </Form>
+      )}
+    </>
+  );
+}
+
+function Log() {
+  const [list, setList] = useState<AuditEntry[]>([]);
+  const [end, setEnd] = useState(false);
+  const task = useTask();
+  const { run } = task;
+  const load = useCallback((before?: number) => run(async () => {
+    const more = await core.api('GET', `/v1/admin/audit${before ? `?before=${before}` : ''}`, undefined) as AuditEntry[];
+    setList((old) => (before ? [...old, ...more] : more));
+    setEnd(more.length < 50);
+  }), [run]);
+  useEffect(() => void load(), [load]);
+  return (
+    <>
+      <p>{t('admin.l_text')}</p>
+      <Problem text={task.error} />
+      <ul className="plain-list log">
+        {list.map((e) => (
+          <li key={e.id}>
+            <span className="quiet small"><time dateTime={e.at}>{dateTime(e.at)}</time> {short(e.actor)}</span><br />
+            {/* The names of actions are the same as in the admin tool. */}
+            <code>{e.action}</code> {e.target} {!!e.detail && JSON.stringify(e.detail) !== '{}' && <span className="quiet small">{JSON.stringify(e.detail)}</span>}
+          </li>
+        ))}
+      </ul>
+      {!end && list.length > 0 && <button onClick={() => void load(list.at(-1)?.id)}>{t('admin.l_older')}</button>}
+    </>
+  );
+}

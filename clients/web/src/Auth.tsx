@@ -3,6 +3,7 @@ import { errorText, language, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
 import { base, core, deviceName, get, set, signedIn } from './relay';
 import type { SecretKind, ServerInfo } from './types';
+import { useSecret } from './Secret';
 import { Check, Copy, Field, Form, Problem, useTask } from './ui';
 
 function inviteFromLink(): string {
@@ -46,41 +47,105 @@ export function Auth() {
   );
 }
 
+interface PasswordStore { PasswordCredential?: new (d: { id: string; password: string; name?: string }) => Credential }
+const store = (window as unknown as PasswordStore).PasswordCredential;
+type Way = 'password' | 'recovery_code' | 'key_file' | 'mail';
+
 function SignIn({ server }: { server: ServerInfo }) {
-  const [kind, setKind] = useState<SecretKind>('password');
+  const [way, setWay] = useState<Way>('password');
+  const [help, setHelp] = useState(false);
   const [name, setName] = useState('');
-  const [value, setValue] = useState('');
   const [totp, setTotp] = useState<string>();
+  const [keep, setKeep] = useState(false);
   const task = useTask();
-  const login = async (kind: SecretKind, secret: string | Uint8Array) => {
+  const secret = useSecret(way === 'mail' ? 'password' : way);
+  const login = async (user: string, kind: SecretKind, value: string | Uint8Array) => {
     try {
-      await core.login(base(), name, kind, secret, totp, deviceName());
+      await core.login(base(), user, kind, value, totp, deviceName());
+    } catch (e) {
+      if ((e as { code?: string }).code === 'totp_required' && totp === undefined) { setTotp(''); return; }
+      throw e;
+    }
+    // The browser keeps it in its own password store, and asks before it does. This page never writes it down.
+    if (keep && kind === 'password' && store && typeof value === 'string') await navigator.credentials.store(new store({ id: user, password: value })).catch(() => {});
+    await signedIn();
+  };
+  const submit = async () => { const p = await secret.read(); await login(p.user ?? name, p.kind, p.value); };
+  const withPasskey = () => void task.run(async () => {
+    const m = (await core.sign_in_methods(base(), name)).filter((x) => x.kind === 'passkey');
+    if (!m.length) throw { code: 'no_such_method' };
+    await login(name, 'passkey', await passkey.use(m));
+  });
+  const change = (w: Way) => { setWay(w); setHelp(w === 'mail'); secret.clear(); task.setError(undefined); };
+  const other = (w: Way, label: string) => way !== w && <li><button className="link" onClick={() => change(w)}>{label}</button></li>;
+  if (way === 'mail') return <NewStart server={server} name={name} setName={setName} onBack={() => change('password')} />;
+  return (
+    <>
+      <h1>{t('auth.sign_in_title', { server: server.display_name })}</h1>
+      <Form task={task} onSubmit={submit} submit={t('auth.sign_in')} working={t('auth.deriving')}
+        extra={way === 'password' && passkey.supported() && <button type="button" aria-disabled={task.busy} onClick={() => { if (name && !task.busy) withPasskey(); }}>{t('auth.use_passkey')}</button>}>
+        {/* A key file knows whose it is. */}
+        {way !== 'key_file' && <Field label={t('auth.username')} name="username" value={name} onChange={setName} autoComplete="username webauthn" required focus />}
+        {secret.field}
+        {way === 'password' && store && <Check label={t('auth.remember_password')} hint={t('auth.remember_password_hint')} checked={keep} onChange={setKeep} />}
+        {totp !== undefined && <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={totp} onChange={setTotp} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required focus />}
+      </Form>
+      <p><button className="link" aria-expanded={help} onClick={() => setHelp(!help)}>{t('auth.forgot')}</button></p>
+      {help && (
+        <section className="ways">
+          <p>{t('auth.ways_text')}</p>
+          <ul>
+            <li>{t('auth.way_device')}</li>
+            {other('password', t('auth.use_password'))}
+            {other('recovery_code', t('auth.use_code'))}
+            {other('key_file', t('auth.use_key_file'))}
+            {server.email_reset && other('mail', t('auth.use_mail'))}
+          </ul>
+          <p className="hint">{t('auth.lost_all')}</p>
+        </section>
+      )}
+    </>
+  );
+}
+
+/** Everything is lost except the e-mail address: the account goes on with new keys. */
+function NewStart({ server, name, setName, onBack }: { server: ServerInfo; name: string; setName: (v: string) => void; onBack: () => void }) {
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState<string>();
+  const [org, setOrg] = useState(false);
+  const task = useTask();
+  const go = async () => {
+    try {
+      const recovery = await core.reset_account(base(), name, code.trim(), totp, password, deviceName(), org);
+      set({ code: recovery });
     } catch (e) {
       if ((e as { code?: string }).code === 'totp_required' && totp === undefined) { setTotp(''); return; }
       throw e;
     }
     await signedIn();
   };
-  const withPasskey = () => void task.run(async () => {
-    const m = (await core.sign_in_methods(base(), name)).filter((x) => x.kind === 'passkey');
-    if (!m.length) throw { code: 'no_such_method' };
-    await login('passkey', await passkey.use(m));
-  });
-  const change = (k: SecretKind) => { setKind(k); setValue(''); task.setError(undefined); };
   return (
     <>
-      <h1>{t('auth.sign_in_title', { server: server.display_name })}</h1>
-      <Form task={task} onSubmit={() => login(kind, value)} submit={t('auth.sign_in')} working={t('auth.deriving')}
-        extra={passkey.supported() && <button type="button" aria-disabled={task.busy} onClick={() => { if (name && !task.busy) withPasskey(); }}>{t('auth.use_passkey')}</button>}>
-        <Field label={t('auth.username')} name="username" value={name} onChange={setName} autoComplete="username webauthn" required focus />
-        {kind === 'password'
-          ? <Field key="p" label={t('auth.password')} type="password" name="password" value={value} onChange={setValue} autoComplete="current-password" required />
-          : <Field key="c" label={t('auth.code')} hint={t('auth.code_hint')} value={value} onChange={setValue} mono required focus />}
-        {totp !== undefined && <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={totp} onChange={setTotp} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required focus />}
-      </Form>
-      {kind === 'password'
-        ? <p>{t('auth.forgot')} <button className="link" onClick={() => change('recovery_code')}>{t('auth.use_code')}</button></p>
-        : <><p className="hint">{t('auth.lost_all')}</p><p><button className="link" onClick={() => change('password')}>{t('auth.use_password')}</button></p></>}
+      <h1>{t('auth.mail_title')}</h1>
+      {!sent && (
+        <Form key="ask" task={task} submit={t('auth.mail_send')} onSubmit={async () => { await core.request_password_code(base(), name); setSent(true); }}>
+          <p>{t('auth.mail_text')}</p>
+          <p className="warning">{t('auth.mail_warn')}</p>
+          <Field label={t('auth.username')} name="username" value={name} onChange={setName} autoComplete="username" required focus />
+        </Form>
+      )}
+      {sent && (
+        <Form key="new" task={task} submit={t('auth.mail_go')} working={t('auth.deriving')} onSubmit={go}>
+          <p role="status">{t('auth.mail_sent')}</p>
+          <Field label={t('auth.mail_code')} value={code} onChange={setCode} autoComplete="one-time-code" mono required focus />
+          <Field label={t('set.new_password')} hint={t('auth.password_hint')} type="password" name="password" value={password} onChange={setPassword} autoComplete="new-password" required minLength={12} />
+          {totp !== undefined && <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={totp} onChange={setTotp} inputMode="numeric" pattern="[0-9 ]{6,7}" required focus />}
+          {server.org_recovery && <Check label={t('auth.org_recovery')} hint={t('auth.org_recovery_hint', { threshold: server.org_recovery.threshold })} checked={org} onChange={setOrg} />}
+        </Form>
+      )}
+      <p><button className="link" onClick={onBack}>{t('auth.use_password')}</button></p>
     </>
   );
 }
@@ -101,6 +166,7 @@ function SignUp({ server, invite: given }: { server: ServerInfo; invite: string 
     <>
       <h1>{t('auth.register_title', { server: server.display_name })}</h1>
       <Form task={task} onSubmit={go} submit={t('auth.register')} working={t('auth.deriving')}>
+        {server.starts_as_newcomer && !invite && <p>{t('auth.newcomer')}</p>}
         {!server.open_registration && <Field label={t('auth.invite')} hint={t('auth.invite_hint')} value={invite} onChange={setInvite} required mono />}
         <Field label={t('auth.display_name')} name="name" value={display} onChange={setDisplay} autoComplete="name" required focus />
         <Field label={t('auth.username')} hint={t('auth.username_hint')} name="username" value={name} onChange={(v) => setName(v.toLowerCase())} autoComplete="username" required />

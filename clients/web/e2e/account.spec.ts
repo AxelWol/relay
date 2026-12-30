@@ -57,6 +57,7 @@ test('second factor, wrong password and recovery code', async ({ browser }) => {
   await page.getByLabel('Password', { exact: true }).fill('falsches passwort hier');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'not correct' })).toBeVisible();
+  await page.getByRole('button', { name: 'Forgot your password?' }).click();
   await page.getByRole('button', { name: 'Use recovery code' }).click();
   await page.getByLabel('Recovery code').fill(anna.code);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

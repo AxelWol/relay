@@ -1,9 +1,9 @@
 //! Signing in, registering, recovery code.
 
-use crate::{dom, platform, store::*, texts::{LANG, Lang, t, tv}, ui::*};
+use crate::{dom, platform, secret::*, store::*, texts::{LANG, Lang, t, tv}, ui::*};
 use dioxus::prelude::*;
-use relay_client::{Client, Login, Register, Secret, client};
-use relay_proto::ServerInfo;
+use relay_client::{Client, Login, Register, Reset, Secret, client};
+use relay_proto::{CredentialKind, ServerInfo};
 
 /// `chat.example.org` as people type it. Without encryption only the own computer is accepted.
 fn base(text: &str) -> String {
@@ -16,13 +16,13 @@ pub fn Auth() -> Element {
     let invite = use_signal(platform::invite);
     let mut new = use_signal(|| !invite.peek().is_empty());
     let address = use_signal(|| platform::server().or_else(|| platform::setting("server")).unwrap_or_default());
+    let keep = use_signal(|| platform::setting("server").is_none_or(|s| !s.is_empty()));
     let mut server = use_signal(|| None::<ServerInfo>);
     let task = use_task();
     let connect = move || {
         let at = base(&address.peek());
         task.run(async move {
             server.set(Some(client::server_info(&at).await?));
-            platform::set_setting("server", &at);
             Ok(())
         });
     };
@@ -39,7 +39,7 @@ pub fn Auth() -> Element {
             div { class: "sheet",
                 match &s {
                     Some(s) => rsx! {
-                        if new() { SignUp { server: s.clone(), base: base(&address()), given: invite() } } else { SignIn { server: s.clone(), base: base(&address()) } }
+                        if new() { SignUp { server: s.clone(), base: base(&address()), given: invite(), keep } } else { SignIn { server: s.clone(), base: base(&address()), keep } }
                         p {
                             {if new() { t("auth.have_account") } else { t("auth.no_account") }} " "
                             button { class: "link", onclick: move |_| new.toggle(), {if new() { t("auth.sign_in") } else { t("auth.register") }} }
@@ -70,53 +70,143 @@ pub fn set_language(l: Lang) {
 }
 pub fn apply_look() { dom::relay_look(LANG.peek().code(), &platform::setting("theme").unwrap_or_else(|| "auto".into())); }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Way { Secret(CredentialKind), Mail }
+
+/// Keeps for the next time what the person chose to keep.
+async fn remember(base: &str, user: &str, yes: bool, password: Option<&str>) {
+    if !platform::WEB {
+        platform::set_setting("server", if yes { base } else { "" });
+        platform::set_setting("user", if yes { user } else { "" });
+        platform::set_setting("keep_password", if yes && password.is_some() { "yes" } else { "" });
+    }
+    platform::remember_password(base, user, password.filter(|_| yes)).await;
+}
+
 #[component]
-fn SignIn(server: ServerInfo, base: String) -> Element {
-    let mut code = use_signal(|| false);
-    let name = use_signal(String::new);
-    let mut value = use_signal(String::new);
+fn SignIn(server: ServerInfo, base: String, keep: Signal<bool>) -> Element {
+    const PASSWORD: Way = Way::Secret(CredentialKind::Password);
+    let mut way = use_signal(|| PASSWORD);
+    let mut help = use_signal(|| false);
+    let name = use_signal(|| platform::setting("user").unwrap_or_default());
+    let known = use_hook(|| !name.peek().is_empty());
+    let mut keep_password = use_signal(|| platform::setting("keep_password").is_some_and(|v| !v.is_empty()));
     let totp = use_signal(String::new);
     let mut ask_totp = use_signal(|| false);
     let mut task = use_task();
-    let login = move |()| {
-        let base = base.clone();
-        task.run(async move {
-            let v = value.peek().clone();
-            let l = Login {
-                username: val(name), secret: if *code.peek() { Secret::RecoveryCode(v) } else { Secret::Password(v) },
-                totp: ask_totp.peek().then(|| totp.peek().clone()), device_name: platform::device_name(), cookie: platform::WEB,
-            };
-            match Client::login(&base, platform::storage().await?, l).await {
-                Ok(c) => signed_in(c).await,
-                Err(e) if e.code() == "totp_required" && !*ask_totp.peek() => ask_totp.set(true),
-                Err(e) => return Err(e),
-            }
-            Ok(())
+    let input = use_secret(CredentialKind::Password);
+    let base = use_signal(|| base);
+    use_hook(move || if *keep_password.peek() {
+        go(async move {
+            let found = platform::password(&val(base), &val(name)).await;
+            let mut text = input.text;
+            if let (Some(p), Ok(true)) = (found, text.try_peek().map(|t| t.is_empty())) { text.set(p); }
         });
+    });
+    let login = move |()| task.run(async move {
+        let base = val(base);
+        let (secret, user) = input.read().await?;
+        let username = user.map_or_else(|| val(name), |u| u.name().to_owned());
+        let password = match &secret { Secret::Password(p) => Some(p.clone()), _ => None };
+        let l = Login { username: username.clone(), secret, totp: ask_totp.peek().then(|| totp.peek().clone()), device_name: platform::device_name(), cookie: platform::WEB };
+        match Client::login(&base, platform::storage().await?, l).await {
+            Ok(c) => {
+                // Who signs in another way does not change what was kept.
+                if password.is_some() { remember(&base, &username, val(keep), password.as_deref().filter(|_| val(keep_password))).await; }
+                signed_in(c).await;
+            }
+            Err(e) if e.code() == "totp_required" && !*ask_totp.peek() => ask_totp.set(true),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    });
+    let mut change = move |w: Way| {
+        way.set(w);
+        help.set(w == Way::Mail);
+        input.ask_for(if let Way::Secret(k) = w { k } else { CredentialKind::Password });
+        task.error.set(None);
     };
-    let mut change = move |c: bool| { code.set(c); value.set(String::new()); task.error.set(None); };
+    if way() == Way::Mail { return rsx! { NewStart { server, base: base(), name, onback: move |()| change(PASSWORD) } } }
+    let mut others = vec![(PASSWORD, "auth.use_password"), (Way::Secret(CredentialKind::RecoveryCode), "auth.use_code"), (Way::Secret(CredentialKind::KeyFile), "auth.use_key_file")];
+    if server.email_reset { others.push((Way::Mail, "auth.use_mail")) }
+    others.retain(|o| o.0 != way());
+    let password = way() == PASSWORD;
     rsx! {
         h1 { {tv("auth.sign_in_title", &[("server", &server.display_name)])} }
         Form { task, onsubmit: login, submit: t("auth.sign_in"), working: t("auth.deriving"),
-            Field { label: t("auth.username"), name: "username", value: name, autocomplete: "username", required: true, focus: true }
-            if code() {
-                Field { label: t("auth.code"), hint: t("auth.code_hint"), value, mono: true, required: true, focus: true }
-            } else {
-                Field { label: t("auth.password"), kind: "password", name: "password", value, autocomplete: "current-password", required: true }
+            // A key file knows whose it is.
+            if way() != Way::Secret(CredentialKind::KeyFile) { Field { label: t("auth.username"), name: "username", value: name, autocomplete: "username", required: true, focus: !known } }
+            SecretField { input, focus: known }
+            if password {
+                if !platform::WEB { Check { label: t("auth.remember_server"), hint: t("auth.remember_server_hint"), checked: keep(), onchange: move |v| keep.set(v) } }
+                if (keep() || platform::WEB) && platform::can_remember_password() { Check { label: t("auth.remember_password"), hint: t("auth.remember_password_hint"), checked: keep_password(), onchange: move |v| keep_password.set(v) } }
             }
             if ask_totp() { Field { label: t("auth.totp"), hint: t("auth.totp_hint"), value: totp, inputmode: "numeric", autocomplete: "one-time-code", required: true, focus: true } }
         }
-        if code() {
-            p { class: "hint", {t("auth.lost_all")} }
-            p { button { class: "link", onclick: move |_| change(false), {t("auth.use_password")} } }
-        } else {
-            p { {t("auth.forgot")} " " button { class: "link", onclick: move |_| change(true), {t("auth.use_code")} } }
+        p { button { class: "link", aria_expanded: "{help}", onclick: move |_| help.toggle(), {t("auth.forgot")} } }
+        if help() {
+            section { class: "ways",
+                p { {t("auth.ways_text")} }
+                ul {
+                    li { {t("auth.way_device")} }
+                    for (w, label) in others { li { key: "{label}", button { class: "link", onclick: move |_| change(w), {t(label)} } } }
+                }
+                p { class: "hint", {t("auth.lost_all")} }
+            }
         }
     }
 }
 
+/// Everything is lost except the e-mail address: the account goes on with new keys.
 #[component]
-fn SignUp(server: ServerInfo, base: String, given: String) -> Element {
+fn NewStart(server: ServerInfo, base: String, name: Signal<String>, onback: EventHandler<()>) -> Element {
+    let mut sent = use_signal(|| false);
+    let code = use_signal(String::new);
+    let password = use_signal(String::new);
+    let totp = use_signal(String::new);
+    let mut ask_totp = use_signal(|| false);
+    let mut org = use_signal(|| false);
+    let ask = use_task();
+    let task = use_task();
+    let base = use_signal(|| base);
+    let start = move |()| task.run(async move {
+        let r = Client::reset_account(&val(base), platform::storage().await?, Reset {
+            username: val(name), code: code.peek().trim().to_owned(), totp: ask_totp.peek().then(|| totp.peek().clone()), password: val(password),
+            device_name: platform::device_name(), allow_org_recovery: val(org), cookie: platform::WEB,
+        }).await;
+        match r {
+            Ok(r) => {
+                *CODE.write() = Some(r.recovery_code);
+                signed_in(r.client).await;
+            }
+            Err(e) if e.code() == "totp_required" && !*ask_totp.peek() => ask_totp.set(true),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    });
+    rsx! {
+        h1 { {t("auth.mail_title")} }
+        if sent() {
+            Form { task, submit: t("auth.mail_go"), working: t("auth.deriving"), onsubmit: start,
+                p { role: "status", {t("auth.mail_sent")} }
+                Field { label: t("auth.mail_code"), value: code, autocomplete: "one-time-code", mono: true, required: true, focus: true }
+                Field { label: t("set.new_password"), hint: t("auth.password_hint"), kind: "password", name: "password", value: password, autocomplete: "new-password", required: true, minlength: 12 }
+                if ask_totp() { Field { label: t("auth.totp"), hint: t("auth.totp_hint"), value: totp, inputmode: "numeric", autocomplete: "one-time-code", required: true, focus: true } }
+                if let Some(o) = &server.org_recovery { Check { label: t("auth.org_recovery"), hint: tv("auth.org_recovery_hint", &[("threshold", &o.threshold)]), checked: org(), onchange: move |v| org.set(v) } }
+            }
+        } else {
+            Form { task: ask, submit: t("auth.mail_send"), onsubmit: move |()| ask.run(async move { client::request_password_code(&val(base), &val(name)).await?; sent.set(true); Ok(()) }),
+                p { {t("auth.mail_text")} }
+                p { class: "warning", {t("auth.mail_warn")} }
+                Field { label: t("auth.username"), name: "username", value: name, autocomplete: "username", required: true, focus: true }
+            }
+        }
+        p { button { class: "link", onclick: move |_| onback.call(()), {t("auth.use_password")} } }
+    }
+}
+
+#[component]
+fn SignUp(server: ServerInfo, base: String, given: String, keep: Signal<bool>) -> Element {
     let display = use_signal(String::new);
     let name = use_signal(String::new);
     let password = use_signal(String::new);
@@ -132,6 +222,7 @@ fn SignUp(server: ServerInfo, base: String, given: String) -> Element {
                 device_name: platform::device_name(), allow_org_recovery: val(org), cookie: platform::WEB,
             }).await?;
             *CODE.write() = Some(r.recovery_code);
+            if !platform::WEB { remember(&base, &val(name), val(keep), None).await; }
             signed_in(r.client).await;
             Ok(())
         });
@@ -139,6 +230,7 @@ fn SignUp(server: ServerInfo, base: String, given: String) -> Element {
     rsx! {
         h1 { {tv("auth.register_title", &[("server", &server.display_name)])} }
         Form { task, onsubmit: go, submit: t("auth.register"), working: t("auth.deriving"),
+            if server.starts_as_newcomer && invite.read().is_empty() { p { {t("auth.newcomer")} } }
             if !server.open_registration { Field { label: t("auth.invite"), hint: t("auth.invite_hint"), value: invite, required: true, mono: true } }
             Field { label: t("auth.display_name"), name: "name", value: display, autocomplete: "name", required: true, focus: true }
             Field { label: t("auth.username"), hint: t("auth.username_hint"), name: "username", value: name, autocomplete: "username", required: true, lower: true }
@@ -146,6 +238,7 @@ fn SignUp(server: ServerInfo, base: String, given: String) -> Element {
             if let Some(o) = &server.org_recovery {
                 Check { label: t("auth.org_recovery"), hint: tv("auth.org_recovery_hint", &[("threshold", &o.threshold)]), checked: org(), onchange: move |v| org.set(v) }
             }
+            if !platform::WEB { Check { label: t("auth.remember_server"), hint: t("auth.remember_server_hint"), checked: keep(), onchange: move |v| keep.set(v) } }
         }
     }
 }

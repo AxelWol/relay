@@ -15,7 +15,7 @@ export function announce(text: string) {
 export function Field(p: {
   label: string; hint?: string; value: string; onChange: (v: string) => void; type?: string; autoComplete?: string; required?: boolean; optional?: boolean;
   /** Move the focus here when the field appears: only in dialogs and after a step the person took. */
-  focus?: boolean; inputMode?: 'numeric' | 'url'; minLength?: number; pattern?: string; mono?: boolean; name?: string;
+  focus?: boolean; max?: number; min?: number; inputMode?: 'numeric' | 'url'; minLength?: number; pattern?: string; mono?: boolean; name?: string;
 }) {
   const id = useId();
   const [show, setShow] = useState(false);
@@ -28,9 +28,19 @@ export function Field(p: {
       <label htmlFor={id}>{p.label}{p.optional && <span className="quiet"> ({t('common.optional')})</span>}</label>
       {p.hint && <p className="hint" id={`${id}h`}>{p.hint}</p>}
       <input ref={ref} id={id} name={p.name} className={p.mono ? 'mono' : undefined} type={secret && show ? 'text' : p.type ?? 'text'} value={p.value} onChange={(e) => p.onChange(e.target.value)}
-        aria-describedby={p.hint ? `${id}h` : undefined} autoComplete={p.autoComplete ?? 'off'} required={p.required} inputMode={p.inputMode} minLength={p.minLength} pattern={p.pattern}
+        aria-describedby={p.hint ? `${id}h` : undefined} autoComplete={p.autoComplete ?? 'off'} required={p.required} inputMode={p.inputMode} minLength={p.minLength} pattern={p.pattern} min={p.min} max={p.max}
         autoCapitalize="none" spellCheck={false} />
       {secret && <Check label={t('auth.show_password')} checked={show} onChange={setShow} />}
+    </div>
+  );
+}
+export function FileField(p: { label: string; hint?: string; accept?: string; onChange: (f: File | undefined) => void }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{p.label}</label>
+      {p.hint && <p className="hint" id={`${id}h`}>{p.hint}</p>}
+      <input id={id} type="file" accept={p.accept} required onChange={(e) => p.onChange(e.target.files?.[0])} aria-describedby={p.hint ? `${id}h` : undefined} />
     </div>
   );
 }
@@ -92,6 +102,26 @@ export function useTask() {
 }
 export type Task = ReturnType<typeof useTask>;
 
+/**
+ * Choices that are saved at once. Shows what was chosen without waiting, saves one after the other,
+ * so that a quick second choice does not undo the first, and goes back if saving failed. Until
+ * somebody chooses, `given` counts, also if it comes a moment later.
+ */
+export function useChoices<T extends object>(given: T, save: (v: T) => Promise<unknown>) {
+  const [chosen, setChosen] = useState<T>();
+  const queue = useRef(Promise.resolve());
+  const task = useTask();
+  const now = chosen ?? given;
+  const change = (c: Partial<T>) => {
+    const next = { ...now, ...c };
+    setChosen(next);
+    const before = queue.current;
+    const work = async () => { await before; if (!await task.run(() => save(next))) setChosen(undefined); };
+    queue.current = work();
+  };
+  return { now, change, error: task.error };
+}
+
 export const Problem = ({ text }: { text?: string | undefined }) => <div role="alert">{text && <p className="problem">{text}</p>}</div>;
 
 export function Form(p: { task: Task; onSubmit: () => Promise<unknown>; children: ReactNode; submit: string; danger?: boolean; extra?: ReactNode; working?: string }) {
@@ -129,6 +159,16 @@ export function Dialog(p: { title: string; onClose: () => void; children: ReactN
       {p.children}
     </dialog>
   );
+}
+
+/** Gives the person a file made on this device. */
+export function saveText(name: string, text: string, type = 'application/json') {
+  const u = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = u;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 60_000);
 }
 
 type Ask = (question: string, action: string) => Promise<boolean>;

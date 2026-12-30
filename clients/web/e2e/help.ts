@@ -1,4 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright';
+import { readdirSync, readFileSync } from 'node:fs';
 import { type Browser, type BrowserContext, expect, type Page, test as base } from '@playwright/test';
 
 const windows: BrowserContext[] = [];
@@ -21,9 +22,9 @@ export function strict(page: Page) {
   page.on('pageerror', (e) => problems.push(String(e)));
   return () => expect(problems).toEqual([]);
 }
-export async function register(page: Page, user: string, name: string): Promise<string> {
-  await page.goto(START);
-  await page.getByRole('button', { name: 'Create account' }).click();
+export async function register(page: Page, user: string, name: string, invite?: string): Promise<string> {
+  await page.goto(START + (invite ? `#invite=${invite}` : ''));
+  if (!invite) await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByLabel('Your name').fill(name);
   await page.getByLabel('User name').fill(user);
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -34,14 +35,28 @@ export async function register(page: Page, user: string, name: string): Promise<
   await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
   return code;
 }
-export async function person(browser: Browser, name: string) {
+export async function person(browser: Browser, name: string, invite?: string) {
   const context = await browser.newContext();
   windows.push(context);
   const page = await context.newPage();
   const check = strict(page);
   const user = unique(name.toLowerCase());
-  const code = await register(page, user, name);
+  const code = await register(page, user, name, invite);
   return { page, context, user, code, check };
+}
+/** The folder of the throw-away server. Missing when the tests run against another server. */
+export const DEV = process.env['RELAY_DEV_DIR'];
+export const administrator = (browser: Browser) => person(browser, 'Ada', readFileSync(`${DEV}/invite`, 'utf8'));
+/** The code in the newest e-mail to this address, after `before` earlier ones. */
+export async function mailCode(address: string, before = 0): Promise<string> {
+  const letters = () => readdirSync(DEV ?? '').filter((f) => f.endsWith('.txt')).toSorted((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
+    .map((f) => readFileSync(`${DEV}/${f}`, 'utf8')).filter((l) => l.includes(`<${address}>`));
+  await expect.poll(() => letters().length).toBeGreaterThan(before);
+  return /^\s*(\w{5}-\w{5})\s*$/m.exec(letters().at(-1) ?? '')?.[1] ?? '';
+}
+export async function settings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Settings' });
 }
 export async function write(page: Page, text: string, shown = text) {
   await page.getByRole('textbox', { name: /^Message to/ }).fill(text);

@@ -1,7 +1,7 @@
 // Connects the interface with the worker and holds what is on screen.
 import { useSyncExternalStore } from 'react';
 import { errorText } from './i18n';
-import type { Attachment, Content, Device, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
+import type { Attachment, Content, Device, EarlierKeys, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
 import type { RelayClient } from './wasm/relay.js';
 import type { Failure, Reply, Request } from './worker';
 // oxlint-disable-next-line import/default
@@ -13,11 +13,17 @@ interface Calls {
   register(base: string, username: string, name: string, password: string, invite: string | undefined, device: string, org: boolean): string;
   server_info(base: string): ServerInfo;
   sign_in_methods(base: string, username: string): Method[];
+  reset_account(base: string, username: string, code: string, totp: string | undefined, password: string, device: string, org: boolean): string;
+  /** `[user name, secret]` */
+  read_key_file(text: string, passphrase: string | undefined): [string, Uint8Array];
+  request_password_code(base: string, username: string): void;
+  notices(reading: string | undefined): Notice[];
+  earlier_keys(): EarlierKeys[];
   snapshot(): Snapshot;
   timeline(channel: string): Timeline;
   send(channel: string, c: Content): string;
   create_channel(c: NewChannel): string;
-  update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null }>): void;
+  update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null; newcomers: boolean }>): void;
   upload(channel: string, name: string, mime: string, alt: string | undefined, data: Uint8Array): Attachment;
   download(channel: string, a: Attachment): Uint8Array;
   search(q: string): SearchResult[];
@@ -25,7 +31,7 @@ interface Calls {
   devices(): Device[];
 }
 type Rest = 'poll' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
-  | 'change_password' | 'new_recovery_code' | 'add_passkey' | 'disable_totp' | 'allow_org_recovery' | 'remove_device' | 'logout' | 'erase_account' | 'api';
+  | 'change_password' | 'change_password_by_mail' | 'set_mail_address' | 'new_key_file' | 'proof' | 'open_earlier_keys' | 'add_members' | 'readmit' | 'new_recovery_code' | 'add_passkey' | 'disable_totp' | 'allow_org_recovery' | 'remove_device' | 'logout' | 'erase_account' | 'api';
 type Async<F> = F extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never;
 export type Core = { [K in keyof Calls]: Async<Calls[K]> } & { [K in Rest]: Async<RelayClient[K]> };
 
@@ -89,7 +95,7 @@ function startWorker() {
   worker.addEventListener('message', (m: MessageEvent<Reply>) => {
     const r = m.data;
     if ('event' in r) {
-      if (r.event === 'changed') void refresh();
+      if (r.event === 'changed') refresh().catch((e: Failure) => { if (e.code !== 'unauthorized') throw e; }); // signed out meanwhile
       else if (r.event === 'online') set({ online: r.online });
       else signedOut();
       return;

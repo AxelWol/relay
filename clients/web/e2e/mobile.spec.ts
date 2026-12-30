@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { a11y, register, unique, write, test } from './help';
+import { a11y, administrator, DEV, register, unique, write, test } from './help';
 
 test('phone: one column, back button, nothing wider than the screen', async ({ page }) => {
   await register(page, unique('kim'), 'Kim');
@@ -22,4 +22,21 @@ test('phone: one column, back button, nothing wider than the screen', async ({ p
   await page.getByRole('button', { name: /Unterwegs/ }).click();
   await fits();
   await expect(page.getByRole('textbox', { name: /^Message to/ })).toBeVisible();
+});
+
+test('phone: every area of the administration fits', async ({ browser }) => {
+  test.skip(!DEV, 'needs the throw-away server');
+  const { page } = await administrator(browser);
+  await page.getByRole('button', { name: 'Administration' }).click();
+  const admin = page.getByRole('dialog', { name: 'Administration' });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const area of await admin.getByRole('navigation').getByRole('button').all()) {
+      await area.click();
+      await page.waitForTimeout(400);
+      // Neither the page nor the dialog may need scrolling to the side.
+      expect(await admin.evaluate((d) => Math.max(d.scrollWidth - d.clientWidth, document.documentElement.scrollWidth - innerWidth)), `${await area.textContent()} at ${width}`).toBeLessThanOrEqual(0);
+    }
+  }
+  if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/phone-admin.png` });
 });

@@ -22,6 +22,24 @@ pub static CODE: GlobalSignal<Option<String>> = Signal::global(|| None);
 pub static ME: GlobalSignal<Option<Value>> = Signal::global(|| None);
 /// Read out by screen readers.
 pub static LIVE: GlobalSignal<Vec<(u64, String)>> = Signal::global(Vec::new);
+/// Where the reader was when they opened the conversation. What came later stays marked while they are here.
+pub static MARK: GlobalSignal<Option<Mark>> = Signal::global(|| None);
+/// Marked are the messages after `from`, up to `to`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Mark { pub channel: ChannelId, pub from: i64, pub to: Option<i64>, read: i64 }
+impl Mark {
+    pub fn new(channel: ChannelId, from: i64) -> Self { Self { channel, from, to: None, read: from } }
+    pub fn has(&self, seq: i64) -> bool { seq > self.from && self.to.is_none_or(|to| seq <= to) }
+    /// The mark after a look at the newest message. `caught`: the reader is at the end and the window
+    /// is visible. What arrives before their eyes is not new to them. What arrives while they are
+    /// away or read further up is.
+    pub fn look(self, last: i64, caught: bool) -> Self {
+        if caught { return Self { to: self.to.or(Some(last)), read: last, ..self } }
+        if self.to.is_some() && last > self.read { Self::new(self.channel, self.read) } else { self }
+    }
+}
+/// `focus`, `visible` or `hidden`: whether somebody looks at the window.
+pub static WINDOW: GlobalSignal<String> = Signal::global(|| "focus".into());
 static CLIENT: GlobalSignal<Option<Arc<Client>>> = Signal::global(|| None);
 
 /// A message on its way. It stays with its error if it could not be sent.
@@ -48,6 +66,8 @@ pub fn go(f: impl Future<Output = ()> + 'static) { dioxus::core::spawn_forever(f
 pub fn client() -> Result<Arc<Client>> {
     CLIENT.peek().clone().ok_or(Error::Invalid("unauthorized", "not signed in"))
 }
+/// The address of the server, for links.
+pub fn base() -> String { client().map(|c| c.address().to_owned()).unwrap_or_default() }
 pub fn me() -> Option<UserAddr> { SNAPSHOT.read().as_ref().map(|s| s.me.user.clone()) }
 pub fn channel(id: ChannelId) -> Option<ChannelView> { SNAPSHOT.read().as_ref()?.channels.iter().find(|c| c.id == id).cloned() }
 pub fn announce(text: String) {
@@ -96,6 +116,7 @@ pub fn signed_out() {
     *CURRENT.write() = None;
     *ME.write() = None;
     *CODE.write() = None;
+    *MARK.write() = None;
     PENDING.write().clear();
 }
 
@@ -109,6 +130,8 @@ async fn follow(c: Arc<Client>) {
                 pause = 1000;
                 if !*ONLINE.peek() { *ONLINE.write() = true; }
                 if changed && same(&c) { refresh().await; }
+                // Also without news: what waits for its hour or day may be due.
+                notices().await;
             }
             Err(_) if !same(&c) => return,
             Err(e) if e.code() == "unauthorized" => {
@@ -135,9 +158,31 @@ pub async fn refresh() {
     if client().is_err() { return }
     if SNAPSHOT.peek().as_ref() != Some(&s) { *SNAPSHOT.write() = Some(s); }
     if *CURRENT.peek() == current || current.is_none() {
+        let before = MARK.peek().as_ref().map(|m| m.channel);
+        if before != current {
+            let mark = SNAPSHOT.peek().iter().flat_map(|s| &s.channels).find(|c| Some(c.id) == current).map(|c| Mark::new(c.id, c.read_seq));
+            *MARK.write() = mark;
+        }
         if *CURRENT.peek() != current { *CURRENT.write() = current; }
         if *TIMELINE.peek() != t { *TIMELINE.write() = t; }
     }
+}
+/// Notices of the operating system: where there is something new and how much, never the text.
+async fn notices() {
+    let Ok(c) = client() else { return };
+    if !platform::may_notify() { return }
+    let reading = CURRENT.peek().filter(|_| *WINDOW.peek() == "focus");
+    for n in c.notices(reading).await { platform::notice(&n.title, &texts::tn("notice.count", n.count, &[]), n.channel); }
+}
+/// Somebody looks at the window, or stopped doing so.
+pub fn window_state(state: String) {
+    if state == "hidden" {
+        // Who comes back sees what arrived meanwhile.
+        let last = TIMELINE.peek().as_ref().and_then(|t| t.messages.last()).map(|m| m.seq);
+        let ch = *CURRENT.peek();
+        if let (Some(c), Some(seq)) = (ch, last) { *MARK.write() = Some(Mark::new(c, seq)); }
+    }
+    *WINDOW.write() = state;
 }
 pub async fn open(id: Option<ChannelId>) {
     *TIMELINE.write() = None;
@@ -201,15 +246,38 @@ pub fn address(text: &str, server: &str) -> Option<UserAddr> {
     let (name, server) = s.split_once(':').unwrap_or((s, server));
     UserAddr::new(name, server).ok()
 }
+fn addressed(text: &str) -> Vec<&str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '!' | '?' | '"')).map(|w| w.trim_end_matches(['.', ':', '-'])).filter(|w| w.starts_with('@')).collect()
+}
+/// Mentioned people in a channel that is so large that this device does not know everybody.
+pub async fn mentions_in(channel: ChannelId, text: &str, own: &str) -> Vec<UserAddr> {
+    let mut users: Vec<_> = addressed(text).into_iter().filter_map(|w| address(w, own)).map(|u| u.to_string()).collect();
+    users.sort();
+    users.dedup();
+    if users.is_empty() { return vec![] }
+    let list = relay_client::http::escape(&users[..users.len().min(50)].join(","));
+    let found = get::<relay_proto::Page<relay_proto::Member>>(&format!("/v1/channels/{channel}/members?limit=200&users={list}")).await;
+    found.map(|p| p.items.into_iter().map(|m| m.user).collect()).unwrap_or_default()
+}
 /// Members whose address is written in the text.
 pub fn mentions(text: &str, members: &[relay_proto::Member], own: &str) -> Vec<UserAddr> {
-    let words: Vec<_> = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '!' | '?' | '"')).map(|w| w.trim_end_matches(['.', ':', '-'])).filter(|w| w.starts_with('@')).collect();
+    let words = addressed(text);
     members.iter().map(|m| &m.user).filter(|u| words.iter().any(|w| *w == u.to_string() || (u.server() == own && w.strip_prefix('@') == Some(u.name())))).cloned().collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_what_was_not_seen_is_new() {
+        let fresh = |m: Mark, s: std::ops::RangeInclusive<i64>| s.filter(|s| m.has(*s)).collect::<Vec<_>>();
+        let m = Mark::new(ChannelId::new(), 5).look(8, false);
+        assert_eq!(fresh(m, 5..=8), [6, 7, 8]);
+        let m = m.look(8, true).look(9, true);
+        assert_eq!(fresh(m, 7..=9), [7, 8]);
+        let m = m.look(9, false).look(10, false).look(11, false);
+        assert_eq!(fresh(m, 8..=11), [10, 11]);
+    }
     #[test]
     fn addresses_and_mentions() {
         assert_eq!(address("kim", "a.org").unwrap().to_string(), "@kim:a.org");

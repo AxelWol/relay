@@ -1,6 +1,7 @@
 // The data that crates/relay-client hands to user interfaces (view.rs, relay-proto).
 
-export type ServerRole = 'guest' | 'bot' | 'member' | 'admin';
+export type ServerRole = 'guest' | 'newcomer' | 'bot' | 'member' | 'admin';
+export type Notify = 'off' | 'direct' | 'hourly' | 'daily' | 'weekly';
 export type Role = 'reader' | 'member' | 'admin';
 export type Level = 'open' | 'protected' | 'confidential';
 export type Visibility = 'private' | 'team' | 'public';
@@ -8,26 +9,37 @@ export type Visibility = 'private' | 'team' | 'public';
 export interface UserInfo { user: string; display_name: string; role: ServerRole; deactivated: boolean }
 export interface Member { user: string; display_name: string; role: Role; bot: boolean; guest: boolean }
 export interface TeamInfo { id: string; name: string; description: string; my_role: Role | null }
+export interface Page<T> { items: T[]; total: number }
+export interface GroupInfo { id: string; name: string; description: string; members: number }
+export interface GroupLink { group: string; name: string; role: Role; missing: string[]; members: number }
 export interface OrgRecovery { threshold: number; shares: number }
 export interface ServerInfo {
   server: string; display_name: string; crypto_profile: string; open_registration: boolean; max_upload_bytes: number;
   imprint_url: string | null; privacy_url: string | null; org_recovery: OrgRecovery | null;
+  starts_as_newcomer: boolean; email_notices: boolean; email_reset: boolean; teams_by_admins: boolean; channels_by_admins: boolean; retention_days: number | null;
 }
 export interface ChannelInfo {
   id: string; hub: string; team: string | null; kind: 'channel' | 'direct'; name: string; topic: string; visibility: Visibility; level: Level;
-  federated: boolean; retention_days: number | null; archived: boolean; members: Member[];
+  federated: boolean; retention_days: number | null; archived: boolean; newcomers: boolean;
+  /** In large open channels only a part; `member_count` tells how many there are. */
+  members: Member[]; member_count: number;
 }
-export interface Can { post: boolean; add: boolean; remove: boolean; settings: boolean; moderate: boolean }
+export interface Can { post: boolean; add: boolean; remove: boolean; settings: boolean; moderate: boolean; readmit: boolean }
 export interface ChannelView {
   id: string; title: string; info: ChannelInfo; my_role: Role | null; unread: number; mentions: number; typing: string[];
   waiting: boolean; can_read: string[]; can: Can; other_servers: string[];
+  /** Everything after this position is new. It moves on when somebody reads. */
+  read_seq: number; notify: { app: Notify | null; mail: Notify | null }; new_keys: string[];
 }
-export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[] }
+export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify }
+export interface DefaultNotify { app: Notify; mail: Notify }
+export interface Notice { channel: string; title: string; count: number }
 export interface Attachment { blob: string; server: string; name: string; mime: string; size: number; key?: string | null; alt?: string | null }
 export interface Reaction { emoji: string; users: string[]; mine: boolean }
 export interface Span { style: 'text' | 'bold' | 'italic' | 'code' | 'code_block' | 'link' | 'mention'; text: string }
 export type System =
-  | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string };
+  | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string }
+  | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string };
 export interface Message {
   id: string; seq: number; at: string; sender: string; sender_name: string; via: string | null; bot: boolean; mine: boolean; body: string; spans: Span[];
   edited: boolean; reply_to: string | null; mentions_me: boolean; attachments: Attachment[]; reactions: Reaction[];
@@ -38,12 +50,31 @@ export interface SearchResult { channel: string; channel_title: string; id: stri
 export interface Person { user: string; known: boolean; verified: boolean; safety_number: string | null }
 export interface Device { id: string; name: string; last_seen: string; current: boolean }
 export interface Me { user: UserInfo; totp: boolean; org_recovery: boolean }
-export interface Method { kind: 'password' | 'recovery_code' | 'passkey'; label: string; salt: string }
+export interface Method { kind: 'password' | 'recovery_code' | 'passkey' | 'key_file'; label: string; salt: string }
+export interface EarlierKeys { id: string; at: string; methods: Method[] }
+export interface MailSettings { address: string | null; waiting: boolean; language: string; notify: DefaultNotify }
 export type Content =
   | { type: 'text'; body: string; reply_to?: string; mentions?: string[]; attachments?: Attachment[] }
   | { type: 'edit'; target: string; body: string } | { type: 'reaction'; target: string; emoji: string; remove: boolean };
 export interface NewChannel {
-  kind: 'channel' | 'direct'; team: string | null; name: string; topic: string; visibility: Visibility; level: Level; federated: boolean; members: string[];
+  kind: 'channel' | 'direct'; team: string | null; name: string; topic: string; visibility: Visibility; level: Level; federated: boolean; members: string[]; newcomers?: boolean;
+}
+
+// ---- Administration ----
+export interface Settings {
+  display_name: string | null; registration: 'invite' | 'newcomer' | 'member' | null; newcomer_days: number | null; default_groups: string[];
+  teams_by_admins: boolean | null; channels_by_admins: boolean | null; retention_days: number | null; max_upload_mb: number | null; session_days: number | null;
+  imprint_url: string | null; privacy_url: string | null; email_notices: boolean | null; email_reset: boolean | null;
+}
+export interface Account extends UserInfo { created_at: string; last_seen: string | null; totp: boolean; groups: string[] }
+export interface TeamRow { id: string; name: string; description: string; members: number; channels: number }
+export interface ChannelRow {
+  id: string; hub: string; name: string; team: string | null; visibility: Visibility; level: Level; archived: boolean; newcomers: boolean; members: number; admins: number; events: number;
+}
+export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string; detail: unknown }
+export interface Overview {
+  version: string; newcomers: number; crypto_profile: string; mail: string | null; last_backup: { at: string; bytes: number } | null;
+  stats: { users: number; teams: number; channels: number; encrypted_channels: number; files: number; file_bytes: number; peers: number };
 }
 export type SecretKind = Method['kind'];
 
