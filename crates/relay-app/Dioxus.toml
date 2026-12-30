@@ -11,7 +11,7 @@ identifier = "org.relaychat.app"
 publisher = "Relay"
 short_description = "Secure chat for teams"
 category = "public.app-category.business"
-copyright = "AGPL-3.0-or-later"
+copyright = "MIT licence"
 
 # Android 10 is the first version with TLS 1.3 and with storage that needs no permissions.
 [android]

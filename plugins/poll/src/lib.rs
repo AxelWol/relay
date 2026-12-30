@@ -2,6 +2,7 @@
 
 use relay_plugin_sdk::*;
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn manifest() -> Manifest {
     Manifest::new("poll", env!("CARGO_PKG_VERSION"), "Simple polls in open channels")
         .command("poll", "Start a poll: /poll Question | Answer 1 | Answer 2")
@@ -9,6 +10,7 @@ fn manifest() -> Manifest {
         .command("results", "Show the current result")
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn handle(input: Input) -> Vec<Action> {
     let Input::Command { command, args, channel, user, state } = input else { return vec![] };
     let current = state.get(&channel);
@@ -43,6 +45,7 @@ fn handle(input: Input) -> Vec<Action> {
     }
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn results(poll: &Value) -> String {
     let votes: Vec<u64> = poll["votes"].as_object().map(|m| m.values().filter_map(Value::as_u64).collect()).unwrap_or_default();
     let mut s = format!("Result for: {}", poll["question"].as_str().unwrap_or_default());

@@ -258,7 +258,7 @@ impl Client {
     // ---- Account ----
 
     async fn confirm(&self, st: &State, s: &Secret) -> Result<Value> {
-        for m in sign_in_methods(&st.base, st.me().name()).await?.into_iter().filter(|m| m.kind == s.kind()) {
+        if let Some(m) = sign_in_methods(&st.base, st.me().name()).await?.into_iter().find(|m| m.kind == s.kind()) {
             let u = s.with(|x| vault::unlock(st.me(), x, &m.salt.0, &m.kdf))?;
             return Ok(json!({ "kind": m.kind, "auth_key": u.auth }));
         }

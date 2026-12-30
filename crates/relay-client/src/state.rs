@@ -120,9 +120,9 @@ impl State {
     }
     pub fn learn(&mut self, c: ChannelId, epoch: u64, k: Key) {
         let m = self.keys.entry(c).or_default();
-        if !m.contains_key(&epoch) {
+        if let std::collections::btree_map::Entry::Vacant(e) = m.entry(epoch) {
             self.to_vault.push(vault::seal_epoch_key(&self.account.key, c, epoch, &k));
-            m.insert(epoch, k);
+            e.insert(k);
         }
     }
     /// Remembers the key of the current epoch.

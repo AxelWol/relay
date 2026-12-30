@@ -1,5 +1,4 @@
-# Installable apps. Only for versions (tags) and on request, because machines from Apple are
-# expensive: on private repositories a minute of macOS counts ten times.
+# Installable apps. Only for versions (tags) and on request, because these builds take long.
 name: Apps
 on:
   push: { tags: ["v*"] }

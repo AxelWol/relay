@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "scripts": {
     "wasm": "node scripts/wasm.mjs",
     "rust-app": "node scripts/rust-app.mjs",
