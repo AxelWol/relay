@@ -11,9 +11,9 @@ pub fn fail(code: ErrorCode, message: impl Into<String>) -> Failure {
     let status = match code {
         ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
         ErrorCode::Unauthorized | ErrorCode::TotpRequired => StatusCode::UNAUTHORIZED,
-        ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+        ErrorCode::Forbidden | ErrorCode::WrongCode => StatusCode::FORBIDDEN,
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
-        ErrorCode::Conflict | ErrorCode::StaleEpoch => StatusCode::CONFLICT,
+        ErrorCode::Conflict | ErrorCode::ByGroup | ErrorCode::StaleEpoch => StatusCode::CONFLICT,
         ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PeerUnavailable => StatusCode::BAD_GATEWAY,
@@ -38,9 +38,11 @@ impl From<StoreError> for Failure {
             StoreError::NotFound => ErrorCode::NotFound,
             StoreError::Forbidden(_) => ErrorCode::Forbidden,
             StoreError::Conflict(_) => ErrorCode::Conflict,
+            StoreError::ByGroup => ErrorCode::ByGroup,
+            StoreError::WrongCode => ErrorCode::WrongCode,
             StoreError::StaleEpoch(_) => ErrorCode::StaleEpoch,
             StoreError::Invalid(_) => ErrorCode::BadRequest,
-            StoreError::Db(_) | StoreError::Corrupt(_) => return internal(e),
+            StoreError::Db(_) | StoreError::Corrupt(_) | StoreError::Io(_) => return internal(e),
         };
         fail(code, e.to_string())
     }

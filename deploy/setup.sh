@@ -29,6 +29,12 @@ new postgres_password "$(random)"
 new relay_db_password "$(random)"
 new relay_database_url "postgres://relay:$(cat secrets/relay_db_password)@db:5432/relay"
 new relay_master_key "$(head -c 32 /dev/urandom | base64 -w0)"
+[ -f secrets/relay_smtp_url ] || : > secrets/relay_smtp_url
+# Before version 2, this setting was called differently.
+if ! grep -q '^RELAY_REGISTRATION=' .env; then
+  if grep -Eq '^RELAY_OPEN_REGISTRATION="?(true|1|yes)' .env; then r=newcomer; else r=invite; fi
+  printf '\nRELAY_REGISTRATION=%s\n' "$r" >> .env
+fi
 # The folder is closed to others; the files must be readable for the users inside the containers.
 chmod 700 secrets; chmod 444 secrets/*; chmod 755 plugins init-db.sh
 

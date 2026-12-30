@@ -1,15 +1,18 @@
 //! `relay-admin`: everything an administrator does, from a terminal on the server.
 //!
-//! It works directly on the database with the settings of the server (`RELAY_*`), so there is no
-//! administration interface that somebody could attack over the network. It cannot read encrypted
-//! messages, because the server cannot either.
+//! It works directly on the database with the settings of the server (`RELAY_*`), so it needs no
+//! password and works while the server is stopped. It cannot read encrypted messages, because the
+//! server cannot either.
+
+mod manage;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand};
+use manage::{ALL, People};
 use relay_crypto::{Key, recovery, suite::Suite, vault::{self, RecoveryCode}};
 use relay_federation::{ServerKey, fingerprint};
 use relay_proto::*;
-use relay_store::{Config, Store, User};
+use relay_store::{Config, Effective, Store, TeamRow, User};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{error::Error, io::{BufRead, IsTerminal, Write}, path::PathBuf, process::ExitCode};
@@ -41,6 +44,9 @@ enum Cmd {
         /// Team to join, by name.
         #[arg(long)]
         team: Option<String>,
+        /// Group to join, by name.
+        #[arg(long)]
+        group: Option<String>,
         #[arg(long, default_value_t = 1)]
         uses: i32,
         #[arg(long, default_value_t = 7)]
@@ -52,8 +58,21 @@ enum Cmd {
     /// Teams.
     #[command(subcommand)]
     Team(TeamCmd),
-    /// List channels: names, levels and sizes. Contents are never shown.
-    Channels,
+    /// Groups of people, to give many of them access at once.
+    #[command(subcommand)]
+    Group(manage::GroupCmd),
+    /// Channels: names, levels and sizes. Contents are never shown.
+    #[command(subcommand)]
+    Channel(manage::ChannelCmd),
+    /// Who can sign up, limits, and other settings that apply at once.
+    #[command(subcommand)]
+    Settings(manage::SettingsCmd),
+    /// E-mail for notices and forgotten passwords.
+    #[command(subcommand)]
+    Mail(manage::MailCmd),
+    /// Save everything into one encrypted file, and bring it back.
+    #[command(subcommand)]
+    Backup(manage::BackupCmd),
     /// Connections to other Relay servers.
     #[command(subcommand)]
     Peer(PeerCmd),
@@ -77,8 +96,55 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum UserCmd {
-    List { #[arg(default_value = "")] search: String },
-    /// Change the role: member, admin, guest or bot.
+    List {
+        #[arg(default_value = "")]
+        search: String,
+        #[arg(long)]
+        role: Option<ServerRole>,
+        /// Only people in this group.
+        #[arg(long)]
+        group: Option<String>,
+        /// Only blocked accounts.
+        #[arg(long)]
+        blocked: bool,
+    },
+    /// Change many accounts at once: named ones, or all that a search finds.
+    #[command(group(ArgGroup::new("what").required(true)), group(ArgGroup::new("whom").required(true).multiple(true)))]
+    Change {
+        #[arg(group = "whom")]
+        users: Vec<String>,
+        /// File with one user name per line.
+        #[arg(long, group = "whom")]
+        file: Option<PathBuf>,
+        /// Everybody whose name contains this.
+        #[arg(long, group = "whom", conflicts_with_all = ["users", "file"])]
+        search: Option<String>,
+        /// Everybody in this group.
+        #[arg(long, group = "whom", conflicts_with_all = ["users", "file"])]
+        in_group: Option<String>,
+        /// Everybody with this role.
+        #[arg(long, group = "whom", conflicts_with_all = ["users", "file"])]
+        with_role: Option<ServerRole>,
+        /// Give them this role.
+        #[arg(long, group = "what")]
+        role: Option<ServerRole>,
+        /// Put them into this group.
+        #[arg(long, group = "what")]
+        join: Option<String>,
+        /// Take them out of this group.
+        #[arg(long, group = "what")]
+        leave: Option<String>,
+        #[arg(long, group = "what")]
+        block: bool,
+        #[arg(long, group = "what")]
+        unblock: bool,
+        #[arg(long, group = "what")]
+        sign_out: bool,
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Change the role: admin, member, newcomer, guest or bot.
     Role { username: String, role: ServerRole },
     /// Block an account and end all its sessions.
     Block { username: String },
@@ -92,7 +158,13 @@ enum UserCmd {
 enum TeamCmd {
     List,
     Create { name: String, #[arg(long, default_value = "")] description: String },
+    /// Change name or description.
+    Edit { team: String, #[arg(long)] name: Option<String>, #[arg(long)] description: Option<String> },
+    /// Delete a team that has no channels.
+    Delete { team: String },
     Members { team: String },
+    /// Groups that give access to the team. Change them with: group link, group unlink
+    Groups { team: String },
     /// Add somebody or change the role (reader, member, admin).
     Add { team: String, username: String, #[arg(long, default_value = "member")] role: Role },
     /// Remove somebody from the team and all its channels.
@@ -263,9 +335,8 @@ impl Ctx {
         let name = name.strip_suffix(&format!(":{}", self.s.server)).unwrap_or(name);
         self.s.user(name).await.map_err(|_| format!("there is no account '{}' on this server", clean(name)).into())
     }
-    async fn team(&self, name: &str) -> Res<TeamInfo> {
-        self.s.all_teams().await?.into_iter().map(|t| t.0).find(|t| t.name == name || t.id.to_string() == name)
-            .ok_or_else(|| format!("there is no team '{}'", clean(name)).into())
+    async fn team(&self, name: &str) -> Res<TeamRow> {
+        manage::team_named(self, name).await
     }
 }
 
@@ -276,6 +347,9 @@ async fn run(cli: Cli) -> Res {
         return out.show(&json!({ "master_key": k }), || k.clone());
     }
     let cfg = Config::from_env()?;
+    if let Cmd::Backup(b @ (manage::BackupCmd::Verify { .. } | manage::BackupCmd::Restore { .. })) = cli.cmd {
+        return manage::read_backup(&out, &cfg, b).await;
+    }
     let s = Store::connect(&cfg.database_url, &cfg.master_key, &cfg.server).await.map_err(|e| format!("cannot open the database: {e}"))?;
     cfg.check_profile(&s).await?;
     let c = Ctx { s, cfg, out, who: actor() };
@@ -286,20 +360,25 @@ async fn run(cli: Cli) -> Res {
             let s = c.s.stats().await?;
             c.out.show(&s, || format!("People: {}\nTeams: {}\nChannels: {} ({} encrypted)\nEvents: {}\nFiles: {} ({} MB)\nConnected servers: {}", s.users, s.teams, s.channels, s.encrypted_channels, s.events, s.files, s.file_bytes / 1_000_000, s.peers))
         }
-        Cmd::Invite { role, team, uses, days } => {
+        Cmd::Invite { role, team, group, uses, days } => {
+            let group = match group { Some(g) => Some(c.group(&g).await?), None => None };
             let team = match team { Some(t) => Some(c.team(&t).await?), None => None };
-            let (token, until) = c.s.create_invite(&c.who, role, team.as_ref().map(|t| t.id), uses, days).await?;
-            c.log("invite.create", role.as_str(), json!({ "uses": uses, "days": days, "team": team.as_ref().map(|t| t.id) })).await?;
+            let (token, until) = c.s.create_invite(&c.who, role, team.as_ref().map(|t| t.id), group.as_ref().map(|g| g.id), uses, days).await?;
+            c.log("invite.create", role.as_str(), json!({ "uses": uses, "days": days, "team": team.as_ref().map(|t| t.id), "group": group.as_ref().map(|g| g.id) })).await?;
             // After '#', so that the code never reaches a web server log.
             let link = format!("https://{}/#invite={token}", c.cfg.server);
             c.out.show(&json!({ "invite": token, "link": link, "expires_at": until }), || format!("{link}\n\nCode: {token}\nValid until {}, {uses} use(s). Whoever has it can create an account with the role {}.", until.format("%Y-%m-%d %H:%M UTC"), role.as_str()))
         }
         Cmd::User(u) => user(&c, u).await,
         Cmd::Team(t) => team(&c, t).await,
-        Cmd::Channels => {
-            let v = c.s.all_channels().await?;
-            c.out.show(&v, || table(&["NAME", "KIND", "TEAM", "VISIBILITY", "LEVEL", "HUB", "MEMBERS", "EVENTS"], v.iter().map(|r| vec![if r.name.is_empty() { "-".into() } else { r.name.clone() }, r.kind.clone(), r.team.clone().unwrap_or("-".into()), r.visibility.clone(), r.level.clone(), r.hub.clone(), r.members.to_string(), r.events.to_string()]).collect()))
-        }
+        Cmd::Group(g) => manage::group(&c, g).await,
+        Cmd::Channel(x) => manage::channel(&c, x).await,
+        Cmd::Settings(x) => manage::settings(&c, x).await,
+        Cmd::Mail(m) => manage::mail(&c, m).await,
+        Cmd::Backup(b) => match b {
+            manage::BackupCmd::Create { to, keep } => manage::create_backup(&c, to, keep).await,
+            _ => unreachable!("handled above"),
+        },
         Cmd::Peer(p) => peer(&c, p).await,
         Cmd::Plugin(p) => plugin(&c, p).await,
         Cmd::Report(ReportCmd::List) => {
@@ -312,7 +391,7 @@ async fn run(cli: Cli) -> Res {
             c.out.done("The report is closed.")
         }
         Cmd::Audit(AuditCmd::Show { limit }) => {
-            let v = c.s.audit_log(limit).await?;
+            let v = c.s.audit_log(None, limit).await?;
             c.out.show(&v, || table(&["#", "WHEN (UTC)", "WHO", "ACTION", "TARGET", "DETAIL"], v.iter().map(|e| vec![e.id.to_string(), e.at.format("%Y-%m-%d %H:%M:%S").to_string(), e.actor.clone(), e.action.clone(), e.target.clone(), e.detail.to_string()]).collect()))
         }
         Cmd::Audit(AuditCmd::Verify) => match c.s.verify_audit().await? {
@@ -329,25 +408,69 @@ async fn run(cli: Cli) -> Res {
 }
 
 async fn doctor(c: &Ctx) -> Res {
+    let set = c.s.settings().with(&c.cfg);
     let mut checks: Vec<(&str, bool, String)> = vec![("Database", c.s.ping().await.is_ok(), "reachable, tables up to date".into())];
     checks.push(("Encryption profile", true, c.cfg.profile.as_str().into()));
     let audit = c.s.verify_audit().await?;
     checks.push(("Audit log", audit.is_ok(), match audit { Ok(n) => format!("{n} entries, intact"), Err(n) => format!("changed at entry {n}") }));
     let admins = c.s.users("", 100_000).await?.iter().filter(|u| u.info.role == ServerRole::Admin && !u.info.deactivated).count();
     checks.push(("Administrators", admins > 0, if admins == 0 { "none yet; run: relay-admin invite --role admin".into() } else { admins.to_string() }));
-    checks.push(("Imprint and privacy notice", c.cfg.imprint_url.is_some() && c.cfg.privacy_url.is_some(), if c.cfg.imprint_url.is_some() && c.cfg.privacy_url.is_some() { "set" } else { "set RELAY_IMPRINT_URL and RELAY_PRIVACY_URL" }.into()));
-    checks.push(("Registration", true, if c.cfg.open_registration { "OPEN to everybody" } else { "by invitation" }.into()));
+    checks.push(("Imprint and privacy notice", set.imprint_url.is_some() && set.privacy_url.is_some(), if set.imprint_url.is_some() && set.privacy_url.is_some() { "set" } else { "set imprint_url and privacy_url with: relay-admin settings set" }.into()));
+    checks.push(("Registration", true, match set.registration { Some(Registration::Invite) | None => "by invitation".into(), Some(r) => format!("OPEN to everybody, who start with the role {r}") }));
+    checks.push(("E-mail", true, c.cfg.mail.as_ref().map_or("not set up: no notices and no new passwords by e-mail".into(), |m| format!("from {}; try it with: relay-admin mail test", m.from))));
+    let last = c.s.setting::<Value>("last_backup").await?.and_then(|b| b["at"].as_str()?.parse::<chrono::DateTime<chrono::Utc>>().ok());
+    let age = last.map(|t| (chrono::Utc::now() - t).num_days());
+    checks.push(("Backup", age.is_some_and(|d| d < 8), match age { None => "none yet; run: relay-admin backup create".into(), Some(0) => "less than a day old".into(), Some(d) => format!("{d} day(s) old") }));
     let bad: Vec<_> = c.s.peers().await?.into_iter().filter(|p| p.enabled && p.last_error.is_some()).map(|p| p.server).collect();
     checks.push(("Connected servers", bad.is_empty(), if bad.is_empty() { "no problems".into() } else { format!("problems with {}", bad.join(", ")) }));
     let v: Vec<_> = checks.iter().map(|(n, ok, t)| json!({ "check": n, "ok": ok, "detail": t })).collect();
     c.out.show(&v, || checks.iter().map(|(n, ok, t)| format!("[{}] {n}: {t}\n", if *ok { "ok" } else { "!!" })).collect())
 }
 
+/// Reads long lists page by page.
+async fn accounts(c: &Ctx, mut f: Filter) -> Res {
+    let mut v: Vec<AccountInfo> = vec![];
+    f.limit = Some(500);
+    loop {
+        f.offset = v.len() as i64;
+        let p = c.s.accounts(&f).await?;
+        let n = p.items.len();
+        v.extend(p.items);
+        if n < 500 { break; }
+    }
+    let day = |t: Option<chrono::DateTime<chrono::Utc>>| t.map_or("-".into(), |t| t.format("%Y-%m-%d").to_string());
+    c.out.show(&v, || table(&["USER", "NAME", "ROLE", "BLOCKED", "LAST SEEN", "GROUPS"], v.iter().map(|u| vec![u.info.user.to_string(), u.info.display_name.clone(), u.info.role.as_str().into(), yes_no(u.info.deactivated), day(u.last_seen), u.groups.join(", ")]).collect()))
+}
+
 async fn user(c: &Ctx, cmd: UserCmd) -> Res {
     match cmd {
-        UserCmd::List { search } => {
-            let v: Vec<UserInfo> = c.s.users(&search, 100_000).await?.into_iter().map(|u| u.info).collect();
-            c.out.show(&v, || table(&["USER", "NAME", "ROLE", "BLOCKED"], v.iter().map(|u| vec![u.user.to_string(), u.display_name.clone(), u.role.as_str().into(), yes_no(u.deactivated)]).collect()))
+        UserCmd::List { search, role, group, blocked } => {
+            let group = match group { Some(g) => Some(c.group(&g).await?.id), None => None };
+            accounts(c, Filter { q: search, role, group, blocked: blocked.then_some(true), ..Default::default() }).await
+        }
+        UserCmd::Change { users, file, search, in_group, with_role, role, join, leave, block, unblock, sign_out, yes } => {
+            let whom = if search.is_some() || in_group.is_some() || with_role.is_some() {
+                let group = match in_group { Some(g) => Some(c.group(&g).await?.id), None => None };
+                Whom::All(Filter { q: search.unwrap_or_default(), role: with_role, group, ..Default::default() })
+            } else {
+                Whom::Users(People { users, file }.read(c).await?)
+            };
+            let action = match (role, join, leave) {
+                (Some(role), _, _) => AccountAction::Role { role },
+                (_, Some(g), _) => AccountAction::Join { group: c.group(&g).await?.id },
+                (_, _, Some(g)) => AccountAction::Leave { group: c.group(&g).await?.id },
+                _ if block => AccountAction::Block,
+                _ if unblock => AccountAction::Unblock,
+                _ if sign_out => AccountAction::SignOut,
+                _ => unreachable!("clap demands one"),
+            };
+            let n = match &whom {
+                Whom::Users(u) => u.len() as i64,
+                Whom::All(f) => c.s.accounts(&Filter { limit: Some(1), ..f.clone() }).await?.total,
+            };
+            confirm(&format!("This changes {n} account(s)."), "yes", yes)?;
+            let n = c.change(&whom, &action).await?;
+            c.out.show(&json!({ "ok": true, "changed": n }), || format!("Changed {n} account(s)."))
         }
         UserCmd::Role { username, role } => {
             let u = c.user(&username).await?;
@@ -385,17 +508,32 @@ async fn user(c: &Ctx, cmd: UserCmd) -> Res {
 async fn team(c: &Ctx, cmd: TeamCmd) -> Res {
     match cmd {
         TeamCmd::List => {
-            let v = c.s.all_teams().await?;
-            let j: Vec<_> = v.iter().map(|(t, n)| json!({ "id": t.id, "name": t.name, "description": t.description, "members": n })).collect();
-            c.out.show(&j, || table(&["NAME", "MEMBERS", "DESCRIPTION"], v.iter().map(|(t, n)| vec![t.name.clone(), n.to_string(), t.description.clone()]).collect()))
+            let v = c.s.all_teams("", 0, ALL).await?.items;
+            c.out.show(&v, || table(&["NAME", "MEMBERS", "CHANNELS", "DESCRIPTION"], v.iter().map(|t| vec![t.name.clone(), t.members.to_string(), t.channels.to_string(), t.description.clone()]).collect()))
         }
         TeamCmd::Create { name, description } => {
             let t = c.s.create_team(&CreateTeam { name, description }, None).await?;
             c.log("team.create", &t.id.to_string(), json!({ "name": t.name })).await?;
             c.out.show(&t, || format!("Created the team {}.", clean(&t.name)))
         }
+        TeamCmd::Edit { team, name, description } => {
+            let t = c.team(&team).await?;
+            c.s.update_team(t.id, &CreateTeam { name: name.unwrap_or(t.name), description: description.unwrap_or(t.description) }).await?;
+            c.log("team.changed", &t.id.to_string(), json!({})).await?;
+            c.out.done("The team was changed.")
+        }
+        TeamCmd::Delete { team } => {
+            let t = c.team(&team).await?;
+            c.s.delete_team(t.id).await?;
+            c.log("team.deleted", &t.id.to_string(), json!({ "name": t.name })).await?;
+            c.out.done("The team was deleted.")
+        }
+        TeamCmd::Groups { team } => {
+            let v = c.s.team_groups(c.team(&team).await?.id).await?;
+            c.out.show(&v, || table(&["GROUP", "ROLE", "MEMBERS"], v.iter().map(|g| vec![g.name.clone(), g.role.as_str().into(), g.members.to_string()]).collect()))
+        }
         TeamCmd::Members { team } => {
-            let v = c.s.team_members(c.team(&team).await?.id).await?;
+            let v = c.s.team_members(c.team(&team).await?.id, "", 0, ALL).await?.items;
             c.out.show(&v, || table(&["USER", "NAME", "ROLE"], v.iter().map(|m| vec![m.user.to_string(), m.display_name.clone(), m.role.as_str().into()]).collect()))
         }
         TeamCmd::Add { team, username, role } => {

@@ -1,4 +1,4 @@
-use crate::{Shared, auth::{Auth, COOKIE, From_, Input}, blobs, error::{Answer, fail}, federation::{self, dispatch}, sync};
+use crate::{Shared, admin::{self, List}, auth::{Auth, COOKIE, From_, Input}, blobs, error::{Answer, fail}, federation::{self, dispatch}, sync};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -9,9 +9,10 @@ use axum::{
 };
 use relay_federation::What;
 use relay_proto::*;
-use relay_store::{LoginOutcome, StoreError, User};
+use relay_store::{CodeFor, LoginOutcome, MailSettings, ResetOutcome, Retired, RetiredKeys, Session, StoreError, User};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 const MB: usize = 1024 * 1024;
 
@@ -28,6 +29,15 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/me/credentials", post(set_credential))
         .route("/v1/me/passkeys/{label}", delete(remove_passkey))
         .route("/v1/me/totp", get(new_totp).post(enable_totp).delete(disable_totp))
+        .route("/v1/me/mail", get(mail_settings).post(new_address).delete(remove_address))
+        .route("/v1/me/mail/confirm", post(confirm_address))
+        .route("/v1/me/notify", put(set_notify))
+        .route("/v1/me/password-code", post(own_password_code))
+        .route("/v1/me/retired", get(retired))
+        .route("/v1/me/retired/{id}", post(open_retired).delete(forget_retired))
+        .route("/v1/password-code", post(password_code))
+        .route("/v1/reset", post(reset))
+        .route("/v1/groups", get(groups))
         .route("/v1/me/org-recovery", put(org_recovery))
         .route("/v1/me/export", get(export))
         .route("/v1/me/erase", post(erase))
@@ -41,10 +51,13 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/keys/claim", post(claim_keys))
         .route("/v1/teams", get(teams).post(create_team))
         .route("/v1/teams/{id}/members", get(team_members).put(set_team_member))
+        .route("/v1/teams/{id}/groups", get(team_groups).put(link_team))
         .route("/v1/channels", get(channels).post(create_channel))
         .route("/v1/channels/discover", get(discover))
         .route("/v1/channels/{id}", get(channel).patch(update_channel))
-        .route("/v1/channels/{id}/members", put(change_member))
+        .route("/v1/channels/{id}/members", get(channel_members).put(change_member))
+        .route("/v1/channels/{id}/groups", get(channel_groups).put(link_channel))
+        .route("/v1/channels/{id}/notify", put(channel_notify))
         .route("/v1/channels/{id}/events", get(events).post(send))
         .route("/v1/channels/{id}/events/{event}", delete(delete_event))
         .route("/v1/channels/{id}/commits", post(commit).layer(big(20)))
@@ -66,6 +79,7 @@ pub fn router(app: Shared) -> Router {
         .route("/fed/v1/keys", post(federation::keys))
         .route("/fed/v1/profile", post(federation::profile))
         .route("/fed/v1/blob", post(federation::blob))
+        .merge(admin::router())
         .fallback(async || fail(ErrorCode::NotFound, "not found"))
         .layer(DefaultBodyLimit::max(MB))
         .layer(from_fn(headers))
@@ -88,8 +102,8 @@ async fn headers(r: Request, next: Next) -> Response {
 }
 
 type S = State<Shared>;
-type Done = Answer<StatusCode>;
-const DONE: Done = Ok(StatusCode::NO_CONTENT);
+pub type Done = Answer<StatusCode>;
+pub const DONE: Done = Ok(StatusCode::NO_CONTENT);
 
 fn with_cookie(token: String, cookie: bool, r: SessionResponse) -> Response {
     if !cookie {
@@ -101,7 +115,7 @@ fn with_cookie(token: String, cookie: bool, r: SessionResponse) -> Response {
 
 async fn register(State(app): S, from: From_, Input(r): Input<RegisterRequest>) -> Answer<Response> {
     from.limit(&app, "register", app.cfg.sign_ups_per_hour / 60.0, (app.cfg.sign_ups_per_hour / 6.0).max(1.0))?;
-    let u = app.store.register(&r, app.cfg.open_registration).await?;
+    let u = app.store.register(&r, app.registration()).await?;
     app.store.audit(&u.info.user.to_string(), "account.created", &u.id.to_string(), json!({ "role": u.info.role })).await?;
     let token = app.store.create_session(u.id, Some(r.device.id), &r.device.name).await?;
     Ok(with_cookie(token, r.cookie, SessionResponse { user: u.info, token: None, sealed_account_key: r.credentials[0].sealed_account_key.clone(), sealed_identity: r.sealed_identity, identity_key: r.identity_key }))
@@ -115,8 +129,8 @@ async fn login(State(app): S, from: From_, Input(r): Input<LoginRequest>) -> Ans
     match app.store.login(&r).await? {
         LoginOutcome::Ok { user, sealed_account_key, sealed_identity, identity_key } => {
             let token = app.store.create_session(user.id, None, &r.device_name).await?;
-            if r.kind == CredentialKind::RecoveryCode {
-                app.store.audit(&user.info.user.to_string(), "login.recovery_code", &user.id.to_string(), json!({})).await?;
+            if matches!(r.kind, CredentialKind::RecoveryCode | CredentialKind::KeyFile) {
+                app.store.audit(&user.info.user.to_string(), &format!("login.{}", r.kind.as_str()), &user.id.to_string(), json!({})).await?;
             }
             Ok(with_cookie(token, r.cookie, SessionResponse { user: user.info, token: None, sealed_account_key, sealed_identity, identity_key }))
         }
@@ -154,19 +168,33 @@ pub struct Confirm {
     pub kind: CredentialKind,
     pub auth_key: B64,
 }
-async fn confirm(app: &Shared, u: &User, c: &Confirm) -> Answer<()> {
+pub async fn confirm(app: &Shared, u: &User, c: &Confirm) -> Answer<()> {
     if !app.limits.allow(format!("confirm {}", u.id), 3.0, 10.0) {
         return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
     }
     if app.store.check_secret(u.id, c.kind, &c.auth_key).await? { Ok(()) } else { Err(fail(ErrorCode::Forbidden, "the password is not correct")) }
 }
+/// A new password may also be confirmed with a code from an e-mail, on a device that is signed in
+/// and therefore still has the account key. Nothing gets lost that way.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ConfirmNew {
+    Secret(Confirm),
+    Mail { email_code: String },
+}
 #[derive(Deserialize)]
 struct NewCredential {
-    confirm: Confirm,
+    confirm: ConfirmNew,
     credential: CredentialSetup,
 }
 async fn set_credential(State(app): S, Auth(s): Auth, Input(r): Input<NewCredential>) -> Done {
-    confirm(&app, &s.user, &r.confirm).await?;
+    match &r.confirm {
+        ConfirmNew::Secret(c) => confirm(&app, &s.user, c).await?,
+        ConfirmNew::Mail { email_code } if r.credential.kind == CredentialKind::Password && app.email_reset() => {
+            app.store.use_code(s.user.id, CodeFor::Password, email_code).await?.ok_or(StoreError::WrongCode)?;
+        }
+        ConfirmNew::Mail { .. } => return Err(fail(ErrorCode::Forbidden, "please confirm with your password")),
+    }
     app.store.set_credential(&s, &r.credential).await?;
     app.store.audit(&s.user.info.user.to_string(), "credential.changed", &s.user.id.to_string(), json!({ "kind": r.credential.kind })).await?;
     DONE
@@ -238,6 +266,101 @@ async fn erase(State(app): S, Auth(s): Auth, Input(r): Input<Erase>) -> Done {
     DONE
 }
 
+async fn mail_settings(State(app): S, Auth(s): Auth) -> Answer<Json<MailSettings>> {
+    Ok(Json(app.store.mail_settings(s.user.id).await?))
+}
+#[derive(Deserialize)]
+struct NewAddress {
+    confirm: Confirm,
+    address: String,
+    language: String,
+}
+/// Whoever controls the address can set a new password, so this needs the current one.
+async fn new_address(State(app): S, Auth(s): Auth, Input(r): Input<NewAddress>) -> Done {
+    let mail = app.mail.as_ref().ok_or_else(|| fail(ErrorCode::BadRequest, "this server does not send e-mail"))?;
+    confirm(&app, &s.user, &r.confirm).await?;
+    let (to, code) = app.store.new_address(&s.user, &r.address, &r.language).await?;
+    mail.code(&to, "address", &code).await.map_err(|e| {
+        tracing::warn!(error = %e, "code not sent");
+        fail(ErrorCode::BadRequest, "the e-mail could not be sent; please check the address")
+    })?;
+    DONE
+}
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+async fn confirm_address(State(app): S, Auth(s): Auth, Input(c): Input<Code>) -> Done {
+    app.store.confirm_address(s.user.id, &c.code).await?;
+    app.store.audit(&s.user.info.user.to_string(), "email.confirmed", &s.user.id.to_string(), json!({})).await?;
+    DONE
+}
+async fn remove_address(State(app): S, Auth(s): Auth) -> Done {
+    app.store.remove_address(s.user.id).await?;
+    app.store.audit(&s.user.info.user.to_string(), "email.removed", &s.user.id.to_string(), json!({})).await?;
+    DONE
+}
+async fn set_notify(State(app): S, Auth(s): Auth, Input(n): Input<DefaultNotify>) -> Done {
+    app.store.set_notify(&s.user, &n).await?;
+    DONE
+}
+async fn channel_notify(State(app): S, Auth(s): Auth, Path(c): Path<ChannelId>, Input(n): Input<ChannelNotify>) -> Done {
+    app.store.set_channel_notify(c, &s.user.info.user, &n).await?;
+    DONE
+}
+
+/// Always gives the same answer, at the same speed, so that nobody learns who has an account.
+async fn password_code(State(app): S, from: From_, Input(r): Input<PreloginRequest>) -> Done {
+    from.limit(&app, "password-code", 1.0, 5.0)?;
+    send_password_code(app, r.username);
+    DONE
+}
+async fn own_password_code(State(app): S, Auth(s): Auth) -> Done {
+    if !app.email_reset() || app.store.mail_settings(s.user.id).await?.address.is_none() {
+        return Err(fail(ErrorCode::BadRequest, "this account has no e-mail address"));
+    }
+    send_password_code(app, s.user.info.user.name().to_owned());
+    DONE
+}
+fn send_password_code(app: Shared, username: String) {
+    tokio::spawn(async move {
+        let Some(mail) = app.mail.as_ref().filter(|_| app.email_reset()) else { return };
+        match app.store.password_code(&username).await {
+            Ok(Some((to, code))) => if let Err(e) = mail.code(&to, "password", &code).await { tracing::warn!(error = %e, "code not sent") },
+            Ok(None) => {}
+            Err(e) => tracing::error!(error = %e, "code not created"),
+        }
+    });
+}
+async fn reset(State(app): S, from: From_, Input(r): Input<ResetRequest>) -> Answer<Response> {
+    from.limit(&app, "reset", 5.0, 10.0)?;
+    if !app.email_reset() {
+        return Err(fail(ErrorCode::Forbidden, "this server does not offer new passwords by e-mail"));
+    }
+    match app.store.reset_account(&r).await? {
+        ResetOutcome::Ok(u) => {
+            app.store.audit(&u.info.user.to_string(), "account.new_keys", &u.id.to_string(), json!({})).await?;
+            let token = app.store.create_session(u.id, Some(r.device.id), &r.device.name).await?;
+            Ok(with_cookie(token, r.cookie, SessionResponse { user: u.info, token: None, sealed_account_key: r.credentials[0].sealed_account_key.clone(), sealed_identity: r.sealed_identity, identity_key: r.identity_key }))
+        }
+        ResetOutcome::Denied => Err(StoreError::WrongCode.into()),
+        ResetOutcome::TotpNeeded => Err(fail(ErrorCode::TotpRequired, "please enter the code from your authenticator app")),
+    }
+}
+async fn retired(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<Retired>>> {
+    Ok(Json(app.store.retired(s.user.id).await?))
+}
+async fn open_retired(State(app): S, Auth(s): Auth, Path(id): Path<Uuid>, Input(c): Input<Confirm>) -> Answer<Json<RetiredKeys>> {
+    if !app.limits.allow(format!("confirm {}", s.user.id), 3.0, 10.0) {
+        return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
+    }
+    Ok(Json(app.store.open_retired(s.user.id, id, c.kind, &c.auth_key).await?))
+}
+async fn forget_retired(State(app): S, Auth(s): Auth, Path(id): Path<Uuid>) -> Done {
+    app.store.forget_retired(s.user.id, id).await?;
+    DONE
+}
+
 async fn devices(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<DeviceInfo>>> {
     Ok(Json(app.store.devices(&s).await?))
 }
@@ -265,8 +388,8 @@ struct Search {
 }
 async fn users(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Json<Vec<UserInfo>>> {
     // Guests are outsiders: they do not get to browse the staff directory.
-    if auth.0.user.info.role == ServerRole::Guest {
-        return Err(fail(ErrorCode::Forbidden, "guests cannot search for people"));
+    if auth.0.user.info.role.is_limited() {
+        return Err(fail(ErrorCode::Forbidden, "guests and new members cannot search for people"));
     }
     Ok(Json(app.store.users(&q.q, 50).await?.into_iter().filter(|u| !u.info.deactivated).map(|u| u.info).collect()))
 }
@@ -274,6 +397,7 @@ async fn users(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Jso
 struct NewInvite {
     role: ServerRole,
     team: Option<TeamId>,
+    group: Option<GroupId>,
     #[serde(default = "one")]
     uses: i32,
     #[serde(default = "week")]
@@ -286,7 +410,7 @@ async fn create_invite(State(app): S, Auth(s): Auth, Input(r): Input<NewInvite>)
         return Err(fail(ErrorCode::Forbidden, "only administrators of the server can invite people"));
     }
     let by = s.user.info.user.to_string();
-    let (token, expires_at) = app.store.create_invite(&by, r.role, r.team, r.uses, r.days).await?;
+    let (token, expires_at) = app.store.create_invite(&by, r.role, r.team, r.group, r.uses, r.days).await?;
     app.store.audit(&by, "invite.created", r.role.as_str(), json!({ "uses": r.uses, "days": r.days })).await?;
     Ok(Json(json!({ "token": token, "expires_at": expires_at })))
 }
@@ -322,9 +446,48 @@ async fn teams(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<TeamInfo>>> {
 async fn create_team(State(app): S, Auth(s): Auth, Input(r): Input<CreateTeam>) -> Answer<Json<TeamInfo>> {
     Ok(Json(app.store.create_team(&r, Some(&s.user)).await?))
 }
-async fn team_members(State(app): S, Auth(s): Auth, Path(t): Path<TeamId>) -> Answer<Json<Vec<Member>>> {
-    app.store.team_role(t, s.user.id).await?.ok_or(StoreError::NotFound)?;
-    Ok(Json(app.store.team_members(t).await?))
+/// Role in a team. Administrators of the server look after all teams; what they do is logged.
+async fn role_in_team(app: &Shared, s: &Session, t: TeamId) -> Answer<Role> {
+    let r = app.store.team_role(t, s.user.id).await?;
+    if s.user.info.role == ServerRole::Admin { Ok(Role::Admin) } else { Ok(r.ok_or(StoreError::NotFound)?) }
+}
+async fn team_members(State(app): S, Auth(s): Auth, Path(t): Path<TeamId>, Query(l): Query<List>) -> Answer<Json<relay_proto::Page<Member>>> {
+    role_in_team(&app, &s, t).await?;
+    Ok(Json(app.store.team_members(t, &l.q, l.offset, l.limit()).await?))
+}
+#[derive(Deserialize)]
+struct Link {
+    group: GroupId,
+    role: Option<Role>,
+}
+async fn groups(State(app): S, Auth(s): Auth, Query(l): Query<List>) -> Answer<Json<relay_proto::Page<GroupInfo>>> {
+    if s.user.info.role.is_limited() {
+        return Err(fail(ErrorCode::Forbidden, "guests and new members cannot see groups"));
+    }
+    Ok(Json(app.store.groups(&l.q, l.offset, l.limit()).await?))
+}
+async fn team_groups(State(app): S, Auth(s): Auth, Path(t): Path<TeamId>) -> Answer<Json<Vec<GroupLink>>> {
+    role_in_team(&app, &s, t).await?;
+    Ok(Json(app.store.team_groups(t).await?))
+}
+async fn link_team(State(app): S, Auth(s): Auth, Path(t): Path<TeamId>, Input(l): Input<Link>) -> Done {
+    if role_in_team(&app, &s, t).await? != Role::Admin {
+        return Err(fail(ErrorCode::Forbidden, "only administrators of the team can change its members"));
+    }
+    app.store.link_team(t, l.group, l.role, &s.user.info.user).await?;
+    app.store.audit(&s.user.info.user.to_string(), "team.group", &t.to_string(), json!({ "group": l.group, "role": l.role })).await?;
+    DONE
+}
+async fn channel_groups(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<Vec<GroupLink>>> {
+    Ok(Json(app.store.channel_groups(c, &auth.actor()).await?))
+}
+async fn link_channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(l): Input<Link>) -> Done {
+    app.store.link_channel(c, l.group, l.role, &auth.actor()).await?;
+    DONE
+}
+async fn channel_members(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Query(m): Query<List>) -> Answer<Json<relay_proto::Page<Member>>> {
+    let users: Vec<UserAddr> = m.users.split(',').filter_map(|u| u.parse().ok()).take(200).collect();
+    Ok(Json(app.store.channel_members(c, &auth.actor(), &m.q, &users, m.offset, m.limit()).await?))
 }
 #[derive(Deserialize)]
 struct TeamChange {
@@ -332,16 +495,15 @@ struct TeamChange {
     role: Option<Role>,
 }
 async fn set_team_member(State(app): S, Auth(s): Auth, Path(t): Path<TeamId>, Input(c): Input<TeamChange>) -> Done {
-    let mine = app.store.team_role(t, s.user.id).await?.ok_or(StoreError::NotFound)?;
+    let mine = role_in_team(&app, &s, t).await?;
     let leaving = c.role.is_none() && c.username == s.user.info.user.name();
     if mine != Role::Admin && !leaving {
         return Err(fail(ErrorCode::Forbidden, "only administrators of the team can change its members"));
     }
-    if mine == Role::Admin && c.username == s.user.info.user.name() && c.role != Some(Role::Admin)
-        && app.store.team_members(t).await?.iter().filter(|m| m.role == Role::Admin).count() == 1 {
-        return Err(fail(ErrorCode::Conflict, "make somebody else an administrator of this team first"));
-    }
     app.store.set_team_member(t, &c.username, c.role).await?;
+    if app.store.team_role(t, s.user.id).await? != Some(Role::Admin) && !leaving {
+        app.store.audit(&s.user.info.user.to_string(), "team.member", &t.to_string(), json!({ "user": c.username, "role": c.role })).await?;
+    }
     DONE
 }
 

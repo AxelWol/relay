@@ -4,9 +4,10 @@
 //! is, or after 25 seconds. No connection state is kept: any server process can answer, lost
 //! connections need no repair, and proxies need no special settings.
 
-use crate::{Shared, auth::Auth, error::Answer};
+use crate::{Shared, auth::Auth, error::{Answer, fail}};
 use axum::{Json, extract::{Query, State}};
 use relay_proto::*;
+use relay_store::User;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
@@ -24,7 +25,11 @@ fn default_wait() -> u64 {
     25
 }
 
-async fn state(app: &Shared, me: &UserAddr) -> Answer<SyncResponse> {
+async fn state(app: &Shared, u: &User) -> Answer<SyncResponse> {
+    let me = &u.info.user;
+    let now = app.store.user(me.name()).await.ok().filter(|u| !u.info.deactivated).ok_or_else(|| fail(ErrorCode::Unauthorized, "please sign in"))?.info;
+    let server = app.info().await?;
+    let notify = app.store.default_notify(u.id).await?;
     let channels = app.store.states(me).await?;
     let mine: HashSet<ChannelId> = channels.iter().map(|c| c.id).collect();
     let mut typing: Vec<Typing> = {
@@ -33,13 +38,13 @@ async fn state(app: &Shared, me: &UserAddr) -> Answer<SyncResponse> {
         t.keys().filter(|(c, u)| u != me && mine.contains(c)).map(|(c, u)| Typing { channel: *c, user: u.clone() }).collect()
     };
     typing.sort_by(|a, b| (a.channel, &a.user).cmp(&(b.channel, &b.user)));
-    let digest = Sha256::digest(serde_json::to_vec(&(&channels, &typing)).unwrap_or_default());
+    let digest = Sha256::digest(serde_json::to_vec(&(&now, &server, &channels, &typing, &notify, &app.store.restored)).unwrap_or_default());
     let cursor = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
-    Ok(SyncResponse { cursor, channels, typing })
+    Ok(SyncResponse { cursor, me: now, server, channels, typing, notify, restored: app.store.restored.clone() })
 }
 
 pub async fn sync(State(app): State<Shared>, auth: Auth, Query(q): Query<Params>) -> Answer<Json<SyncResponse>> {
-    let me = &auth.0.user.info.user;
+    let me = &auth.0.user;
     let mut changes = app.changes.subscribe();
     let mut stopping = app.stopping.subscribe();
     let end = Instant::now() + Duration::from_secs(q.wait.min(30));

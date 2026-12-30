@@ -11,7 +11,7 @@ fn command(s: &TestServer, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_relay-admin"));
     c.args(args).env("RELAY_SERVER_NAME", &s.app.cfg.server).env("RELAY_DATABASE_URL", &s.app.cfg.database_url)
         .env("RELAY_MASTER_KEY", STANDARD.encode(s.app.cfg.master_key.as_bytes())).env("RELAY_CRYPTO_PROFILE", s.app.cfg.profile.as_str())
-        .env("RELAY_ADMIN_NAME", "tester").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        .env("RELAY_DATA_DIR", &s.app.cfg.data_dir).env("RELAY_ADMIN_NAME", "tester").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     c
 }
 /// Runs a command with answers typed in. `Err` holds what was printed as an error.
@@ -36,7 +36,7 @@ async fn register(s: &TestServer, name: &str, invite: Option<String>, allow: boo
 
 #[tokio::test]
 async fn first_start_people_and_teams() {
-    let s = TestServer::with("a.test", |c| c.open_registration = false).await;
+    let s = TestServer::with("a.test", |c| c.registration = Registration::Invite).await;
     let k = admin(&s, &["master-key"], "").await.unwrap();
     assert_eq!(STANDARD.decode(k.trim()).unwrap().len(), 32);
     assert!(admin(&s, &["doctor"], "").await.unwrap().contains("invite --role admin"));
@@ -74,7 +74,7 @@ async fn first_start_people_and_teams() {
     assert!(log[0]["actor"] == "cli:tester");
     json(&s, &["cleanup"]).await;
     json(&s, &["stats"]).await;
-    json(&s, &["channels"]).await;
+    json(&s, &["channel", "list"]).await;
     s.stop().await;
 }
 
@@ -90,7 +90,7 @@ async fn two_administrators_recover_an_account() {
 
         let anna = register(&s, "anna", None, true).await.unwrap();
         let ben = register(&s, "ben", None, false).await.unwrap();
-        let r = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: false, members: vec![ben.me().await] };
+        let r = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: false, members: vec![ben.me().await], newcomers: false };
         let ch = anna.create_channel(r).await.unwrap();
         anna.send(ch, Content::text("Bitte nicht verlieren")).await.unwrap();
 
@@ -145,5 +145,125 @@ async fn a_wrong_encryption_profile_is_refused() {
     let mut c = command(&s, &["stats"]);
     let o = tokio::task::spawn_blocking(move || c.env("RELAY_CRYPTO_PROFILE", "bsi-c1").output().unwrap()).await.unwrap();
     assert!(!o.status.success());
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn groups_settings_and_channels() {
+    let s = TestServer::with("a.test", |c| c.registration = Registration::Invite).await;
+    let ok = async |args: &[&str]| admin(&s, args, "").await.unwrap_or_else(|e| panic!("{args:?}: {e}"));
+
+    // Settings apply in the running server at once.
+    assert!(register(&s, "eve", None, false).await.is_err());
+    ok(&["settings", "set", "registration", "newcomer"]).await;
+    let v = json(&s, &["settings", "show"]).await;
+    assert_eq!((&v["settings"]["registration"], &v["effective"]["session_days"], &v["settings"]["session_days"]), (&"newcomer".into(), &30.into(), &Value::Null));
+    for bad in [["registration", "everybody"], ["session_days", "0"], ["colour", "red"], ["imprint_url", "javascript:x"], ["teams_by_admins", "maybe"], ["default_groups", "Nobody"]] {
+        assert!(admin(&s, &["settings", "set", bad[0], bad[1]], "").await.is_err(), "{bad:?}");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async { while s.app.registration() != Registration::Newcomer { tokio::time::sleep(std::time::Duration::from_millis(50)).await; } }).await.expect("the server hears about it");
+    let eve = register(&s, "eve", None, false).await.unwrap();
+    assert_eq!(eve.snapshot().await.me.role, ServerRole::Newcomer);
+
+    ok(&["group", "create", "Vertrieb Nord", "--description", "Alle im Norden"]).await;
+    ok(&["settings", "set", "default_groups", "Vertrieb Nord"]).await;
+    assert!(ok(&["settings", "show"]).await.contains("Vertrieb Nord"));
+    for n in ["anna", "ben", "carl"] {
+        register(&s, n, None, false).await.unwrap();
+    }
+    ok(&["user", "role", "anna", "admin"]).await;
+    assert!(admin(&s, &["user", "change", "--with-role", "newcomer", "--role", "member"], "no\n").await.unwrap_err().contains("nothing was changed"));
+    assert_eq!(serde_json::from_str::<Value>(&ok(&["--json", "user", "change", "--with-role", "newcomer", "--role", "member", "--yes"]).await).unwrap()["changed"], 3);
+    assert_eq!(json(&s, &["group", "members", "vertrieb nord"]).await.as_array().unwrap().len(), 4, "members join the default groups");
+    ok(&["group", "remove", "Vertrieb Nord", "eve", "carl"]).await;
+    let list = std::env::temp_dir().join(format!("relay-people-{}.txt", DeviceId::new()));
+    std::fs::write(&list, "# New colleagues\ncarl\n\n@eve:a.test\n").unwrap();
+    ok(&["group", "add", "Vertrieb Nord", "--file", list.to_str().unwrap()]).await;
+    std::fs::write(&list, "carl\nnobody\n").unwrap();
+    assert!(admin(&s, &["group", "remove", "Vertrieb Nord", "--file", list.to_str().unwrap()], "").await.unwrap_err().contains("nobody"), "all or nothing");
+    let _ = std::fs::remove_file(list);
+    assert_eq!(json(&s, &["user", "list", "--group", "Vertrieb Nord"]).await.as_array().unwrap().len(), 4);
+
+    ok(&["team", "create", "Norden"]).await;
+    ok(&["group", "link", "Vertrieb Nord", "Norden", "--role", "reader"]).await;
+    assert_eq!(json(&s, &["team", "members", "Norden"]).await.as_array().unwrap().len(), 4);
+    assert_eq!(json(&s, &["team", "groups", "Norden"]).await[0]["role"], "reader");
+    ok(&["group", "edit", "Vertrieb Nord", "--name", "Nord"]).await;
+    ok(&["team", "edit", "Norden", "--description", "Hamburg"]).await;
+    assert!(ok(&["team", "list"]).await.contains("Hamburg"));
+    ok(&["group", "unlink", "Nord", "Norden"]).await;
+    assert!(json(&s, &["team", "members", "Norden"]).await.as_array().unwrap().is_empty());
+    ok(&["team", "delete", "Norden"]).await;
+    ok(&["group", "delete", "Nord", "--yes"]).await;
+    let i = json(&s, &["invite"]).await;
+    assert!(admin(&s, &["invite", "--group", "Nord"], "").await.is_err() && i["link"].is_string());
+
+    let l = Login { username: "anna".into(), secret: Secret::Password("korrekt pferd batterie".into()), totp: None, device_name: "PC".into(), cookie: false };
+    let anna = Client::login(&s.url, Arc::new(MemoryStorage::default()), l).await.unwrap();
+    let ch = |name: &str, visibility, level| CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false };
+    anna.create_channel(ch("Halle", Visibility::Public, SecurityLevel::Open)).await.unwrap();
+    anna.create_channel(ch("Tresor", Visibility::Private, SecurityLevel::Protected)).await.unwrap();
+    ok(&["channel", "newcomers", "Halle", "on"]).await;
+    assert!(admin(&s, &["channel", "newcomers", "Tresor", "on"], "").await.is_err());
+    assert!(admin(&s, &["channel", "admin", "Tresor", "ben"], "").await.is_err(), "only people who are in it");
+    ok(&["channel", "archive", "Halle"]).await;
+    assert_eq!(json(&s, &["channel", "list", "Halle"]).await[0]["archived"], true);
+    ok(&["channel", "restore", "Halle"]).await;
+    assert!(admin(&s, &["channel", "delete", "Halle"], "yes\n").await.is_err());
+    admin(&s, &["channel", "delete", "Halle"], "Halle\n").await.unwrap();
+    assert_eq!(json(&s, &["channel", "list"]).await.as_array().unwrap().len(), 1);
+    assert!(admin(&s, &["user", "change", "--role", "guest"], "").await.is_err(), "nobody named is not everybody");
+    assert!(admin(&s, &["user", "change", "anna", "--block", "--yes"], "").await.unwrap_err().contains("administrator"));
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn backup_mail_and_restore() {
+    let mailbox = relay_server::testing::Mailbox::open().await;
+    let m = mailbox.settings().unwrap();
+    let s = TestServer::with("a.test", |c| c.mail = Some(m.clone())).await;
+    assert!(admin(&s, &["mail", "test", "it@example.org"], "").await.unwrap_err().contains("RELAY_SMTP_URL"));
+    let mut c = command(&s, &["mail", "test", "it@example.org", "--language", "de"]);
+    let o = tokio::task::spawn_blocking(move || c.env("RELAY_SMTP_URL", &m.url).env("RELAY_MAIL_FROM", &m.from).output().unwrap()).await.unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(mailbox.all().len(), 1);
+
+    register(&s, "anna", None, false).await.unwrap();
+    let dir = std::env::temp_dir().join(format!("relay-backups-{}", DeviceId::new()));
+    let d = dir.to_str().unwrap();
+    assert!(admin(&s, &["doctor"], "").await.unwrap().contains("backup create"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in ["relay-a.test-20200101T000000Z.relaybackup", "relay-a.test-20200102T000000Z.relaybackup", "relay-b.test-20200101T000000Z.relaybackup", "holiday.jpg"] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+    }
+    let b = json(&s, &["backup", "create", d, "--keep", "2"]).await;
+    let file = b["file"].as_str().unwrap().to_owned();
+    assert_eq!(b["removed"], 1);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4, "other files stay");
+    assert!(admin(&s, &["doctor"], "").await.unwrap().contains("less than a day"));
+    assert!(admin(&s, &["backup", "verify", &file], "").await.unwrap().contains("intact"));
+    assert!(admin(&s, &["backup", "verify", dir.join("holiday.jpg").to_str().unwrap()], "").await.is_err());
+
+    // Through a pipe, as in a container.
+    let mut c = command(&s, &["backup", "create", "-"]);
+    let o = tokio::task::spawn_blocking(move || c.output().unwrap()).await.unwrap();
+    assert!(o.status.success());
+    let piped = dir.join("piped");
+    std::fs::write(&piped, &o.stdout).unwrap();
+    assert!(admin(&s, &["backup", "verify", piped.to_str().unwrap()], "").await.is_ok());
+
+    register(&s, "ben", None, false).await.unwrap();
+    assert!(admin(&s, &["backup", "restore", &file, "--replace", "--yes"], "").await.unwrap_err().contains("in use"));
+    s.pause().await;
+    assert!(admin(&s, &["backup", "restore", &file, "--yes"], "").await.unwrap_err().contains("--replace"));
+    assert!(admin(&s, &["backup", "restore", &file, "--replace"], "no\n").await.unwrap_err().contains("nothing was changed"));
+    let mut c = command(&s, &["backup", "restore", "-", "--replace", "--yes"]);
+    let input = std::fs::File::open(&file).unwrap();
+    let o = tokio::task::spawn_blocking(move || c.stdin(input).output().unwrap()).await.unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let users = admin(&s, &["user", "list"], "").await.unwrap();
+    assert!(users.contains("anna") && !users.contains("ben"));
+    assert!(json(&s, &["audit", "show"]).await.as_array().unwrap().iter().any(|e| e["action"] == "backup.restore"));
+    let _ = std::fs::remove_dir_all(dir);
     s.stop().await;
 }

@@ -1,4 +1,5 @@
 use crate::{Change, Shared};
+use relay_proto::ChannelId;
 use relay_store::{NOTIFY, StoreError, sqlx::postgres::PgListener};
 use std::time::Duration;
 
@@ -16,6 +17,13 @@ pub async fn spawn(app: &Shared) -> Result<(), StoreError> {
                         tracing::error!(error = %e, "plugins not reloaded");
                     }
                 }
+                Ok(n) if n.payload() == "settings" => {
+                    if let Err(e) = a.store.reload_settings().await {
+                        tracing::error!(error = %e, "settings not reloaded");
+                    }
+                    let _ = a.changes.send(Change { channel: ChannelId(uuid::Uuid::nil()), access: true });
+                }
+                Ok(n) if n.payload() == "people" => { let _ = a.changes.send(Change { channel: ChannelId(uuid::Uuid::nil()), access: true }); }
                 Ok(n) => {
                     let (access, id) = n.payload().strip_prefix('*').map_or((false, n.payload()), |id| (true, id));
                     if let Ok(channel) = id.parse() {
@@ -39,6 +47,13 @@ pub async fn spawn(app: &Shared) -> Result<(), StoreError> {
             tokio::time::sleep(Duration::from_secs(600)).await;
         }
     });
+    let a = app.clone();
+    until_stop(app, async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            crate::mail::send_notices(&a).await;
+        }
+    });
     Ok(())
 }
 
@@ -52,6 +67,11 @@ fn until_stop(app: &Shared, job: impl Future<Output = ()> + Send + 'static) {
 
 /// Removes expired content and the files of deleted messages.
 pub async fn clean(app: &Shared) {
+    match app.store.promote_newcomers().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "newcomers became members"),
+        Err(e) => tracing::error!(error = %e, "newcomers not promoted"),
+    }
     match app.store.cleanup(app.cfg.audit_days).await {
         Ok(c) => tracing::debug!(?c, "cleanup"),
         Err(e) => tracing::error!(error = %e, "cleanup failed"),

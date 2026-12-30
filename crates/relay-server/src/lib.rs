@@ -1,11 +1,13 @@
 //! The Relay chat server.
 
+pub mod admin;
 pub mod auth;
 pub mod blobs;
 pub mod error;
 pub mod federation;
 pub mod jobs;
 pub mod limit;
+pub mod mail;
 pub mod plugins;
 pub mod routes;
 pub mod sync;
@@ -37,6 +39,7 @@ pub struct App {
     pub guard: Guard,
     pub fed_public: Vec<u8>,
     pub plugins: plugins::Plugins,
+    pub mail: Option<mail::Mailer>,
     pub stopping: watch::Sender<bool>,
 }
 pub type Shared = Arc<App>;
@@ -55,6 +58,7 @@ impl App {
             typing: Mutex::default(),
             limits: limit::Limits::default(),
             plugins: plugins::Plugins::default(),
+            mail: mail::Mailer::new(&cfg)?,
             stopping: watch::channel(false).0,
             cfg,
             store,
@@ -65,16 +69,23 @@ impl App {
     }
 
     pub async fn info(&self) -> error::Answer<ServerInfo> {
+        let e = self.effective();
         Ok(ServerInfo {
             server: self.cfg.server.clone(),
-            display_name: self.cfg.display_name.clone(),
+            display_name: e.display_name.unwrap_or_default(),
             protocol: PROTOCOL_VERSION,
             crypto_profile: self.cfg.profile,
             federation_key: self.fed_public.clone().into(),
-            open_registration: self.cfg.open_registration,
-            max_upload_bytes: self.cfg.max_upload,
-            imprint_url: self.cfg.imprint_url.clone(),
-            privacy_url: self.cfg.privacy_url.clone(),
+            open_registration: self.registration() != Registration::Invite,
+            starts_as_newcomer: self.registration() == Registration::Newcomer,
+            email_notices: self.email_notices(),
+            email_reset: self.email_reset(),
+            teams_by_admins: e.teams_by_admins == Some(true),
+            channels_by_admins: e.channels_by_admins == Some(true),
+            retention_days: e.retention_days,
+            max_upload_bytes: self.max_upload(),
+            imprint_url: e.imprint_url,
+            privacy_url: e.privacy_url,
             org_recovery: self.store.setting("org_recovery").await?,
         })
     }

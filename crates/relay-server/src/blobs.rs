@@ -17,9 +17,7 @@ pub struct Uploaded {
 
 impl App {
     pub fn blob_path(&self, id: BlobId) -> PathBuf {
-        let s = id.0.simple().to_string();
-        // The end of the id is random, the start is the time; use the end to spread the files.
-        self.cfg.data_dir.join("files").join(&s[30..]).join(s)
+        relay_store::backup::blob_path(&self.cfg.data_dir, id)
     }
 }
 
@@ -30,8 +28,8 @@ pub async fn upload(State(app): State<Shared>, auth: Auth, Path(channel): Path<C
         return Err(fail(ErrorCode::Forbidden, "you cannot post in this channel"));
     }
     let size: u64 = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse().ok()).ok_or_else(|| fail(ErrorCode::BadRequest, "the size of the file is missing"))?;
-    if size > app.cfg.max_upload {
-        return Err(fail(ErrorCode::TooLarge, format!("files can have at most {} MB", app.cfg.max_upload / 1024 / 1024)));
+    if size > app.max_upload() {
+        return Err(fail(ErrorCode::TooLarge, format!("files can have at most {} MB", app.max_upload() / 1024 / 1024)));
     }
     if !app.limits.allow(format!("upload {}", a.addr), 60.0, 60.0) {
         return Err(fail(ErrorCode::RateLimited, "too many uploads; please wait a moment"));
@@ -73,7 +71,7 @@ pub struct Where {
 
 pub async fn download(State(app): State<Shared>, auth: Auth, Path(id): Path<BlobId>, Query(w): Query<Where>, headers: HeaderMap) -> Answer<Response> {
     let a = auth.actor();
-    let ch = app.store.channel_for(w.channel, &a).await?;
+    app.store.channel_for(w.channel, &a).await?;
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_owned);
     match w.server.filter(|s| *s != app.cfg.server) {
         None => {
@@ -85,7 +83,7 @@ pub async fn download(State(app): State<Shared>, auth: Auth, Path(id): Path<Blob
         }
         Some(s) => {
             // Only servers that take part in the channel; otherwise this would be an open proxy.
-            if !ch.members.iter().any(|m| m.user.server() == s) {
+            if !app.store.server_in_channel(w.channel, &s).await? {
                 return Err(fail(ErrorCode::NotFound, "not found"));
             }
             let peer = app.store.peer(&s).await?;
