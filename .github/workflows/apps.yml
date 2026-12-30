@@ -74,6 +74,15 @@ jobs:
       - *checkout
       - run: rustup toolchain install $RUST --profile minimal -t aarch64-apple-ios,aarch64-apple-ios-sim && rustup default $RUST
       - *dx
+      # iOS 27 ends apps that were built with its own SDK and do not use scenes. Our window library
+      # (tao 0.34) does not. Apps built with the SDK of iOS 26 run on both.
+      # Can go when Dioxus has a release with this fix: https://github.com/DioxusLabs/dioxus/pull/5893
+      - name: Find the SDK of iOS 26
+        run: |
+          ls -d /Applications/Xcode*
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          DEVELOPER_DIR=$x/Contents/Developer xcrun --sdk iphonesimulator --show-sdk-version
+          echo "XCODE_26=$x/Contents/Developer" >> "$GITHUB_ENV"
       - run: dx bundle --desktop --release -p relay-app --package-types dmg --out-dir out
       - name: It starts on macOS
         timeout-minutes: 5
@@ -86,7 +95,7 @@ jobs:
           screencapture -x out/mac.png || true
           kill -0 $pid || { cat out/mac.log; find ~/Library/Logs/DiagnosticReports -name '*elay*' -exec head -c 6000 {} \;; exit 1; }
           kill $pid; sleep 1; hdiutil detach -force mac
-      - run: dx build --ios --release -p relay-app --target aarch64-apple-ios-sim
+      - run: DEVELOPER_DIR=$XCODE_26 dx build --ios --release -p relay-app --target aarch64-apple-ios-sim
       - name: It starts on iPhone and iPad
         timeout-minutes: 45
         run: |

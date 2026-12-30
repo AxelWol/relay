@@ -20,7 +20,8 @@ target_sdk = 36
 compile_sdk = 36
 
 [ios]
-deployment_target = "27.0"
+# Tested with 27. Not higher than the SDK it is built with, see .github/workflows/apps.yml.
+deployment_target = "26.0"
 
 [ios.plist]
 # Saved files show up in the "Files" app.
