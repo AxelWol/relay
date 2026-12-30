@@ -50,6 +50,8 @@ codegen-units = 4
 strip = "symbols"
 [profile.wasm-release]
 inherits = "release"
+# "symbols" would also remove what wasm-bindgen needs.
+strip = "debuginfo"
 opt-level = "s"
 lto = true
 codegen-units = 1

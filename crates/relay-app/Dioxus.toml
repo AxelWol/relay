@@ -1,0 +1,11 @@
+[application]
+name = "relay"
+asset_dir = "assets"
+
+[web.app]
+title = "Relay"
+base_path = "app-rs"
+
+[bundle]
+identifier = "org.relaychat.app"
+publisher = "Relay"

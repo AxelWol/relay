@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { a11y, person, startChat, strict, unique, write, PASSWORD } from './help';
+import { a11y, person, startChat, strict, unique, write, PASSWORD, START } from './help';
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`every screen follows WCAG 2.2 AA (${scheme})`, async ({ browser, page: start }) => {
     test.setTimeout(120_000);
     await start.emulateMedia({ colorScheme: scheme });
-    await start.goto('/');
+    await start.goto(START);
     await expect(start.getByLabel('User name')).toBeVisible();
     await a11y(start, 'sign in');
     await start.getByRole('button', { name: 'Use recovery code' }).click();
@@ -46,7 +46,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
 test('everything works with the keyboard alone', async ({ page }) => {
   const check = strict(page);
-  await page.goto('/');
+  await page.goto(START);
   await expect(page.getByLabel('User name')).toBeFocused();
   const go = async (name: RegExp) => {
     for (let i = 0; i < 60; i++) {

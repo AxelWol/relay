@@ -1,6 +1,8 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { type Browser, expect, type Page } from '@playwright/test';
 
+/** The same tests check both clients: `RELAY_CLIENT=rust` for the one written in Rust. */
+export const START = process.env['RELAY_CLIENT'] === 'rust' ? '/app-rs/' : '/';
 export const PASSWORD = 'korrekt pferd batterie';
 let n = 0;
 export const unique = (name: string) => `${name}${Date.now().toString(36)}${process.pid.toString(36)}${n++}`;
@@ -13,7 +15,7 @@ export function strict(page: Page) {
   return () => expect(problems).toEqual([]);
 }
 export async function register(page: Page, user: string, name: string): Promise<string> {
-  await page.goto('/');
+  await page.goto(START);
   await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByLabel('Your name').fill(name);
   await page.getByLabel('User name').fill(user);

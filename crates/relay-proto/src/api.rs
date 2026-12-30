@@ -91,7 +91,7 @@ pub struct CredentialSetup {
     pub sealed_account_key: B64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegisterRequest {
     pub username: String,
     pub display_name: String,
@@ -125,11 +125,11 @@ pub struct DeviceCertificate {
     pub signature: B64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PreloginRequest {
     pub username: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PreloginResponse {
     pub credentials: Vec<PreloginCredential>,
 }
@@ -141,7 +141,7 @@ pub struct PreloginCredential {
     pub kdf: KdfParams,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoginRequest {
     pub username: String,
     pub kind: CredentialKind,
@@ -154,7 +154,7 @@ pub struct LoginRequest {
     pub cookie: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionResponse {
     pub user: UserInfo,
     /// Bearer token; absent when a cookie was requested.
@@ -174,33 +174,33 @@ pub struct DeviceInfo {
 }
 
 /// Fresh single-use keys that let others add this device to a channel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeyPackageUpload {
     pub packages: Vec<B64>,
     /// Reusable fallback for when the single-use ones run out.
     pub last_resort: Option<B64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClaimedKeys {
     pub user: UserAddr,
     pub identity_key: B64,
     pub devices: Vec<ClaimedDevice>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClaimedDevice {
     pub device: DeviceId,
     pub key_package: B64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateTeam {
     pub name: String,
     #[serde(default)]
     pub description: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateChannel {
     pub team: Option<TeamId>,
     pub kind: ChannelKind,
@@ -236,7 +236,7 @@ mod double_option {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemberChange {
     pub user: UserAddr,
     /// `None` removes the person.
@@ -266,7 +266,7 @@ impl SendEvent {
 }
 
 /// A new encryption epoch, applied together with the membership change it implements.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PostCommit {
     /// Epoch the commit builds on; `None` sets up encryption for a new channel.
     pub base_epoch: Option<u64>,
@@ -280,7 +280,7 @@ pub struct PostCommit {
     pub members: Vec<MemberChange>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupInfoResponse {
     pub epoch: u64,
     pub group_info: B64,
@@ -317,13 +317,13 @@ pub struct Typing {
     pub user: UserAddr,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
     pub event: Event,
     pub channel_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub channel: ChannelId,
     pub event: EventId,

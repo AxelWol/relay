@@ -146,6 +146,7 @@
   "file.open": "Open {name} ({size})",
   "file.save": "Save {name} ({size})",
   "file.no_alt": "Image without description: {name}",
+  "file.saved": "Saved as {path}",
   "file.failed": "This file could not be opened",
   "new.title": "New message",
   "new.who": "Who do you want to write to?",

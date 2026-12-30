@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { PASSWORD, person } from './help';
+import { PASSWORD, person, START } from './help';
 
 async function signOut(page: Page) {
   await page.getByRole('button', { name: 'Settings' }).click();
@@ -13,7 +13,7 @@ const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conv
 test('only one tab uses the keys', async ({ browser }) => {
   const anna = await person(browser, 'Anna');
   const second = await anna.context.newPage();
-  await second.goto('/');
+  await second.goto(START);
   await expect(second.getByRole('heading', { name: 'Relay is open in another tab' })).toBeVisible();
   await second.getByRole('button', { name: 'Use here' }).click();
   await inside(second);
@@ -21,6 +21,7 @@ test('only one tab uses the keys', async ({ browser }) => {
 });
 
 test('a passkey opens the account without a password', async ({ browser }) => {
+  test.skip(START !== '/', 'passkeys work in the React client only');
   const anna = await person(browser, 'Anna');
   const cdp = await anna.context.newCDPSession(anna.page);
   await cdp.send('WebAuthn.enable');

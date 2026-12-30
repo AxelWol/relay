@@ -1,0 +1,101 @@
+#![cfg_attr(all(feature = "desktop", not(debug_assertions)), windows_subsystem = "windows")]
+//! Relay for the browser (WebAssembly), Windows, macOS, Linux, Android, iPhone and iPad.
+//!
+//! The look, the texts and everything about encryption are shared with the React client.
+
+mod auth;
+mod conversation;
+mod details;
+mod dom;
+mod people;
+mod platform;
+mod settings;
+mod sidebar;
+mod store;
+mod texts;
+mod ui;
+
+use dioxus::prelude::*;
+use store::*;
+use texts::t;
+
+const CSS: Asset = asset!("/assets/relay.css");
+const FONTS: Asset = asset!("/assets/fonts");
+pub const ICON: Asset = asset!("/assets/icon.svg");
+
+fn main() {
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    {
+        use dioxus::desktop::{Config, WindowBuilder};
+        let mut c = Config::new()
+            .with_window(WindowBuilder::new().with_title("Relay").with_inner_size(dioxus::desktop::LogicalSize::new(1180.0, 780.0)))
+            .with_menu(None)
+            .with_disable_context_menu(!cfg!(debug_assertions))
+            .with_root_name("root")
+            .with_custom_head(head());
+        if let Some(d) = platform::folder() { c = c.with_data_directory(d.join("window")); }
+        LaunchBuilder::desktop().with_cfg(c).launch(App);
+    }
+    #[cfg(all(feature = "mobile", not(feature = "desktop"), not(target_arch = "wasm32")))]
+    LaunchBuilder::mobile().with_cfg(dioxus::mobile::Config::new().with_root_name("root").with_custom_head(head())).launch(App);
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    {
+        console_error_panic_hook::set_once();
+        LaunchBuilder::web().with_cfg(dioxus::web::Config::new().rootname("root")).launch(App);
+    }
+    #[cfg(not(any(all(feature = "web", target_arch = "wasm32"), all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))))]
+    panic!("choose a platform: --features web, desktop or mobile");
+}
+/// Functions of `dom.js`, and a policy that lets the window load pictures only from inside the app.
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))]
+fn head() -> String {
+    format!(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'; img-src 'self' data: blob: dioxus: http://dioxus.index.html; media-src data: blob:\"><script>{}</script>",
+        dom::script()
+    )
+}
+
+#[component]
+fn App() -> Element {
+    use_hook(|| boot(false));
+    // The page exists only now: before that there is nothing to set the language on.
+    use_effect(|| { auth::apply_look(); dom::relay_keys(); });
+    use_effect(|| {
+        let n: usize = SNAPSHOT.read().iter().flat_map(|s| &s.channels).map(|c| c.unread).sum();
+        let title = if n > 0 { format!("({n}) Relay") } else { "Relay".into() };
+        dom::relay_title(&title);
+        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+        dioxus::desktop::window().set_title(&title);
+    });
+    let phase = PHASE();
+    let offline = phase == Phase::In && !ONLINE();
+    rsx! {
+        document::Stylesheet { href: "{FONTS}/font.css" }
+        document::Stylesheet { href: CSS }
+        match (phase, CODE()) {
+            (Phase::In, Some(code)) => rsx! { auth::FirstCode { code } },
+            (Phase::In, None) => rsx! {
+                a { class: "skip", href: "#main", onclick: move |e| { e.prevent_default(); dom::relay_focus("main") }, {t("app.skip")} }
+                if offline { p { class: "offline", {t("app.offline")} } }
+                div { class: if CURRENT().is_some() { "app has-chat" } else { "app" }, sidebar::Sidebar {} conversation::Conversation {} }
+            },
+            (Phase::Out, _) => rsx! { auth::Auth {} },
+            (Phase::Loading, _) => rsx! { auth::Page { title: "Relay", p { role: "status", {t("app.loading")} } } },
+            (Phase::Elsewhere, _) => rsx! {
+                auth::Page { title: t("app.elsewhere"),
+                    p { {t("app.elsewhere_text")} }
+                    if platform::WEB { button { class: "primary", onclick: move |_| boot(true), {t("app.use_here")} } }
+                }
+            },
+            (Phase::Broken, _) => rsx! {
+                auth::Page { title: t("app.broken"),
+                    p { {t("error.storage")} }
+                    button { class: "primary", onclick: move |_| if platform::WEB { platform::restart() } else { boot(false) }, {t("app.reload")} }
+                }
+            },
+        }
+        ui::AskDialog {}
+        div { id: "live", class: "sr", aria_live: "polite", for (i, x) in LIVE() { p { key: "{i}", "{x}" } } }
+        div { class: "sr", role: "status", if offline { {t("app.offline")} } }
+    }
+}

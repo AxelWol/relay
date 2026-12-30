@@ -1,0 +1,456 @@
+//! Messages of the open conversation and the field to write in.
+
+use crate::{details::Details, dom, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*};
+use dioxus::{html::FileData, prelude::*};
+use relay_client::{Error, format::{Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
+use relay_proto::*;
+use serde::Deserialize;
+
+/// Types the page may show. Anything else, above all HTML and SVG, can only be saved.
+const INLINE: [&str; 12] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "video/mp4", "video/webm", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm", "audio/wav"];
+const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
+
+#[component]
+pub fn Text(spans: Vec<Span>) -> Element {
+    rsx! {
+        for (i, s) in spans.into_iter().enumerate() {
+            match s.style {
+                Style::Bold => rsx! { strong { key: "{i}", "{s.text}" } },
+                Style::Italic => rsx! { em { key: "{i}", "{s.text}" } },
+                Style::Code => rsx! { code { key: "{i}", "{s.text}" } },
+                Style::CodeBlock => rsx! { pre { key: "{i}", tabindex: "0", code { "{s.text}" } } },
+                Style::Mention => rsx! { span { key: "{i}", class: "mention", "{s.text}" } },
+                Style::Link => rsx! { a { key: "{i}", href: "{s.text}", target: "_blank", rel: "noopener noreferrer nofollow", "{s.text}" } },
+                Style::Text => rsx! { span { key: "{i}", "{s.text}" } },
+            }
+        }
+    }
+}
+
+#[component]
+fn File(channel: ChannelId, a: Attachment) -> Element {
+    let inline = INLINE.contains(&a.mime.as_str());
+    let kind = a.mime.split('/').next().unwrap_or_default().to_owned();
+    let mut url = use_signal(|| None::<String>);
+    let mut saved = use_signal(|| None::<String>);
+    let task = use_task();
+    let load = use_callback({
+        let a = a.clone();
+        move |save: bool| {
+            let a = a.clone();
+            task.run(async move {
+                let data = client()?.download(channel, &a).await?;
+                if save { saved.set(platform::save(&a.name, data).await?); }
+                else if let Ok(mut u) = url.try_write() { *u = Some(platform::media(&data, &a.mime)); }
+                Ok(())
+            });
+        }
+    });
+    let auto = inline && kind == "image" && a.size < 10_000_000;
+    use_hook(move || if auto { load.call(false) });
+    use_drop(move || if let Some(u) = url.peek().as_ref() { platform::free(u) });
+    let bytes = size(a.size);
+    let alt = a.alt.clone().unwrap_or_else(|| tv("file.no_alt", &[("name", &a.name)]));
+    rsx! {
+        figure { class: "file",
+            if let Some(u) = url() {
+                match kind.as_str() {
+                    "image" => rsx! { img { src: "{u}", alt: "{alt}" } },
+                    "video" => rsx! { video { src: "{u}", controls: true, aria_label: "{alt}" } },
+                    _ => rsx! { audio { src: "{u}", controls: true, aria_label: "{alt}" } },
+                }
+                if let (true, Some(x)) = (kind != "image", &a.alt) { figcaption { "{x}" } }
+            }
+            div { class: "buttons",
+                if inline && url.read().is_none() { button { onclick: move |_| load.call(false), {tv("file.open", &[("name", &a.name), ("size", &bytes)])} } }
+                button { class: "plain", onclick: move |_| load.call(true), {tv("file.save", &[("name", &a.name), ("size", &bytes)])} }
+            }
+            p { role: "status", class: "hint", if let Some(p) = saved() { {tv("file.saved", &[("path", &p)])} } }
+            Problem { text: (task.error)() }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Actions { reply: EventHandler<MessageView>, edit: EventHandler<MessageView>, person: EventHandler<Someone> }
+
+#[component]
+fn Row(c: ChannelView, m: MessageView, head: bool, answer: Option<(String, String)>, on: Actions) -> Element {
+    let mut open = use_signal(|| false);
+    let mut report = use_signal(|| false);
+    let task = use_task();
+    let (id, channel) = (m.id, c.id);
+    let by = m.sender_name.clone();
+    let iso = m.at.to_rfc3339();
+    if let Some(s) = &m.system {
+        let (kind, user, role) = match s {
+            System::Added { user } => ("added", user.clone(), String::new()), System::Joined => ("joined", String::new(), String::new()),
+            System::Removed { user } => ("removed", user.clone(), String::new()), System::Left => ("left", String::new(), String::new()),
+            System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::Settings { .. } => ("settings", String::new(), String::new()),
+        };
+        let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
+        return rsx! { li { id: "m-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
+    }
+    let react = move |emoji: String, remove: bool| task.run(async move {
+        client()?.send(channel, Content::Reaction { target: id, emoji, remove }).await?;
+        refresh().await;
+        if let Ok(mut o) = open.try_write() { *o = false; }
+        Ok(())
+    });
+    let names = |users: &[UserAddr]| users.iter().map(|u| c.info.members.iter().find(|x| x.user == *u).map_or_else(|| short(u), |x| x.display_name.clone())).collect::<Vec<_>>().join(", ");
+    let readable = matches!(m.state, MessageState::Ok | MessageState::IdentityChanged);
+    let status = match m.state { MessageState::Deleted => Some("msg.deleted"), MessageState::NoKey => Some("msg.no_key"), MessageState::Forged => Some("msg.forged"), _ => None };
+    let who = Someone { user: m.sender.clone(), name: by.clone() };
+    let actions = tv("msg.actions", &[("name", &by)]);
+    let class = format!("message{}{}", if m.mentions_me { " for-me" } else { "" }, if head { " head" } else { "" });
+    let has = |e: &str| m.reactions.iter().any(|r| r.emoji == e && r.mine);
+    rsx! {
+        li { id: "m-{id}", class, tabindex: "-1",
+            if head {
+                p { class: "by",
+                    button { class: "name", title: "{m.sender}", onclick: { let w = who.clone(); move |_| on.person.call(w.clone()) }, {m.via.clone().unwrap_or_else(|| by.clone())} }
+                    if m.via.is_some() { span { class: "tag", {tv("msg.via", &[("name", &if by == m.sender.to_string() { short(&m.sender) } else { by.clone() })])} } }
+                    if m.bot { span { class: "tag", {t("msg.bot")} } }
+                    time { datetime: "{iso}", {time(m.at)} }
+                }
+            } else { span { class: "sr", "{by}, " {time(m.at)} } }
+            if m.state == MessageState::IdentityChanged {
+                p { class: "warning", {tv("msg.identity", &[("name", &by)])} " " button { onclick: move |_| on.person.call(who.clone()), {t("msg.check")} } }
+            }
+            if let (Some(r), true) = (m.reply_to, readable) {
+                button { class: "quote", onclick: move |_| go(open_at(channel, r)),
+                    match &answer {
+                        Some((name, body)) => rsx! { strong { "{name}" } " " {if body.is_empty() { t("msg.file") } else { body.chars().take(120).collect() }} },
+                        None => rsx! { {t("msg.reply_gone")} },
+                    }
+                }
+            }
+            if let Some(s) = status { p { class: "quiet", em { {t(s)} } } }
+            else if !m.body.is_empty() { div { class: "body", Text { spans: m.spans.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
+            if readable { for a in m.attachments.clone() { File { key: "{a.blob}", channel, a } } }
+            if !m.reactions.is_empty() {
+                ul { class: "reactions",
+                    for r in m.reactions.clone() {
+                        li { key: "{r.emoji}",
+                            button { aria_pressed: "{r.mine}", aria_label: tn("msg.reaction", r.users.len(), &[("emoji", &r.emoji), ("names", &names(&r.users))]), title: names(&r.users),
+                                onclick: { let e = r.emoji.clone(); move |_| react(e.clone(), r.mine) }, "{r.emoji} {r.users.len()}" }
+                        }
+                    }
+                }
+            }
+            if readable {
+                div { class: "actions",
+                    button { class: "plain toggle", aria_expanded: "{open}", aria_label: "{actions}", onclick: move |_| open.toggle(), "•••" }
+                    if open() {
+                        div { class: "buttons", role: "group", aria_label: "{actions}",
+                            if c.can.post {
+                                for e in QUICK { button { key: "{e}", aria_label: tv("msg.react", &[("emoji", &e)]), onclick: { let mine = has(e); move |_| react(e.into(), mine) }, "{e}" } }
+                                button { onclick: { let m = m.clone(); move |_| { open.set(false); on.reply.call(m.clone()) } }, {t("msg.reply")} }
+                                if m.mine { button { onclick: { let m = m.clone(); move |_| { open.set(false); on.edit.call(m.clone()) } }, {t("msg.edit")} } }
+                            }
+                            if m.mine || c.can.moderate {
+                                button { onclick: move |_| ask(t("msg.delete_ask"), t("msg.delete"), move |()| task.run(async move { client()?.delete(channel, id).await?; refresh().await; Ok(()) })), {t("msg.delete")} }
+                            }
+                            if !m.mine { button { onclick: move |_| report.set(true), {t("msg.report")} } }
+                        }
+                    }
+                }
+            }
+            Problem { text: (task.error)() }
+            if report() { Report { channel, id, secret: c.info.level != SecurityLevel::Open, onclose: move |()| report.set(false) } }
+        }
+    }
+}
+
+#[component]
+fn Report(channel: ChannelId, id: EventId, secret: bool, onclose: EventHandler<()>) -> Element {
+    let reason = use_signal(String::new);
+    let mut share = use_signal(|| false);
+    let mut done = use_signal(|| false);
+    let task = use_task();
+    rsx! {
+        Dialog { title: t("msg.report_title"), onclose,
+            if done() { p { role: "status", {t("msg.reported")} } } else {
+                Form { task, submit: t("msg.report"),
+                    onsubmit: move |()| task.run(async move { client()?.report(channel, id, &val(reason), val(share) || !secret).await?; done.set(true); Ok(()) }),
+                    Field { label: t("msg.report_reason"), value: reason, required: true, focus: true }
+                    if secret { Check { label: t("msg.report_text"), hint: t("msg.report_hint"), checked: share(), onchange: move |v| share.set(v) } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn Conversation() -> Element {
+    let mut details = use_signal(|| false);
+    let mut reply = use_signal(|| None::<MessageView>);
+    let mut edit = use_signal(|| None::<MessageView>);
+    let mut person = use_signal(|| None::<Someone>);
+    let mut at_end = use_signal(|| true);
+    let mut known = use_signal(|| None::<EventId>);
+    let older = use_task();
+    let id = CURRENT();
+    // A new conversation is on screen only once the snapshot knows it.
+    let shown = use_memo(|| CURRENT().filter(|id| SNAPSHOT.read().as_ref().is_some_and(|s| s.channels.iter().any(|c| c.id == *id))));
+    // Another conversation starts at its end, with an empty reply line.
+    use_effect(move || {
+        if shown().is_some() {
+            reply.set(None); edit.set(None); known.set(None); at_end.set(true);
+            dom::relay_focus("chat-title");
+        }
+    });
+    use_effect(move || {
+        let t = TIMELINE.read();
+        PENDING.read();
+        let Some(ch) = CURRENT() else { return };
+        if at_end() { dom::relay_end("chat-list"); }
+        let Some(last) = t.as_ref().and_then(|t| t.messages.last()) else { return };
+        let before = *known.peek();
+        if before != Some(last.id) { known.set(Some(last.id)); }
+        if before.is_some_and(|k| k != last.id) && !last.mine && last.state == MessageState::Ok && last.system.is_none() {
+            let text = if last.body.is_empty() { crate::texts::t("msg.file") } else { last.body.clone() };
+            announce(tv("msg.new_from", &[("name", last.via.as_ref().unwrap_or(&last.sender_name)), ("text", &text)]));
+        }
+        if at_end() { go(async move { if let Ok(c) = client() && c.mark_read(ch).await.is_ok() { refresh().await } }); }
+    });
+    let on = Actions {
+        reply: use_callback(move |m| { edit.set(None); reply.set(Some(m)); }), edit: use_callback(move |m| { reply.set(None); edit.set(Some(m)); }), person: use_callback(move |p| person.set(Some(p))),
+    };
+    let Some(c) = id.and_then(channel) else {
+        return rsx! { main { id: "main", class: "chat none", tabindex: "-1", h1 { {t("chat.pick")} } } };
+    };
+    let ch = c.id;
+    let level = word(c.info.level);
+    let timeline = TIMELINE.read();
+    let messages = timeline.as_ref().map(|t| t.messages.as_slice()).unwrap_or_default();
+    let pending: Vec<_> = PENDING.read().iter().filter(|p| p.channel == ch).cloned().collect();
+    let locked: Vec<_> = c.info.members.iter().filter(|m| !c.can_read.contains(&m.user)).map(|m| m.display_name.as_str()).collect();
+    let names = locked.join(", ");
+    let rows = messages.iter().enumerate().map(|(i, m)| {
+        let p = i.checked_sub(1).and_then(|i| messages.get(i));
+        let new_day = p.is_none_or(|p| local_day(p.at) != local_day(m.at));
+        let head = new_day || m.reply_to.is_some() || p.is_none_or(|p| p.system.is_some() || p.sender != m.sender || p.via != m.via || (m.at - p.at).num_minutes() >= 5);
+        let answer = m.reply_to.and_then(|r| messages.iter().find(|x| x.id == r)).map(|a| (a.sender_name.clone(), a.body.clone()));
+        rsx! {
+            Fragment { key: "{m.id}",
+                if new_day { li { class: "day", h2 { {day(m.at)} } } }
+                Row { c: c.clone(), m: m.clone(), head, answer, on }
+            }
+        }
+    });
+    rsx! {
+        main { id: "main", class: "chat", tabindex: "-1",
+            header {
+                button { class: "plain only-small", onclick: move |_| go(open(None)), {t("common.back")} }
+                div { class: "grow",
+                    h1 { id: "chat-title", tabindex: "-1", "{c.title}" }
+                    if !c.info.topic.is_empty() { p { class: "quiet small", "{c.info.topic}" } }
+                }
+                button { class: "lvl", aria_expanded: "{details}", onclick: move |_| details.toggle(),
+                    LevelIcon { level: level.clone() } span { {t(&format!("level.{level}"))} } span { class: "sr", ", " {t("chat.details")} }
+                }
+            }
+            div { id: "chat-list", class: "scroll", role: "region", aria_label: tv("chat.messages", &[("name", &c.title)]), tabindex: "0",
+                onscroll: move |e| { let end = f64::from(e.scroll_height()) - e.scroll_top() - f64::from(e.client_height()) < 60.0; if end != *at_end.peek() { at_end.set(end) } },
+                if timeline.as_ref().is_some_and(|t| t.has_older) {
+                    button { aria_disabled: "{older.busy}",
+                        onclick: move |_| older.run(async move { at_end.set(false); dom::relay_keep("chat-list"); client()?.load_older(ch).await?; refresh().await; Ok(()) }),
+                        if (older.busy)() { {t("common.working")} } else { {t("chat.older")} }
+                    }
+                }
+                if timeline.is_some() && messages.is_empty() && pending.is_empty() { p { class: "quiet", {t("chat.empty")} } }
+                ol {
+                    {rows}
+                    for p in pending { Pending { key: "p{p.id}", p } }
+                }
+            }
+            if !at_end() { button { class: "to-end", onclick: move |_| at_end.set(true), {t("chat.to_end")} } }
+            if c.waiting { p { class: "note", {t("chat.waiting")} } }
+            else if !locked.is_empty() {
+                details { class: "note", summary { {tn("chat.no_access", locked.len(), &[("names", &names)])} } p { {t("chat.no_access_text")} } }
+            }
+            p { class: "typing quiet small", if !c.typing.is_empty() { {tn("chat.typing", c.typing.len(), &[("names", &c.typing.join(", "))])} } }
+            Composer { key: "{ch}", c: c.clone(), reply: reply(), edit: edit(), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit }
+        }
+        if details() { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } }
+        if let Some(who) = person() { PersonDialog { key: "{who.user}", who, onclose: move |()| person.set(None) } }
+    }
+}
+
+#[component]
+fn Pending(p: Outgoing) -> Element {
+    let id = p.id;
+    rsx! {
+        li { class: "message head",
+            div { class: "body", "{p.text}" for (f, _) in p.files.iter() { div { {f.name()} } } }
+            match &p.error {
+                None => rsx! { span { class: "quiet small", {p.uploading.as_ref().map_or_else(|| t("msg.sending"), |n| tv("write.uploading", &[("name", n)]))} } },
+                Some(e) => rsx! {
+                    div { role: "alert",
+                        p { class: "problem", {t("msg.not_sent")} " {e}" }
+                        div { class: "buttons",
+                            button { onclick: { let p = p.clone(); move |_| post(p.clone()) }, {t("msg.retry")} }
+                            button { onclick: move |_| discard(id), {t("msg.discard")} }
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct Command { name: String, help: String }
+
+/// The last word if it starts a mention, or a command at the very beginning.
+fn token(text: &str) -> Option<(char, &str)> {
+    let word = text.rsplit(char::is_whitespace).next()?;
+    match word.chars().next()? {
+        '@' => Some(('@', &word[1..])),
+        '/' if word.len() == text.len() && !word[1..].contains('/') => Some(('/', &word[1..])),
+        _ => None,
+    }
+}
+
+static DRAFTS: GlobalSignal<std::collections::HashMap<ChannelId, String>> = Signal::global(Default::default);
+
+#[component]
+fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView>, ondone: EventHandler<()>, onedit: EventHandler<MessageView>) -> Element {
+    let ch = c.id;
+    let mut text = use_signal(|| DRAFTS.peek().get(&ch).cloned().unwrap_or_default());
+    let mut files = use_signal(Vec::<(FileData, String)>::new);
+    let mut task = use_task();
+    let mut last_typing = use_signal(|| None::<chrono::DateTime<chrono::Utc>>);
+    let is_open = c.info.level == SecurityLevel::Open;
+    let commands = use_resource(move || async move { if is_open { get::<Vec<Command>>("/v1/commands").await.unwrap_or_default() } else { vec![] } });
+    let now = (edit.as_ref().map(|m| (m.id, m.body.clone())), reply.as_ref().map(|m| m.id));
+    let target = use_memo(use_reactive!(|(now,)| now));
+    use_effect(move || {
+        let (e, r) = target();
+        if let Some((_, body)) = &e { text.set(body.clone()); }
+        if e.is_some() || r.is_some() { dom::relay_focus("chat-text"); }
+    });
+    use_drop(move || { if target.peek().0.is_none() { DRAFTS.write().insert(ch, text.peek().clone()); } });
+
+    if c.info.archived { return rsx! { p { class: "composer quiet", {t("chat.archived")} } } }
+    if !c.can.post { return rsx! { p { class: "composer quiet", {t("chat.read_only")} } } }
+
+    let level = word(c.info.level);
+    let label = tv("write.label", &[("name", &c.title)]);
+    let options: Vec<(String, String)> = match token(&text.read()) {
+        Some(('@', w)) => { let w = w.to_lowercase(); c.info.members.iter().filter(|m| m.user.name().starts_with(&w) || m.display_name.to_lowercase().starts_with(&w)).take(6).map(|m| (short(&m.user), m.display_name.clone())).collect() }
+        Some(('/', w)) => commands.read().iter().flatten().filter(|x| x.name.starts_with(w)).take(6).map(|x| (format!("/{}", x.name), x.help.clone())).collect(),
+        _ => vec![],
+    };
+    let mut complete = move |v: &str| {
+        let old = text.peek().clone();
+        let at = old.len() - token(&old).map_or(0, |(_, w)| w.len() + 1);
+        text.set(format!("{}{v} ", &old[..at]));
+        dom::relay_focus("chat-text");
+    };
+    let first = options.first().map(|o| o.0.clone()).filter(|v| token(&text.read()).is_some_and(|(s, w)| !w.is_empty() && *v != format!("{s}{w}")));
+    let members = c.info.members.clone();
+    let editing = edit.clone();
+    let answer = reply.as_ref().map(|r| r.id);
+    let mut cancel = { let e = edit.is_some(); move || { if e { text.set(String::new()) } ondone.call(()) } };
+    let mut cancel_key = cancel;
+    let send = move |e: FormEvent| {
+        e.prevent_default();
+        let body = text.peek().trim().to_owned();
+        if body.is_empty() && files.peek().is_empty() { return }
+        text.set(String::new());
+        task.error.set(None);
+        dom::relay_focus("chat-text");
+        ondone.call(());
+        let Some(m) = editing.clone() else {
+            let own = SNAPSHOT.peek().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
+            post(Outgoing { id: number(), channel: ch, mentions: mentions(&body, &members, &own), text: body, reply_to: answer, files: files.take(), uploading: None, error: None });
+            return;
+        };
+        go(async move {
+            let r = async { client()?.send(ch, Content::Edit { target: m.id, body: body.clone() }).await?; refresh().await; Ok::<_, Error>(()) }.await;
+            if let Err(e) = r {
+                onedit.call(MessageView { body, ..m });
+                task.error.set(Some(crate::texts::error(&e)));
+            }
+        });
+    };
+    rsx! {
+        form { class: "composer {level}", onsubmit: send,
+            if edit.is_some() || reply.is_some() {
+                p { class: "context",
+                    {match &reply { Some(r) => tv("msg.reply_to", &[("name", &r.sender_name)]), None => t("write.editing") }} " "
+                    button { r#type: "button", class: "link", onclick: move |_| cancel(), {t("common.cancel")} }
+                }
+            }
+            Problem { text: (task.error)() }
+            if !files.read().is_empty() {
+                ul { class: "plain-list files",
+                    for (i, (f, _)) in files().into_iter().enumerate() {
+                        li { key: "{i}{f.name()}",
+                            if f.content_type().is_some_and(|t| ["image/", "video/", "audio/"].iter().any(|k| t.starts_with(k))) { Alt { label: tv("write.alt", &[("name", &f.name())]), onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.1 = v } } }
+                            else { span { {f.name()} } }
+                            button { r#type: "button", class: "plain", onclick: move |_| { files.write().remove(i); }, {tv("write.remove_file", &[("name", &f.name())])} }
+                        }
+                    }
+                }
+            }
+            if !options.is_empty() {
+                ul { class: "suggest", aria_label: t("write.suggest"),
+                    for (v, l) in options { li { key: "{v}", button { r#type: "button", onclick: { let v = v.clone(); move |_| complete(&v) }, strong { "{v}" } " {l}" } } }
+                }
+            }
+            label { class: "sr", r#for: "chat-text", "{label}" }
+            textarea { id: "chat-text", rows: "1", value: "{text}", placeholder: "{label}", aria_describedby: "chat-keys",
+                oninput: move |e| {
+                    text.set(e.value());
+                    let now = chrono::Utc::now();
+                    if !e.value().is_empty() && last_typing.peek().is_none_or(|l| (now - l).num_seconds() >= 4) {
+                        last_typing.set(Some(now));
+                        go(async move { if let Ok(c) = client() { let _ = c.typing(ch).await; } });
+                    }
+                },
+                onkeydown: move |e| match e.key() {
+                    Key::Tab if !e.modifiers().shift() => if let Some(v) = &first { e.prevent_default(); complete(v) },
+                    Key::Escape => cancel_key(),
+                    _ => {}
+                },
+            }
+            div { class: "bar",
+                span { class: "quiet small level-note {level}", {t(&format!("level.{level}"))} ": " {t(&format!("level.{level}_short"))} }
+                if edit.is_none() {
+                    label { class: "button", {t("write.attach")}
+                        input { class: "sr", r#type: "file", multiple: true, onchange: move |e| files.write().extend(e.files().into_iter().map(|f| (f, String::new()))) }
+                    }
+                }
+                button { class: "primary", if edit.is_some() { {t("common.save")} } else { {t("write.send")} } }
+            }
+            p { id: "chat-keys", class: "sr", {t("write.keys")} }
+        }
+    }
+}
+#[component]
+fn Alt(label: String, onchange: EventHandler<String>) -> Element {
+    let v = use_signal(String::new);
+    use_effect(move || onchange.call(v()));
+    rsx! { Field { label, value: v, optional: true } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn suggestions_while_writing() {
+        assert_eq!(token("Hallo @an"), Some(('@', "an")));
+        assert_eq!(token("/umf"), Some(('/', "umf")));
+        assert_eq!(token("a /b"), None);
+        assert_eq!(token("mail@an"), None);
+        assert_eq!(token("é@"), None);
+    }
+    #[test]
+    fn message_text_is_never_markup() {
+        let html = dioxus_ssr::render_element(rsx! { Text { spans: relay_client::format::spans("<img src=x onerror=alert(1)> **fett** https://a.org/\"><script>") } });
+        assert!(!html.contains("<img") && !html.contains("<script") && html.contains("<strong"), "{html}");
+    }
+}

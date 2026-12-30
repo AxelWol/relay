@@ -6,13 +6,13 @@ use relay_proto::{policy::{self, Action}, *};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Snapshot {
     pub me: UserInfo,
     pub server: ServerInfo,
     pub channels: Vec<ChannelView>,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChannelView {
     pub id: ChannelId,
     pub title: String,
@@ -32,7 +32,7 @@ pub struct ChannelView {
     pub other_servers: Vec<String>,
 }
 /// What this person may do in a channel. Buttons for anything else are not shown.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Can {
     pub post: bool,
     pub add: bool,
@@ -40,12 +40,12 @@ pub struct Can {
     pub settings: bool,
     pub moderate: bool,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Timeline {
     pub messages: Vec<MessageView>,
     pub has_older: bool,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageView {
     pub id: EventId,
     pub seq: i64,
@@ -93,7 +93,7 @@ pub enum System {
     Role { user: String, role: Role },
     Settings { name: String },
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchResult {
     pub channel: ChannelId,
     pub channel_title: String,
@@ -102,7 +102,7 @@ pub struct SearchResult {
     pub sender_name: String,
     pub body: String,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PersonView {
     pub user: UserAddr,
     pub known: bool,

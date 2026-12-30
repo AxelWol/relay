@@ -1,9 +1,53 @@
 [package]
 name = "relay-app"
+description = "Relay for the browser, Windows, macOS, Linux, Android, iPhone and iPad"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+web = ["dioxus/web"]
+desktop = ["dioxus/desktop", "dep:rfd"]
+mobile = ["dioxus/mobile"]
+
+[dependencies]
+dioxus = { version = "0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "document", "asset", "mounted"] }
+relay-client.workspace = true
+relay-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+qrcodegen = "1.8"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+# dioxus-web needs this feature but does not ask for it.
+web-sys = { version = "0.3", features = ["Location"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+relay-crypto.workspace = true
+tokio = { workspace = true }
+dirs = "6"
+sys-locale = "0.3"
+rfd = { version = "0.17", optional = true, default-features = false, features = ["xdg-portal"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "ios", target_os = "linux"))'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[dev-dependencies]
+dioxus-ssr = "0.7.10"
 
 [lints]
 workspace = true

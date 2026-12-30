@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "wasm": "node scripts/wasm.mjs",
+    "rust-app": "node scripts/rust-app.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit && oxlint --deny-warnings",
