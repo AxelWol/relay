@@ -1,6 +1,8 @@
 [application]
 name = "relay"
 asset_dir = "assets"
+android_manifest = "android/AndroidManifest.xml"
+android_main_activity = "android/MainActivity.kt"
 
 [web.app]
 title = "Relay"

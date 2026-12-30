@@ -53,12 +53,16 @@ pub fn dark() -> bool {
     })
     .is_ok_and(|mode| mode & NIGHT_MASK == NIGHT_YES)
 }
-/// Makes the clock and the other signs at the edges of the screen readable on our background.
+/// Makes the clock and the other signs at the edges of the screen readable: dark on our light
+/// background or the other way round. Android 15 and newer draw our page there anyway.
 /// Has to run on the main thread, with what that thread gives us.
 pub fn bars(env: &mut JNIEnv, activity: &JObject, dark: bool) {
     const DARK_SIGNS: i32 = 0x2000 | 0x10; // at the top and at the bottom
     let mut set = || -> Result<(), Error> {
         let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        let mist = JValue::Int(if dark { 0xff0b_121e_u32 } else { 0xffe9_eef3 }.cast_signed());
+        env.call_method(&window, "setStatusBarColor", "(I)V", &[mist])?;
+        env.call_method(&window, "setNavigationBarColor", "(I)V", &[mist])?;
         let view = env.call_method(window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
         let now = env.call_method(&view, "getSystemUiVisibility", "()I", &[])?.i()?;
         let new = if dark { now & !DARK_SIGNS } else { now | DARK_SIGNS };

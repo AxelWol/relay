@@ -8,7 +8,7 @@ import path from 'node:path';
 const web = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const root = path.resolve(web, '../..');
 const target = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
-const out = path.join(target, 'dx/relay-app/release/web/public');
+const out = path.join(target, 'dx/relay/release/web/public');
 // Old files have other names, so without this they would be shipped as well.
 rmSync(out, { recursive: true, force: true });
 execFileSync('dx', ['build', '--web', '--release', '-p', 'relay-app', '--debug-symbols', 'false'], { cwd: root, stdio: 'inherit' });

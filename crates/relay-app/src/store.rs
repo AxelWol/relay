@@ -1,11 +1,11 @@
 //! What is on screen, and the actions that change it.
 
 use crate::{dom, platform, texts};
-use dioxus::prelude::*;
+use dioxus::{core::Runtime, prelude::*};
 use relay_client::{Client, Error, Result, view::{ChannelView, Snapshot, Timeline}};
 use relay_proto::{ChannelId, Content, EventId, UserAddr};
 use serde_json::Value;
-use std::{future::Future, sync::Arc};
+use std::{cell::RefCell, future::Future, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase { Loading, Elsewhere, Broken, Out, In }
@@ -60,8 +60,33 @@ pub fn number() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
+/// What the parts of the screen remember. Dioxus forgets it when the last holder is gone, and the
+/// app would end if something was written there afterwards.
+#[derive(Clone, Default)]
+pub struct Hold(#[expect(dead_code, reason = "holding is all it does")] Vec<Owner<UnsyncStorage>>);
+thread_local! { static HELD: RefCell<Option<Hold>> = const { RefCell::new(None) }; }
+impl Hold {
+    /// Of the part that is at work now and of everything around it.
+    pub fn now() -> Self {
+        // Work that is already held may have outlived its part of the screen, so do not look there.
+        if let Some(h) = HELD.with_borrow(Clone::clone) { return h }
+        let Some(runtime) = Runtime::try_current() else { return Self::default() };
+        Self(std::iter::successors(runtime.try_current_scope_id(), |s| runtime.parent_scope(*s)).map(|s| runtime.scope_owner(s)).collect())
+    }
+    pub fn during<T>(&self, f: impl FnOnce() -> T) -> T {
+        let before = HELD.replace(Some(self.clone()));
+        let r = f();
+        HELD.set(before);
+        r
+    }
+}
+
 /// Runs work that has to finish even if the part of the screen that started it closes.
-pub fn go(f: impl Future<Output = ()> + 'static) { dioxus::core::spawn_forever(f); }
+/// Not for work without an end: it would keep everything that was typed there.
+pub fn go(f: impl Future<Output = ()> + 'static) {
+    let (hold, mut f) = (Hold::now(), Box::pin(f));
+    dioxus::core::spawn_forever(std::future::poll_fn(move |cx| hold.during(|| f.as_mut().poll(cx))));
+}
 
 pub fn client() -> Result<Arc<Client>> {
     CLIENT.peek().clone().ok_or(Error::Invalid("unauthorized", "not signed in"))
@@ -100,7 +125,7 @@ pub async fn signed_in(c: Client) {
     *CLIENT.write() = Some(c.clone());
     refresh().await;
     *PHASE.write() = Phase::In;
-    go(follow(c));
+    dioxus::core::spawn_forever(follow(c));
     let _ = load_me().await;
 }
 pub async fn load_me() -> Result<()> {
@@ -270,6 +295,50 @@ pub fn mentions(text: &str, members: &[relay_proto::Member], own: &str) -> Vec<U
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn work_may_outlive_its_part_of_the_screen() {
+        static OPEN: GlobalSignal<bool> = Signal::global(|| true);
+        static SEEN: GlobalSignal<Vec<i32>> = Signal::global(Vec::new);
+        thread_local! { static WAITING: RefCell<Vec<std::task::Waker>> = const { RefCell::new(vec![]) }; }
+        /// Until the loop below comes round again.
+        async fn turn() {
+            let mut waited = false;
+            std::future::poll_fn(|cx| {
+                if std::mem::replace(&mut waited, true) { return std::task::Poll::Ready(()) }
+                WAITING.with_borrow_mut(|w| w.push(cx.waker().clone()));
+                std::task::Poll::Pending
+            }).await;
+        }
+        fn app() -> Element { rsx! { if OPEN() { Outer {} } } }
+        #[component]
+        fn Outer() -> Element {
+            let mut list = use_signal(Vec::new);
+            // What a dialog calls when its own work is done, like loading a list again.
+            let reload = crate::ui::use_later(move |n: i32| go(async move { turn().await; list.push(n); SEEN.write().extend(list()); }));
+            rsx! { Inner { reload } }
+        }
+        #[component]
+        fn Inner(reload: crate::ui::Later<i32>) -> Element {
+            let mut text = use_signal(|| 1);
+            use_hook(move || go(async move { turn().await; text += 1; reload.call(text()); }));
+            rsx! { "{text}" }
+        }
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let round = |dom: &mut VirtualDom| {
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            while std::pin::pin!(dom.wait_for_work()).poll(&mut cx).is_ready() { dom.render_immediate(&mut dioxus::core::NoOpMutations); }
+        };
+        round(&mut dom);
+        dom.in_runtime(|| Runtime::current().in_scope(ScopeId::ROOT, || *OPEN.write() = false));
+        round(&mut dom);
+        assert_eq!(dioxus_ssr::render(&dom), "");
+        for _ in 0..3 {
+            WAITING.take().into_iter().for_each(std::task::Waker::wake);
+            round(&mut dom);
+        }
+        assert_eq!(dom.in_runtime(|| Runtime::current().in_scope(ScopeId::ROOT, || SEEN.read().clone())), [2]);
+    }
     #[test]
     fn only_what_was_not_seen_is_new() {
         let fresh = |m: Mark, s: std::ops::RangeInclusive<i64>| s.filter(|s| m.has(*s)).collect::<Vec<_>>();

@@ -156,7 +156,7 @@ fn MailAddress(mail: Signal<Option<MailSettings>>) -> Element {
 
 /// A new password without the old one, on a device that still has the keys.
 #[component]
-fn Forgot(mail: Signal<Option<MailSettings>>, ondone: EventHandler<String>) -> Element {
+fn Forgot(mail: Signal<Option<MailSettings>>, ondone: Later<String>) -> Element {
     let own = mail.read().as_ref().and_then(|m| m.address.clone()).filter(|_| SNAPSHOT.read().as_ref().is_some_and(|s| s.server.email_reset));
     let can_mail = own.is_some();
     let mut by_mail = use_signal(|| can_mail);
@@ -206,16 +206,17 @@ fn Earlier() -> Element {
     let mut list = use_signal(Vec::<EarlierKeys>::new);
     let load = move || go(async move { if let Ok(c) = client() && let Ok(l) = c.earlier_keys().await { list.set(l) } });
     use_hook(load);
+    let reload = use_later(move |()| load());
     if list.read().is_empty() { return rsx! {} }
     rsx! {
         section {
             h3 { {t("set.earlier")} }
-            for k in list() { EarlierEntry { key: "{k.id}", k, reload: move |()| load() } }
+            for k in list() { EarlierEntry { key: "{k.id}", k, reload } }
         }
     }
 }
 #[component]
-fn EarlierEntry(k: EarlierKeys, reload: EventHandler<()>) -> Element {
+fn EarlierEntry(k: EarlierKeys, reload: Later) -> Element {
     // Passkeys work only in browsers.
     let mut kinds: Vec<CredentialKind> = k.methods.iter().map(|m| m.kind).filter(|k| *k != CredentialKind::Passkey).collect();
     kinds.dedup();
@@ -285,10 +286,10 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
         let v = if *what.peek() == Some(w) { None } else { Some(w) };
         what.set(v); lost.set(false); phrase.set(String::new()); password.set(String::new()); note.set(String::new()); code.set(None); totp.set(None); task.error.set(None);
     };
-    let mut finish = move |text: String| {
+    let finish = use_later(move |text: String| {
         note.set(text); what.set(None); phrase.set(String::new()); password.set(String::new()); fresh.set(String::new()); digits.set(String::new());
         go(async { let _ = load_me().await; });
-    };
+    });
     let current = rsx! { Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true } };
     let on = ME.read().as_ref().map(|m| m["totp"] == true);
     let secret = move || Secret::Password(val(password));
@@ -301,7 +302,7 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
                 if what() == Some(What::Password) && lost() { Forgot { mail, ondone: finish } }
                 if what() == Some(What::Password) && !lost() {
                     Form { task, submit: t("set.change_password"), working: t("auth.deriving"),
-                        onsubmit: move |()| task.run(async move { client()?.change_password(&secret(), &val(fresh)).await?; keep_new_password(&val(fresh)).await; finish(t("set.password_changed")); Ok(()) }),
+                        onsubmit: move |()| task.run(async move { client()?.change_password(&secret(), &val(fresh)).await?; keep_new_password(&val(fresh)).await; finish.call(t("set.password_changed")); Ok(()) }),
                         {current.clone()}
                         Field { label: t("set.new_password"), hint: t("auth.password_hint"), kind: "password", value: fresh, autocomplete: "new-password", required: true, minlength: 12 }
                     }
@@ -310,7 +311,7 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
                 button { aria_expanded: "{what() == Some(What::Code)}", onclick: move |_| choose(What::Code), {t("set.new_code")} }
                 if what() == Some(What::Code) {
                     match code() {
-                        Some(c) => rsx! { RecoveryCode { code: c, ondone: move |()| finish(String::new()) } },
+                        Some(c) => rsx! { RecoveryCode { code: c, ondone: move |()| finish.call(String::new()) } },
                         None => rsx! {
                             Form { task, submit: t("set.new_code"), working: t("auth.deriving"),
                                 onsubmit: move |()| task.run(async move { code.set(Some(client()?.new_recovery_code(&secret()).await?)); Ok(()) }),
@@ -332,8 +333,8 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
                             let name = me().map(|u| u.name().to_owned()).unwrap_or_default();
                             match platform::save(&format!("relay-{name}.relaykey"), text.into_bytes()).await? {
                                 Saved::Cancelled => return Ok(()),
-                                Saved::Done => finish(t("set.key_file_done")),
-                                Saved::At(p) => finish(format!("{} {}", t("set.key_file_done"), tv("file.saved", &[("path", &p)]))),
+                                Saved::Done => finish.call(t("set.key_file_done")),
+                                Saved::At(p) => finish.call(format!("{} {}", t("set.key_file_done"), tv("file.saved", &[("path", &p)]))),
                             }
                             unsaved.set(None);
                             Ok(())
@@ -349,7 +350,7 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
                     if what() == Some(What::Totp) {
                         if on {
                             Form { task, danger: true, submit: t("set.totp_disable"), working: t("auth.deriving"),
-                                onsubmit: move |()| task.run(async move { client()?.disable_totp(&secret()).await?; finish(String::new()); Ok(()) }),
+                                onsubmit: move |()| task.run(async move { client()?.disable_totp(&secret()).await?; finish.call(String::new()); Ok(()) }),
                                 p { {t("set.totp_on")} } {current.clone()}
                             }
                         } else if let Some(x) = totp() {
@@ -357,7 +358,7 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
                                 onsubmit: { let secret = x["secret"].clone(); move |()| { let secret = secret.clone(); task.run(async move {
                                     let code: String = digits.peek().chars().filter(|c| !c.is_whitespace()).collect();
                                     api("POST", "/v1/me/totp", json!({ "secret": secret, "code": code })).await?;
-                                    finish(t("set.totp_on"));
+                                    finish.call(t("set.totp_on"));
                                     Ok(())
                                 }) } },
                                 p { {t("set.totp_scan")} }

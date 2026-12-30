@@ -63,7 +63,7 @@ fn File(channel: ChannelId, a: Attachment, onopen: EventHandler<()>) -> Element 
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Actions { reply: EventHandler<MessageView>, edit: EventHandler<MessageView>, person: EventHandler<Someone>, media: EventHandler<String> }
+struct Actions { reply: EventHandler<MessageView>, edit: Later<MessageView>, person: EventHandler<Someone>, media: EventHandler<String> }
 
 #[component]
 fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(String, String)>, on: Actions) -> Element {
@@ -186,6 +186,7 @@ pub fn Conversation() -> Element {
     let mut reply = use_signal(|| None::<(ChannelId, MessageView)>);
     let mut edit = use_signal(|| None::<(ChannelId, MessageView)>);
     let mut person = use_signal(|| None::<Someone>);
+    let leave = use_later(move |()| person.set(None));
     let mut large = use_signal(|| None::<(String, u64)>);
     let mut at_end = use_signal(|| true);
     let mut known = use_signal(|| None::<EventId>);
@@ -227,7 +228,7 @@ pub fn Conversation() -> Element {
         if caught { go(async move { if let Ok(c) = client() && c.mark_read(ch).await.is_ok() { refresh().await } }); }
     });
     let on = Actions {
-        reply: use_callback(move |m| { edit.set(None); reply.set(CURRENT().map(|c| (c, m))); }), edit: use_callback(move |m| { reply.set(None); edit.set(CURRENT().map(|c| (c, m))); }), person: use_callback(move |p| person.set(Some(p))),
+        reply: use_callback(move |m| { edit.set(None); reply.set(CURRENT().map(|c| (c, m))); }), edit: use_later(move |m| { reply.set(None); edit.set(CURRENT().map(|c| (c, m))); }), person: use_callback(move |p| person.set(Some(p))),
         // The number makes a second click on the same picture count as a new wish.
         media: use_callback(move |key| large.set(Some((key, number())))),
     };
@@ -308,7 +309,7 @@ pub fn Conversation() -> Element {
         }
         if details() { for ch in [ch] { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } } }
         if let Some(start) = start { Viewer { channel: ch, items: media, start, onclose: move |()| large.set(None) } }
-        for who in person() { PersonDialog { key: "{who.user}", who, onclose: move |()| person.set(None) } }
+        for who in person() { PersonDialog { key: "{who.user}", who, onclose: leave } }
     }
 }
 
@@ -350,7 +351,7 @@ fn token(text: &str) -> Option<(char, &str)> {
 static DRAFTS: GlobalSignal<std::collections::HashMap<ChannelId, String>> = Signal::global(Default::default);
 
 #[component]
-fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView>, ondone: EventHandler<()>, onedit: EventHandler<MessageView>) -> Element {
+fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView>, ondone: EventHandler<()>, onedit: Later<MessageView>) -> Element {
     let ch = c.id;
     let mut text = use_signal(|| DRAFTS.peek().get(&ch).cloned().unwrap_or_default());
     let mut files = use_signal(Vec::<(FileData, String)>::new);

@@ -8,6 +8,11 @@ publish.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+# People see this name on their device, with a capital letter.
+[[bin]]
+name = "relay"
+path = "src/main.rs"
+
 [features]
 web = ["dioxus/web"]
 desktop = ["dioxus/desktop", "dep:rfd", "dep:notify-rust", "dep:tauri-winrt-notification", "dep:windows-registry"]

@@ -20,6 +20,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
     let paged = use_pages::<Member>(use_reactive!(|(large,)| large.then(|| query(&format!("/v1/channels/{ch}/members"), &[("q", &q())]))));
     use_effect(move || { q(); many.set(50); });
     let reload = move || async move { refresh().await; if large { paged.reload().await; } };
+    let onchange = use_later(move |()| go(reload()));
     let set_role = move |u: UserAddr, r: String| task.after(async move {
         let r: Role = serde_json::from_value(json!(r)).map_err(|_| relay_client::Error::Invalid("unknown", "role"))?;
         client()?.set_role(ch, &u, r).await?;
@@ -77,7 +78,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
                     onpick: move |s: Someone| task.run(async move { client()?.add_member(ch, &s.user, Role::Member).await?; reload().await; Ok(()) }) }
             }
             p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
-            if groups { GroupAccess { kind: "channels", id: ch.to_string(), admin: c.can.settings, onchange: move |()| go(reload()) } }
+            if groups { GroupAccess { kind: "channels", id: ch.to_string(), admin: c.can.settings, onchange } }
             Notices { c: c.clone() }
             if c.can.settings { Edit { c: c.clone() } }
             if c.can.settings && c.info.level == SecurityLevel::Open { Webhook { ch } }
@@ -161,7 +162,9 @@ fn Webhook(ch: ChannelId) -> Element {
     let name = use_signal(String::new);
     let mut path = use_signal(|| None::<String>);
     let task = use_task();
-    let mut hooks = use_resource(move || async move { get::<Vec<Hook>>(&format!("/v1/channels/{ch}/webhooks")).await.unwrap_or_default() });
+    // Unlike `restart`, counting also works when the list is no longer on the screen.
+    let mut again = use_signal(|| 0);
+    let hooks = use_resource(move || async move { again(); get::<Vec<Hook>>(&format!("/v1/channels/{ch}/webhooks")).await.unwrap_or_default() });
     rsx! {
         details {
             summary { {t("details.webhook")} }
@@ -172,7 +175,7 @@ fn Webhook(ch: ChannelId) -> Element {
                     li { key: "{h.id}", class: "row",
                         span { class: "grow", "{h.name}" }
                         button { class: "plain", aria_label: tv("details.remove", &[("name", &h.name)]),
-                            onclick: move |_| { let id = h.id.clone(); ask(tv("details.webhook_ask", &[("name", &h.name)]), t("common.remove"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/channels/{ch}/webhooks/{id}"), json!({})).await?; hooks.restart(); Ok(()) }) }) },
+                            onclick: move |_| { let id = h.id.clone(); ask(tv("details.webhook_ask", &[("name", &h.name)]), t("common.remove"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/channels/{ch}/webhooks/{id}"), json!({})).await?; again += 1; Ok(()) }) }) },
                             {t("common.remove")}
                         }
                     }
@@ -187,7 +190,7 @@ fn Webhook(ch: ChannelId) -> Element {
                             let r = api("POST", &format!("/v1/channels/{ch}/webhooks"), json!({ "name": val(name) })).await?;
                             let base = base();
                             path.set(r["path"].as_str().map(|p| format!("{base}{p}")));
-                            hooks.restart();
+                            again += 1;
                             Ok(())
                         }),
                         Field { label: t("details.webhook_name"), value: name, required: true }

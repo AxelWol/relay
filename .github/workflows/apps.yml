@@ -43,7 +43,7 @@ jobs:
       - name: It starts and shows its first page
         run: |
           sudo apt-get install -y ./out/*.deb
-          export APP=$(dpkg -L relay-app | grep '^/usr/bin/.')
+          export APP=$(dpkg -L "$(dpkg-deb -f out/*.deb Package)" | grep '^/usr/bin/.')
           xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- bash -c 'echo test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; "$APP" & sleep 20; import -window root linux.png; kill $!'
           python3 .github/scripts/shows-relay.py linux.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,15 +66,15 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - *dx
       - run: dx build --android --release -p relay-app --target aarch64-linux-android
-      - run: mkdir out && find target/dx/relay-app -name '*.apk' -exec cp {} out/relay-unsigned.apk \;
+      - run: mkdir out && find target/dx/relay -name '*.apk' -exec cp {} out/relay-unsigned.apk \;
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: relay-android, path: out, if-no-files-found: error }
       # For the emulator. Android starts only signed apps: this key is thrown away with the machine.
       - run: |
-          find target/dx/relay-app -name '*.apk' -delete
+          find target/dx/relay -name '*.apk' -delete
           dx build --android --release -p relay-app --target x86_64-linux-android
           keytool -genkeypair -keystore test.jks -alias test -keyalg EC -storepass testing -dname CN=test -validity 2
-          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:testing --out relay-emulator.apk "$(find target/dx/relay-app -name '*.apk' | head -1)"
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:testing --out relay-emulator.apk "$(find target/dx/relay -name '*.apk' | head -1)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: relay-android-emulator, path: relay-emulator.apk, if-no-files-found: error }
 
@@ -110,9 +110,16 @@ jobs:
             sleep 25
             adb exec-out screencap -p > "out/$1.png"
           }
+          picture() { sleep 10; adb exec-out screencap -p > "out/$1.png"; }
           start light
-          adb shell cmd uimode night yes
-          start dark
+          pid=$(adb shell pidof org.relaychat.app)
+          # Android must not make a new window for any of these, and back must not end the app.
+          adb shell cmd uimode night yes && picture dark
+          adb shell settings put system font_scale 1.5 && picture large
+          adb shell settings put system user_rotation 1 && adb shell settings put system accelerometer_rotation 0 && picture wide
+          adb shell input keyevent BACK && sleep 3
+          adb shell am start -W -n org.relaychat.app/dev.dioxus.main.MainActivity && picture again
+          test "$pid" = "$(adb shell pidof org.relaychat.app)"
           adb logcat -d > out/log.txt
           adb logcat -b crash -d | tail -60
           python3 .github/scripts/shows-relay.py out/light.png
@@ -168,8 +175,8 @@ jobs:
           xcrun derq query -f xml -i "$e" -o "$e.der" --raw
           echo "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS=-Clink-arg=-Wl,-sectcreate,__TEXT,__entitlements,$e -Clink-arg=-Wl,-sectcreate,__TEXT,__ents_der,$e.der" >> "$GITHUB_ENV"
       - run: dx build --ios --release -p relay-app --target aarch64-apple-ios-sim
-      - run: otool -l "$(find target/dx/relay-app -path '*ios*.app/*' -type f -perm +111 | head -1)" | grep -A3 "sectname __ent"
-      - run: mkdir out && ditto -c -k --keepParent "$(find target/dx/relay-app -name '*.app' -path '*ios*' | head -1)" out/relay-ios-simulator.zip
+      - run: otool -l "$(find target/dx/relay -path '*ios*.app/*' -type f -perm +111 | head -1)" | grep -A3 "sectname __ent"
+      - run: mkdir out && ditto -c -k --keepParent "$(find target/dx/relay -name '*.app' -path '*ios*' | head -1)" out/relay-ios-simulator.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: relay-ios, path: out, if-no-files-found: error }
 
@@ -208,7 +215,7 @@ jobs:
             done
           done
           cat out/app.log out/app.err
-          limit 60 xcrun simctl spawn "$sim" log show --last 10m --style compact --predicate 'process == "RelayApp" || process == "relay-app"' | tail -80
+          limit 60 xcrun simctl spawn "$sim" log show --last 10m --style compact --predicate 'process == "Relay" || process == "relay"' | tail -80
           exit 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

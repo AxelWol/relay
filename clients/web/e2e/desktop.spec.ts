@@ -6,7 +6,7 @@ import { chromium, expect, type Page } from '@playwright/test';
 import { a11y, PASSWORD, pdf, PNG, unique, write, test } from './help';
 
 // The installed Windows app shows its interface in WebView2, which can be driven like Edge.
-// RELAY_DESKTOP is the path of relay-app.exe.
+// RELAY_DESKTOP is the path of relay.exe.
 const exe = process.env['RELAY_DESKTOP'];
 test.skip(!exe, 'needs RELAY_DESKTOP');
 test.use({ trace: 'off' });
@@ -88,6 +88,23 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/desktop.png` });
     await page.keyboard.press('Escape');
     await expect(viewer).toHaveCount(0);
+
+    // The back gesture of phones: first the dialog, then the conversation, then nothing is left.
+    const back = () => page.evaluate('relay_back()');
+    // Closed at once, while the dialog still waits for its lists. That must not end the app.
+    for (const name of ['Settings', 'New message', 'New channel', 'Find channels', 'Teams', 'Settings']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.locator('dialog[open]').waitFor();
+      expect(await back()).toBe(true);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await page.waitForTimeout(1000);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
+    await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeHidden();
+    expect(await back()).toBe(true);
+    await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+    expect(await back()).toBe(false);
     await stop();
     // Nothing readable on the disk, and everything back after a restart without a password.
     expect(readdirSync(data)).toBeTruthy();

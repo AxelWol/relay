@@ -17,6 +17,15 @@ export function relay_closed() {
     if ((!now || now === document.body) && e?.isConnected) e.focus();
   }, 0);
 }
+/** What the back gesture of a phone does. Says whether there was anything to go back from. */
+export function relay_back() {
+  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+  const button = dialog
+    ? dialog.querySelector('[data-do="close"], header > button')
+    : [...document.querySelectorAll('.app .only-small')].find((b) => b.offsetParent);
+  button?.click();
+  return !!button;
+}
 export function relay_focus(id) { document.getElementById(id)?.focus({ preventScroll: true }); }
 export function relay_to(id) {
   requestAnimationFrame(() => {
@@ -72,6 +81,8 @@ export function relay_watch() {
   addEventListener('focus', now);
   addEventListener('blur', now);
   document.addEventListener('visibilitychange', now);
+  // From MainActivity.kt: the phone turned dark or light.
+  addEventListener('relay-look', () => tell('window-state', last));
   now();
 }
 export function relay_notice_state() { return 'Notification' in window ? Notification.permission : ''; }

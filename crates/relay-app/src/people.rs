@@ -43,7 +43,7 @@ pub fn PersonPicker(label: String, #[props(default)] hint: Option<String>, exclu
 }
 
 /// `ready` runs before the conversation opens: a dialog has to close first, or it keeps the focus.
-pub async fn write_to(members: Vec<UserAddr>, ready: EventHandler<()>) -> Result<()> {
+pub async fn write_to(members: Vec<UserAddr>, ready: Later) -> Result<()> {
     let own = SNAPSHOT.peek().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
     let id = client()?.create_channel(CreateChannel {
         kind: ChannelKind::Direct, team: None, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected,
@@ -55,7 +55,7 @@ pub async fn write_to(members: Vec<UserAddr>, ready: EventHandler<()>) -> Result
 }
 
 #[component]
-pub fn NewMessage(onclose: EventHandler<()>) -> Element {
+pub fn NewMessage(onclose: Later) -> Element {
     let mut chosen = use_signal(Vec::<Someone>::new);
     let task = use_task();
     let exclude: Vec<_> = me().into_iter().chain(chosen.read().iter().map(|c| c.user.clone())).collect();
@@ -85,7 +85,7 @@ pub fn NewMessage(onclose: EventHandler<()>) -> Element {
 }
 
 #[component]
-pub fn PersonDialog(who: Someone, onclose: EventHandler<()>) -> Element {
+pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
     let mut p = use_signal(|| None::<PersonView>);
     let mut changed = use_signal(|| false);
     let task = use_task();

@@ -34,7 +34,7 @@ done
 ! grep -qi "^server:" <<< "$head" || fail "the server names itself"
 ok "security headers"
 web https://localhost:18443/ | grep -q '<div id="root"' || fail "React client"
-web https://localhost:18443/app-rs/ | grep -q "relay-app" || fail "Rust client"
+web https://localhost:18443/app-rs/ | grep -q "app-rs/assets/relay-" || fail "Rust client"
 web https://localhost:18443/.well-known/relay | grep -q '"localhost"' || fail "server"
 ok "both clients and the server answer"
 ! web --tls-max 1.2 https://localhost:18443/ >/dev/null 2>&1 || fail "TLS 1.2 is accepted"

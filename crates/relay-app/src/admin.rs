@@ -226,6 +226,7 @@ fn Accounts() -> Element {
         let g = group().map(|g| g.0.to_string()).unwrap_or_default();
         Some(query("/v1/admin/accounts", &[("q", &q()), ("role", &role()), ("blocked", &state()), ("group", &g)]))
     });
+    let ondone = use_later(move |n: usize| { note.set(tn("admin.a_done", n, &[])); picked.set(Picked::These(HashSet::new())); go(list.reload()); });
     // Another question, another selection: nobody should change people they no longer see.
     use_effect(move || { q(); role(); state(); group(); picked.set(Picked::These(HashSet::new())); });
     let items = list.items.read();
@@ -276,15 +277,14 @@ fn Accounts() -> Element {
         More { shown: items.len(), total, loaded: (list.loaded)(), onmore: move |()| list.more() }
         p { role: "status", "{note}" }
         if n > 0 {
-            Bulk { n, whom: Callback::new(move |()| whom()),
-                ondone: move |n: usize| { note.set(tn("admin.a_done", n, &[])); picked.set(Picked::These(HashSet::new())); go(list.reload()); } }
+            Bulk { n, whom: Callback::new(move |()| whom()), ondone }
         }
         Invite {}
     }
 }
 
 #[component]
-fn Bulk(n: usize, whom: Callback<(), Whom>, ondone: EventHandler<usize>) -> Element {
+fn Bulk(n: usize, whom: Callback<(), Whom>, ondone: Later<usize>) -> Element {
     let mut deed = use_signal(|| "role".to_owned());
     let mut role = use_signal(|| "member".to_owned());
     let group = use_signal(|| None::<(GroupId, String)>);
@@ -339,7 +339,7 @@ fn Line(title: String, about: String, children: Element) -> Element {
 
 /// Name and description of something new, or of something that is there already.
 #[component]
-fn NameForm(#[props(default)] name: Option<String>, #[props(default)] about: String, submit: String, method: &'static str, path: String, ondone: EventHandler<()>) -> Element {
+fn NameForm(#[props(default)] name: Option<String>, #[props(default)] about: String, submit: String, method: &'static str, path: String, ondone: Later) -> Element {
     let new = name.is_none();
     let mut name = use_signal(|| name.unwrap_or_default());
     let mut about = use_signal(|| about);
@@ -363,7 +363,7 @@ fn NameForm(#[props(default)] name: Option<String>, #[props(default)] about: Str
 }
 /// Deletes something after a question.
 #[component]
-fn Delete(label: String, question: String, path: String, ondone: EventHandler<()>) -> Element {
+fn Delete(label: String, question: String, path: String, ondone: Later) -> Element {
     let task = use_task();
     rsx! {
         Problem { text: (task.error)() }
@@ -375,7 +375,7 @@ fn Delete(label: String, question: String, path: String, ondone: EventHandler<()
 fn Groups() -> Element {
     let q = use_signal(String::new);
     let list = use_pages::<GroupInfo>(move || Some(query("/v1/groups", &[("q", &q())])));
-    let reload = move |()| go(list.reload());
+    let reload = use_later(move |()| go(list.reload()));
     rsx! {
         p { {t("admin.g_text")} }
         Field { label: t("details.find"), value: q }
@@ -388,7 +388,7 @@ fn Groups() -> Element {
 }
 
 #[component]
-fn GroupPane(g: GroupInfo, reload: EventHandler<()>) -> Element {
+fn GroupPane(g: GroupInfo, reload: Later) -> Element {
     let id = g.id;
     let q = use_signal(String::new);
     let people = use_pages::<AccountInfo>(move || Some(query("/v1/admin/accounts", &[("group", &id.to_string()), ("q", &q())])));
@@ -425,7 +425,7 @@ struct TeamRow { id: TeamId, name: String, description: String, members: i64, ch
 fn TeamsArea() -> Element {
     let q = use_signal(String::new);
     let list = use_pages::<TeamRow>(move || Some(query("/v1/admin/teams", &[("q", &q())])));
-    let reload = move |()| go(list.reload());
+    let reload = use_later(move |()| go(list.reload()));
     let about = |x: &TeamRow| format!("{}, {}", people(x.members), tn("admin.t_channels", usize::try_from(x.channels).unwrap_or(0), &[]));
     rsx! {
         Field { label: t("details.find"), value: q }
@@ -452,6 +452,7 @@ struct ChannelRow { id: ChannelId, name: String, team: Option<String>, visibilit
 fn Channels() -> Element {
     let q = use_signal(String::new);
     let list = use_pages::<ChannelRow>(move || Some(query("/v1/admin/channels", &[("q", &q())])));
+    let reload = use_later(move |()| go(list.reload()));
     let about = |c: &ChannelRow| {
         let mut a: Vec<String> = c.team.iter().cloned().collect();
         a.push(t(&format!("level.{}", c.level)));
@@ -465,13 +466,13 @@ fn Channels() -> Element {
         p { {t("admin.c_text")} }
         Field { label: t("details.find"), value: q }
         Problem { text: (list.error)() }
-        ul { class: "plain-list", for c in list.items.read().iter() { Line { key: "{c.id}", title: c.name.clone(), about: about(c), ChannelPane { c: c.clone(), reload: move |()| go(list.reload()) } } } }
+        ul { class: "plain-list", for c in list.items.read().iter() { Line { key: "{c.id}", title: c.name.clone(), about: about(c), ChannelPane { c: c.clone(), reload } } } }
         More { shown: list.items.read().len(), total: (list.total)(), loaded: (list.loaded)(), onmore: move |()| list.more() }
     }
 }
 
 #[component]
-fn ChannelPane(c: ChannelRow, reload: EventHandler<()>) -> Element {
+fn ChannelPane(c: ChannelRow, reload: Later) -> Element {
     let id = c.id;
     let archived = c.archived;
     let mut sure = use_signal(|| false);

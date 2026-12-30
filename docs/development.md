@@ -29,7 +29,7 @@ To look around without setting anything up, start `cargo run -p relay-client --e
 | React components | `npm test` |
 | React client in the browser | `npm run build && npm run rust-app && npm run e2e` |
 | Rust client in the browser | `RELAY_CLIENT=rust npm run e2e` |
-| Windows app | `RELAY_DESKTOP=path/to/relay-app.exe npx playwright test desktop` |
+| Windows app | `RELAY_DESKTOP=path/to/relay.exe npx playwright test desktop` |
 | Containers, backup, restore | `deploy/test.sh` |
 
 The pictures of the documentation: `PICTURES=../../docs/images npx playwright test pictures`.

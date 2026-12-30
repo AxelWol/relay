@@ -68,7 +68,8 @@ macro_rules! page {
             let args: Vec<serde_json::Value> = vec![$($arg.into()),*];
             // `<` cannot end a script here, but there is no reason to find out.
             let args = serde_json::Value::from(args).to_string().replace('<', "\\u003c");
-            dioxus::document::eval(&format!("{}(...{args})", stringify!($name)));
+            // The part of the screen that wants this may be gone already, the window is not.
+            dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval(&format!("{}(...{args})", stringify!($name))));
         }
     )*};
 }

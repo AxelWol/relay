@@ -35,8 +35,10 @@ fn Entry(c: ChannelView, current: bool) -> Element {
 #[component]
 pub fn Sidebar() -> Element {
     let mut dialog = use_signal(|| None::<Open>);
-    let mut teams = use_resource(|| async { get::<Vec<TeamInfo>>("/v1/teams").await.unwrap_or_default() });
-    let close = move |()| { dialog.set(None); teams.restart(); };
+    let mut again = use_signal(|| 0);
+    let teams = use_resource(move || async move { again(); get::<Vec<TeamInfo>>("/v1/teams").await.unwrap_or_default() });
+    let close = use_later(move |()| { dialog.set(None); again += 1; });
+    let reload = use_later(move |()| again += 1);
     let list = teams.read().clone().unwrap_or_default();
     let Some(s) = SNAPSHOT() else { return rsx! {} };
     let current = CURRENT();
@@ -84,7 +86,7 @@ pub fn Sidebar() -> Element {
                 Some(Open::Message) => rsx! { NewMessage { onclose: close } },
                 Some(Open::Channel) => rsx! { NewChannel { teams: list, onclose: close } },
                 Some(Open::Discover) => rsx! { Discover { onclose: close } },
-                Some(Open::Teams) => rsx! { Teams { teams: list, reload: move |()| teams.restart(), onclose: close } },
+                Some(Open::Teams) => rsx! { Teams { teams: list, reload, onclose: close } },
                 Some(Open::Search) => rsx! { Search { onclose: close } },
                 Some(Open::Admin) => rsx! { Admin { onclose: close } },
                 Some(Open::Settings) => rsx! { Settings { onclose: close } },
@@ -95,7 +97,7 @@ pub fn Sidebar() -> Element {
 }
 
 #[component]
-fn NewChannel(teams: Vec<TeamInfo>, onclose: EventHandler<()>) -> Element {
+fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let name = use_signal(String::new);
     let topic = use_signal(String::new);
     let mut team = use_signal(String::new);
@@ -143,7 +145,7 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn Discover(onclose: EventHandler<()>) -> Element {
+fn Discover(onclose: Later) -> Element {
     let q = use_signal(String::new);
     let task = use_task();
     let list = use_resource(move || async move {
@@ -187,7 +189,7 @@ fn Discover(onclose: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn Teams(teams: Vec<TeamInfo>, reload: EventHandler<()>, onclose: EventHandler<()>) -> Element {
+fn Teams(teams: Vec<TeamInfo>, reload: Later, onclose: EventHandler<()>) -> Element {
     let mut name = use_signal(String::new);
     let mut shown = use_signal(|| None::<TeamId>);
     let task = use_task();
@@ -214,7 +216,7 @@ fn Teams(teams: Vec<TeamInfo>, reload: EventHandler<()>, onclose: EventHandler<(
 }
 
 #[component]
-pub fn TeamMembers(id: TeamId, name: String, admin: bool, leave: bool, reload: EventHandler<()>) -> Element {
+pub fn TeamMembers(id: TeamId, name: String, admin: bool, leave: bool, reload: Later) -> Element {
     let q = use_signal(String::new);
     let list = use_pages::<Member>(move || Some(query(&format!("/v1/teams/{id}/members"), &[("q", &q())])));
     let task = use_task();
@@ -226,6 +228,7 @@ pub fn TeamMembers(id: TeamId, name: String, admin: bool, leave: bool, reload: E
         reload.call(());
         Ok(())
     });
+    let onchange = use_later(move |()| go(list.reload()));
     let own = me();
     let total = (list.total)();
     rsx! {
@@ -249,7 +252,7 @@ pub fn TeamMembers(id: TeamId, name: String, admin: bool, leave: bool, reload: E
         }
         More { shown: list.items.read().len(), total, loaded: (list.loaded)(), onmore: move |()| list.more() }
         if admin { PersonPicker { label: t("teams.add"), exclude: list.items.read().iter().map(|m| m.user.clone()).collect::<Vec<_>>(), focus: false, onpick: move |s: Someone| change(s.user, json!("member")) } }
-        GroupAccess { kind: "teams", id: id.to_string(), admin, onchange: move |()| go(list.reload()) }
+        GroupAccess { kind: "teams", id: id.to_string(), admin, onchange }
         if let (true, Some(own)) = (leave, own) { button { onclick: move |_| { let own = own.clone(); ask(t("teams.leave"), t("teams.leave"), move |()| change(own.clone(), Value::Null)) }, {t("teams.leave")} } }
     }
 }

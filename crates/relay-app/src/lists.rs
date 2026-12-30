@@ -137,7 +137,7 @@ pub fn GroupChoice(label: String, value: Signal<Chosen>) -> Element {
 
 /// Which groups have access to a team or channel, and as what.
 #[component]
-pub fn GroupAccess(kind: &'static str, id: String, admin: bool, onchange: EventHandler<()>) -> Element {
+pub fn GroupAccess(kind: &'static str, id: String, admin: bool, onchange: Later) -> Element {
     let mut links = use_signal(Vec::<GroupLink>::new);
     let task = use_task();
     let id = use_signal(|| id);

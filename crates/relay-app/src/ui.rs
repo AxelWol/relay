@@ -7,6 +7,17 @@ use std::future::Future;
 
 pub fn use_id() -> Signal<String> { use_signal(|| format!("r{}", store::number())) }
 
+/// What the part around it wants to hear when work is done. The work may end after its own part has
+/// closed, and an ordinary `EventHandler` closes with it. So this is the type for everything that is
+/// called after an `await`.
+pub struct Later<T: 'static = ()>(EventHandler<T>);
+impl<T> Later<T> { pub fn call(self, x: T) { self.0.call(x) } }
+impl<T> Clone for Later<T> { fn clone(&self) -> Self { *self } }
+impl<T> Copy for Later<T> {}
+impl<T> PartialEq for Later<T> { fn eq(&self, o: &Self) -> bool { self.0 == o.0 } }
+impl<T> From<Later<T>> for EventHandler<T> { fn from(l: Later<T>) -> Self { l.0 } }
+pub fn use_later<T>(f: impl FnMut(T) + 'static) -> Later<T> { Later(use_callback(f)) }
+
 /// Runs one action at a time and shows what went wrong.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Task { pub busy: Signal<bool>, pub error: Signal<Option<String>> }
@@ -151,11 +162,11 @@ pub fn Dialog(title: String, onclose: EventHandler<()>, children: Element, #[pro
 }
 
 /// Asks before something that cannot be undone.
-#[derive(Clone, PartialEq)]
-struct Question { text: String, action: String, yes: Callback<()> }
+#[derive(Clone)]
+struct Question { text: String, action: String, yes: Callback<()>, hold: store::Hold }
 static QUESTION: GlobalSignal<Option<Question>> = Signal::global(|| None);
 pub fn ask(text: String, action: String, yes: impl FnMut(()) + 'static) {
-    *QUESTION.write() = Some(Question { text, action, yes: Callback::new(yes) });
+    *QUESTION.write() = Some(Question { text, action, yes: Callback::new(yes), hold: store::Hold::now() });
 }
 #[component]
 pub fn AskDialog() -> Element {
@@ -165,7 +176,7 @@ pub fn AskDialog() -> Element {
         Dialog { title: q.action.clone(), onclose: close,
             p { "{q.text}" }
             div { class: "buttons",
-                button { class: "danger", onclick: move |_| { q.yes.call(()); close(()); }, "{q.action}" }
+                button { class: "danger", onclick: move |_| { q.hold.during(|| q.yes.call(())); close(()); }, "{q.action}" }
                 button { onclick: move |_| close(()), {t("common.cancel")} }
             }
         }
