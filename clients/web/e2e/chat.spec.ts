@@ -108,6 +108,23 @@ test('channels with levels, members, a public channel and a reload', async ({ br
   await ben.page.getByRole('button', { name: `Join ${name}` }).click();
   await expect(ben.page.locator('.body', { hasText: 'Heute gibt es Suppe' })).toBeVisible();
 
+  // What was not sent yet is still there after looking at another conversation.
+  const box = anna.page.getByRole('textbox', { name: /^Message to/ });
+  const title = anna.page.getByRole('complementary').getByLabel('Name', { exact: true });
+  await anna.page.getByText('Name and storage').click();
+  await expect(title).toHaveValue(name);
+  await box.fill('Noch nicht fertig');
+  await anna.page.locator('input[type=file]').setInputFiles([{ name: 'geheim.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+  await expect(anna.page.getByRole('button', { name: 'Remove geheim.txt' })).toBeVisible();
+  await anna.page.getByRole('button', { name: /Vorstand/ }).click();
+  await expect(box).toHaveValue('');
+  await expect(anna.page.getByRole('button', { name: 'Remove geheim.txt' })).toHaveCount(0);
+  await anna.page.getByText('Name and storage').click();
+  await expect(title).toHaveValue('Vorstand');
+  await anna.page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await expect(box).toHaveValue('Noch nicht fertig');
+  await box.fill('');
+
   // A web service gets a secret address, and loses it again.
   await anna.page.getByText('Connect a web service').first().click();
   await anna.page.getByLabel('Name of the service').fill('Kasse');

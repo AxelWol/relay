@@ -176,8 +176,9 @@ fn Report(channel: ChannelId, id: EventId, secret: bool, onclose: EventHandler<(
 #[component]
 pub fn Conversation() -> Element {
     let mut details = use_signal(|| false);
-    let mut reply = use_signal(|| None::<MessageView>);
-    let mut edit = use_signal(|| None::<MessageView>);
+    // With the channel, so that they never reach the message box of another one.
+    let mut reply = use_signal(|| None::<(ChannelId, MessageView)>);
+    let mut edit = use_signal(|| None::<(ChannelId, MessageView)>);
     let mut person = use_signal(|| None::<Someone>);
     let mut large = use_signal(|| None::<(String, u64)>);
     let mut at_end = use_signal(|| true);
@@ -208,7 +209,7 @@ pub fn Conversation() -> Element {
         if at_end() { go(async move { if let Ok(c) = client() && c.mark_read(ch).await.is_ok() { refresh().await } }); }
     });
     let on = Actions {
-        reply: use_callback(move |m| { edit.set(None); reply.set(Some(m)); }), edit: use_callback(move |m| { reply.set(None); edit.set(Some(m)); }), person: use_callback(move |p| person.set(Some(p))),
+        reply: use_callback(move |m| { edit.set(None); reply.set(CURRENT().map(|c| (c, m))); }), edit: use_callback(move |m| { reply.set(None); edit.set(CURRENT().map(|c| (c, m))); }), person: use_callback(move |p| person.set(Some(p))),
         // The number makes a second click on the same picture count as a new wish.
         media: use_callback(move |key| large.set(Some((key, number())))),
     };
@@ -216,6 +217,7 @@ pub fn Conversation() -> Element {
         return rsx! { main { id: "main", class: "chat none", tabindex: "-1", h1 { {t("chat.pick")} } } };
     };
     let ch = c.id;
+    let here = |m: Option<(ChannelId, MessageView)>| m.filter(|m| m.0 == ch).map(|m| m.1);
     let level = word(c.info.level);
     let timeline = TIMELINE.read();
     let messages = timeline.as_ref().map(|t| t.messages.as_slice()).unwrap_or_default();
@@ -268,11 +270,12 @@ pub fn Conversation() -> Element {
                 details { class: "note", summary { {tn("chat.no_access", locked.len(), &[("names", &names)])} } p { {t("chat.no_access_text")} } }
             }
             p { class: "typing quiet small", if !c.typing.is_empty() { {tn("chat.typing", c.typing.len(), &[("names", &c.typing.join(", "))])} } }
-            Composer { key: "{ch}", c: c.clone(), reply: reply(), edit: edit(), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit }
+            // Keys only count in loops. Without one, text and files would move to the next conversation.
+            for ch in [ch] { Composer { key: "{ch}", c: c.clone(), reply: here(reply()), edit: here(edit()), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit } }
         }
-        if details() { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } }
+        if details() { for ch in [ch] { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } } }
         if let Some(start) = start { Viewer { channel: ch, items: media, start, onclose: move |()| large.set(None) } }
-        if let Some(who) = person() { PersonDialog { key: "{who.user}", who, onclose: move |()| person.set(None) } }
+        for who in person() { PersonDialog { key: "{who.user}", who, onclose: move |()| person.set(None) } }
     }
 }
 

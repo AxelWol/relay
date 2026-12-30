@@ -53,6 +53,7 @@ export async function startChat(page: Page, user: string) {
   await page.getByLabel('Who do you want to write to?').fill(user);
   await page.getByRole('dialog').getByRole('listitem').getByRole('button').first().click();
   await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0); // Until then, the conversation before is still there.
   await expect(page.getByRole('textbox', { name: /^Message to/ })).toBeVisible();
 }
 export async function a11y(page: Page, what: string) {

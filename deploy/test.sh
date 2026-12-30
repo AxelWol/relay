@@ -42,8 +42,8 @@ ok "both clients and the server answer"
 ok "only TLS 1.3, HTTP is redirected"
 for s in server web; do
   id=$(docker compose ps -q $s)
-  uid=$(docker top "$id" -o uid | tail -1 | tr -d ' ')
-  [ "$uid" != 0 ] || fail "$s runs as root"
+  uid=$(docker top "$id" -o pid,uid | awk 'NR==2 {print $2}')
+  [ "${uid:-0}" != 0 ] || fail "$s runs as root"
   [ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "$id")" = "true [ALL] [no-new-privileges:true]" ] || fail "$s is not hardened"
 done
 [ -z "$(docker compose port db 5432 2>/dev/null | grep -v ':0$' || true)" ] || fail "the database can be reached from outside"

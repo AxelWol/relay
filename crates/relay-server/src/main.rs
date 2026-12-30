@@ -2,6 +2,7 @@ use relay_server::{App, router};
 use relay_store::Config;
 use std::{net::SocketAddr, process::ExitCode};
 use tokio::net::TcpListener;
+use std::io::IsTerminal;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -9,7 +10,7 @@ async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         return healthcheck().await;
     }
-    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_env("RELAY_LOG").unwrap_or_else(|_| "info,sqlx=warn".into())).init();
+    tracing_subscriber::fmt().with_ansi(std::io::stdout().is_terminal()).with_env_filter(EnvFilter::try_from_env("RELAY_LOG").unwrap_or_else(|_| "info,sqlx=warn".into())).init();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
