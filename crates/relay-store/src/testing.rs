@@ -20,11 +20,12 @@ impl TestDb {
     pub async fn new(server: &str) -> Self {
         let admin = PgPool::connect(&format!("{}/postgres", admin_url())).await.expect("PostgreSQL is needed for this test");
         let now = chrono::Utc::now().timestamp();
-        // Failed tests leave their database behind for inspection; sweep it an hour later.
+        // Failed tests leave their database behind for inspection; sweep it an hour later. PostgreSQL
+        // refuses if somebody is still connected, for example a demo server that runs for hours.
         let old: Vec<String> = sqlx::query_scalar("SELECT datname FROM pg_database WHERE datname ~ '^relay_test_[0-9]+_[0-9a-f]+$'").fetch_all(&admin).await.unwrap();
         for d in old {
             if d.split('_').nth(2).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t < now - 3600) {
-                let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE IF EXISTS {d} WITH (FORCE)"))).execute(&admin).await;
+                let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE IF EXISTS {d}"))).execute(&admin).await;
             }
         }
         let name = format!("relay_test_{now}_{}", random(6).iter().map(|b| format!("{b:02x}")).collect::<String>());
