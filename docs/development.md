@@ -16,6 +16,8 @@ npm run dev                                                    # http://localhos
 
 The Rust client: `dx serve --desktop -p relay-app` from the root of the repository.
 
+To look around without setting anything up, start `cargo run -p relay-client --example demo` instead of the throw-away server. It has example people and conversations on every security level; `anna` is the administrator, `ben`, `carla` and `david` are members. It prints their password, which is also in [demo.rs](../crates/relay-client/examples/demo.rs). In the app, enter `localhost:8080` as the address. To be two people at once, start the app a second time with `RELAY_DATA` set to another folder.
+
 ## Test
 
 | What | Command |
