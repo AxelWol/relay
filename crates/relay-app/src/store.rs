@@ -183,6 +183,8 @@ pub fn window_state(state: String) {
         if let (Some(c), Some(seq)) = (ch, last) { *MARK.write() = Some(Mark::new(c, seq)); }
     }
     *WINDOW.write() = state;
+    // The phone may have been set to dark meanwhile.
+    if cfg!(target_os = "android") { crate::auth::apply_look(); }
 }
 pub async fn open(id: Option<ChannelId>) {
     *TIMELINE.write() = None;

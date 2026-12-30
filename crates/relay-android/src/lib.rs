@@ -42,6 +42,30 @@ pub fn language() -> Result<String, String> {
         text(env, tag)
     })
 }
+/// Whether the phone is set to dark. A web page in an app cannot see that: it is told the look of the app.
+pub fn dark() -> bool {
+    const NIGHT_MASK: i32 = 0x30;
+    const NIGHT_YES: i32 = 0x20;
+    with(|env, app| {
+        let r = env.call_method(app, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
+        let c = env.call_method(r, "getConfiguration", "()Landroid/content/res/Configuration;", &[])?.l()?;
+        env.get_field(c, "uiMode", "I")?.i()
+    })
+    .is_ok_and(|mode| mode & NIGHT_MASK == NIGHT_YES)
+}
+/// Makes the clock and the other signs at the edges of the screen readable on our background.
+/// Has to run on the main thread, with what that thread gives us.
+pub fn bars(env: &mut JNIEnv, activity: &JObject, dark: bool) {
+    const DARK_SIGNS: i32 = 0x2000 | 0x10; // at the top and at the bottom
+    let mut set = || -> Result<(), Error> {
+        let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        let view = env.call_method(window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+        let now = env.call_method(&view, "getSystemUiVisibility", "()I", &[])?.i()?;
+        let new = if dark { now & !DARK_SIGNS } else { now | DARK_SIGNS };
+        env.call_method(&view, "setSystemUiVisibility", "(I)V", &[JValue::Int(new)])?.v()
+    };
+    if set().is_err() { let _ = env.exception_clear(); }
+}
 /// Seals with a key that never leaves the Android Keystore.
 pub fn seal(data: &[u8]) -> Result<Vec<u8>, String> {
     with(|env, _| {

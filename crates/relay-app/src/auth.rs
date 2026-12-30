@@ -68,7 +68,7 @@ pub fn set_language(l: Lang) {
     platform::set_setting("lang", l.code());
     apply_look();
 }
-pub fn apply_look() { dom::relay_look(LANG.peek().code(), &platform::setting("theme").unwrap_or_else(|| "auto".into())); }
+pub fn apply_look() { dom::relay_look(LANG.peek().code(), &platform::look(platform::setting("theme").unwrap_or_else(|| "auto".into()))); }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way { Secret(CredentialKind), Mail }

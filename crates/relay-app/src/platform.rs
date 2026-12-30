@@ -7,6 +7,19 @@ use std::sync::Arc;
 pub const WEB: bool = cfg!(target_arch = "wasm32");
 pub const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
+/// The look to use for what the person chose: `auto`, `light` or `dark`.
+pub fn look(chosen: String) -> String {
+    #[cfg(target_os = "android")]
+    {
+        // Elsewhere the page follows the system by itself.
+        let dark = chosen == "dark" || chosen == "auto" && relay_android::dark();
+        dioxus::mobile::wry::prelude::dispatch(move |env, activity, _| relay_android::bars(env, activity, dark));
+        return if dark { "dark" } else { "light" }.into();
+    }
+    #[cfg(not(target_os = "android"))]
+    chosen
+}
+
 /// What became of a file for the person.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Saved {
