@@ -73,18 +73,23 @@ jobs:
       - run: dx bundle --desktop --release -p relay-app --package-types dmg --out-dir out
       - run: dx build --ios --release -p relay-app --target aarch64-apple-ios-sim
       - name: It starts on iPhone and iPad
+        timeout-minutes: 20
         run: |
+          set -x
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; } # seconds, command
           app=$(find target/dx/relay-app -name '*.app' -path '*ios*' | head -1)
           id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
           for kind in iPhone iPad; do
             sim=$(xcrun simctl list devices available -j | jq -r --arg k "$kind" '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith($k))][0].udid')
-            xcrun simctl bootstatus "$sim" -b
-            xcrun simctl install "$sim" "$app"
-            xcrun simctl launch "$sim" "$id"
+            limit 420 xcrun simctl bootstatus "$sim" -b
+            limit 120 xcrun simctl install "$sim" "$app"
+            limit 120 xcrun simctl launch "$sim" "$id"
             sleep 15
-            xcrun simctl spawn "$sim" launchctl list | grep -q "$id"
-            xcrun simctl io "$sim" screenshot "out/$kind.png"
+            limit 60 xcrun simctl spawn "$sim" launchctl list | grep "$id"
+            limit 60 xcrun simctl io "$sim" screenshot "out/$kind.png"
+            limit 60 xcrun simctl shutdown "$sim"
           done
           ditto -c -k --keepParent "$app" out/relay-ios-simulator.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with: { name: relay-apple, path: out, if-no-files-found: error }
