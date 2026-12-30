@@ -41,12 +41,14 @@ The browser tests are the same for both clients, so buttons and labels must be t
 | System | Command | State |
 |---|---|---|
 | Windows | `dx bundle --desktop --release -p relay-app --package-types msi` | tested |
-| Linux | the same with `deb`; packages in `deploy/app-linux.Dockerfile` | builds and starts on Ubuntu 24.04 |
-| macOS (Apple Silicon) | the same with `dmg`, on a Mac | not yet built or tested |
-| Android 10 and newer | `dx build --android --release -p relay-app --target aarch64-linux-android`, with SDK and NDK | code compiles; not yet run on a device |
-| iOS and iPadOS 27 | `dx build --ios --release -p relay-app`, on a Mac with Xcode 27 | not yet built or tested |
+| Linux | the same with `deb`; packages in `deploy/app-linux.Dockerfile` | starts on Ubuntu 24.04 |
+| macOS (Apple Silicon) | the same with `dmg`, on a Mac | starts on macOS 15 and 26 |
+| Android 11 and newer | `dx build --android --release -p relay-app --target aarch64-linux-android`, with SDK and NDK | starts in the emulator |
+| iOS and iPadOS 26 and 27 | `dx build --ios --release -p relay-app`, on a Mac with **Xcode 26** | starts in the simulator |
 
-`.github/workflows/apps.yml` builds all of them. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
+iOS 27 ends apps that were built with Xcode 27 and do not use scenes. The window library of Dioxus 0.7 does not, so build with Xcode 26 until [this change](https://github.com/DioxusLabs/dioxus/pull/5893) is released.
+
+`.github/workflows/apps.yml` builds all of them, starts all except the one for Windows, and checks a picture of the first page. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
 
 ## Rules
 

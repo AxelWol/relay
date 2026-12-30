@@ -110,7 +110,7 @@ fn App() -> Element {
             },
             (Phase::Broken, _) => rsx! {
                 auth::Page { title: t("app.broken"),
-                    p { {t("error.storage")} }
+                    p { {t(if platform::WEB { "error.storage" } else { "error.storage_app" })} }
                     button { class: "primary", onclick: move |_| if platform::WEB { platform::restart() } else { boot(false) }, {t("app.reload")} }
                 }
             },

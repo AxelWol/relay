@@ -496,6 +496,7 @@
   "error.identity_changed": "Der Sicherheitsschlüssel dieser Person hat sich geändert. Öffnen Sie die Person und prüfen Sie ihn zuerst.",
   "error.waiting": "Dieses Gerät hat den Schlüssel des Kanals noch nicht.",
   "error.storage": "Dieses Gerät konnte seine Daten nicht speichern. Private Fenster erlauben das oft nicht.",
+  "error.storage_app": "Relay verschließt deine Daten mit einem Schlüssel aus dem Passwortspeicher dieses Geräts, und der antwortet nicht. Unter Linux heißt er Schlüsselbund: Installiere einen, zum Beispiel gnome-keyring, und entsperre ihn.",
   "error.password_short": "Das Passwort braucht mindestens 12 Zeichen.",
   "error.password_weak": "Dieses Passwort ist zu leicht zu erraten.",
   "error.username": "Das ist kein gültiger Benutzername.",

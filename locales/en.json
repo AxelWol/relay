@@ -496,6 +496,7 @@
   "error.identity_changed": "The security key of this person has changed. Open the person and check it first.",
   "error.waiting": "This device does not have the key of the channel yet.",
   "error.storage": "This device could not save its data. Private windows often do not allow it.",
+  "error.storage_app": "Relay locks your data with a key from the password store of this device, and that store does not answer. On Linux it is called keyring: install one, for example gnome-keyring, and unlock it.",
   "error.password_short": "The password needs at least 12 characters.",
   "error.password_weak": "This password is too easy to guess.",
   "error.username": "This is not a valid user name.",

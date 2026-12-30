@@ -36,7 +36,7 @@ jobs:
       - *checkout
       - run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb imagemagick
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb imagemagick gnome-keyring
           rustup toolchain install $RUST --profile minimal && rustup default $RUST
       - *dx
       - run: dx bundle --desktop --release -p relay-app --package-types deb --out-dir out
@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get install -y ./out/*.deb
           export APP=$(dpkg -L relay-app | grep '^/usr/bin/.')
-          xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- bash -c '"$APP" & sleep 20; import -window root linux.png; kill $!'
+          xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- bash -c 'echo test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; "$APP" & sleep 20; import -window root linux.png; kill $!'
           python3 .github/scripts/shows-relay.py linux.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -83,7 +83,7 @@ jobs:
     needs: android
     strategy:
       fail-fast: false
-      matrix: { api: [33, 36] }
+      matrix: { api: [35, 36] }
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
