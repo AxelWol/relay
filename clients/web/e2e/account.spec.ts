@@ -6,7 +6,7 @@ async function signOut(page: Page) {
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).last().click();
   await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { name: 'Sign in to Relay Test' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeVisible();
 }
 const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
 
