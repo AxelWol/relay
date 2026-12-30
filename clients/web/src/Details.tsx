@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState } from 'react';
+import { t } from './i18n';
+import { act, core, open, useRelay } from './relay';
+import type { ChannelView, Role } from './types';
+import { Copy, Field, Form, Problem, Select, useAsk, useTask } from './ui';
+import { PersonPicker, short } from './People';
+import { LevelText } from './Sidebar';
+
+export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () => void; onPerson: (user: string, name: string) => void }) {
+  const { snapshot } = useRelay();
+  const task = useTask();
+  const ask = useAsk();
+  const head = useRef<HTMLHeadingElement>(null);
+  const pane = useRef<HTMLElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    head.current?.focus();
+    const p = pane.current;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
+    p?.addEventListener('keydown', key);
+    return () => p?.removeEventListener('keydown', key);
+  }, []);
+  const me = snapshot?.me.user ?? '';
+  const channel = c.info.kind === 'channel';
+  return (
+    <aside ref={pane} className="details" aria-label={t('details.title')}>
+      <header><h2 ref={head} tabIndex={-1} className="grow">{t('details.title')}</h2><button className="plain" onClick={onClose}>{t('common.close')}</button></header>
+      <p><LevelText level={c.info.level} /></p>
+      <p>{t(`level.${c.info.level}_text`)}</p>
+      {c.other_servers.length > 0 && <p>{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
+      <h3>{t('details.people')} ({c.info.members.length})</h3>
+      <Problem text={task.error} />
+      <ul className="plain-list">
+        {c.info.members.map((m) => (
+          <li key={m.user} className="row">
+            <button className="link grow" onClick={() => onPerson(m.user, m.display_name)}>{m.display_name}{m.user === me && ` (${t('common.you')})`}<br /><span className="quiet small">{short(m.user)}</span></button>
+            {m.bot && <span className="tag">{t('role.bot')}</span>}{m.guest && <span className="tag">{t('role.guest')}</span>}
+            {channel && (c.can.settings && m.user !== me
+              ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void task.run(() => act(core.set_role(c.id, m.user, r as Role)))} />
+              : <span className="small">{t(`role.${m.role}`)}</span>)}
+            {c.can.remove && m.user !== me && (
+              <button className="plain" aria-label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove_ask', { name: m.display_name }), t('common.remove'))) void task.run(() => act(core.remove_member(c.id, m.user))); }}>{t('common.remove')}</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {c.can.add && <PersonPicker label={t('details.add')} hint={c.info.federated ? t('new.hint') : undefined} exclude={c.info.members.map((m) => m.user)} onPick={(u) => void task.run(() => act(core.add_member(c.id, u.user, 'member')))} />}
+      <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
+      {c.can.settings && <Edit c={c} />}
+      {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
+      {channel && <button onClick={async () => { if (await ask(t('details.leave_ask'), t('details.leave'))) void task.run(async () => { await core.remove_member(c.id, me); await open(undefined); await act(Promise.resolve()); }); }}>{t('details.leave')}</button>}
+    </aside>
+  );
+}
+
+function Edit({ c }: { c: ChannelView }) {
+  const [name, setName] = useState(c.info.name);
+  const [topic, setTopic] = useState(c.info.topic);
+  const [keep, setKeep] = useState(String(c.info.retention_days ?? ''));
+  const [saved, setSaved] = useState(false);
+  const task = useTask();
+  const days = [...new Set(['30', '90', '365', '3650', String(c.info.retention_days ?? '30')])];
+  return (
+    <details>
+      <summary>{t('details.edit')}</summary>
+      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null })); setSaved(true); }}>
+        <Field label={t('channel.name')} value={name} onChange={setName} required />
+        <Field label={t('channel.topic')} value={topic} onChange={setTopic} optional />
+        <Select label={t('details.keep')} value={keep} onChange={setKeep} options={[['', t('details.forever')], ...days.map((d): [string, string] => [d, t('details.days', { n: d })])]} />
+        <p role="status">{saved && t('common.saved')}</p>
+      </Form>
+      <button onClick={() => void task.run(() => act(core.update_channel(c.id, { archived: !c.info.archived })))}>{c.info.archived ? t('details.unarchive') : t('details.archive')}</button>
+    </details>
+  );
+}
+
+function Webhook({ c }: { c: ChannelView }) {
+  const [name, setName] = useState('');
+  const [path, setPath] = useState<string>();
+  const task = useTask();
+  return (
+    <details>
+      <summary>{t('details.webhook')}</summary>
+      <p>{t('details.webhook_text')}</p>
+      {path ? <><p>{t('details.webhook_done')}</p><p className="code">{path}</p><Copy text={path} /></> : (
+        <Form task={task} submit={t('details.webhook')} onSubmit={async () => { const r = await core.api('POST', `/v1/channels/${c.id}/webhooks`, { name }) as { path: string }; setPath(location.origin + r.path); }}>
+          <Field label={t('details.webhook_name')} value={name} onChange={setName} required />
+        </Form>
+      )}
+    </details>
+  );
+}

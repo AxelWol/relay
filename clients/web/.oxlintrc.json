@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "jsx-a11y", "typescript", "import", "promise"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
+  "rules": {
+    "react/no-danger": "error", "react/rules-of-hooks": "error", "react/exhaustive-deps": "error", "react/react-in-jsx-scope": "off",
+    "no-await-in-loop": "off", "no-shadow": "off", "import/no-unassigned-import": "off", "react/no-array-index-key": "off", "promise/always-return": "off",
+    // Scrollable areas must be reachable by keyboard (WCAG 2.1.1), status texts are not form results.
+    "jsx-a11y/no-noninteractive-tabindex": "off", "jsx-a11y/prefer-tag-over-role": "off",
+    // Rules for the React compiler, which is not used here.
+    "react/set-state-in-effect": "off", "react/preserve-manual-memoization": "off", "react/exhaustive-effect-dependencies": "off",
+    "no-eval": "error", "no-implied-eval": "error"
+  },
+  "ignorePatterns": ["src/wasm", "dist"]
+}

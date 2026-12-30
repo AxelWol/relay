@@ -99,7 +99,7 @@ fn with_cookie(token: String, cookie: bool, r: SessionResponse) -> Response {
 }
 
 async fn register(State(app): S, from: From_, Input(r): Input<RegisterRequest>) -> Answer<Response> {
-    from.limit(&app, "register", 2.0, 20.0)?;
+    from.limit(&app, "register", app.cfg.sign_ups_per_hour / 60.0, (app.cfg.sign_ups_per_hour / 6.0).max(1.0))?;
     let u = app.store.register(&r, app.cfg.open_registration).await?;
     app.store.audit(&u.info.user.to_string(), "account.created", &u.id.to_string(), json!({ "role": u.info.role })).await?;
     let token = app.store.create_session(u.id, Some(r.device.id), &r.device.name).await?;

@@ -1,0 +1,48 @@
+import { readFileSync } from 'node:fs';
+import { render, screen } from '@testing-library/react';
+import { expect, test, vi } from 'vitest';
+import headers from '../security-headers.json';
+
+vi.mock('./worker?worker&url', () => ({ default: '/worker.js' }));
+const { mentions, token } = await import('./Composer');
+const { Text } = await import('./Message');
+const { address, short } = await import('./People');
+const { deviceName, set } = await import('./relay');
+const { bytes } = await import('./passkey');
+
+test('message text is shown as text, never as markup', () => {
+  render(<p data-testid="x"><Text spans={[{ style: 'text', text: '<img src=x onerror=alert(1)>' }, { style: 'bold', text: 'fett' }, { style: 'link', text: 'https://a.org/?q="><script>' }]} /></p>);
+  const x = screen.getByTestId('x');
+  expect(x.querySelector('img, script')).toBeNull();
+  expect(x.textContent).toContain('<img src=x');
+  const a = screen.getByRole('link');
+  expect(a.getAttribute('rel')).toContain('noopener');
+  expect(a.textContent).toBe('https://a.org/?q="><script>');
+});
+test('suggestions while writing', () => {
+  expect(token('Hallo @an', 9)).toEqual({ sign: '@', word: 'an', from: 6 });
+  expect(token('/umf', 4)).toEqual({ sign: '/', word: 'umf', from: 0 });
+  expect(token('a/b', 3)).toBeUndefined();
+  expect(token('mail@an', 7)).toBeUndefined();
+});
+test('addresses and mentions', () => {
+  set({ snapshot: { server: { server: 'a.org' } } as never });
+  expect(short('@kim:a.org')).toBe('@kim');
+  expect(short('@kim:b.org')).toBe('@kim:b.org');
+  expect(address('kim', 'a.org')).toBe('@kim:a.org');
+  expect(address(' @Kim:B.org ', 'a.org')).toBe('@kim:b.org');
+  expect(address('kim meier', 'a.org')).toBeUndefined();
+  const m = [{ user: '@kim:a.org' }, { user: '@kim:b.org' }, { user: '@eva:a.org' }];
+  expect(mentions('@kim, siehe @kim:b.org. Nicht x@eva', m)).toEqual(['@kim:a.org', '@kim:b.org']);
+});
+test('names of devices', () => {
+  expect(deviceName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/140 Safari/537 Edg/140')).toBe('Edge (Windows)');
+  expect(deviceName('Mozilla/5.0 (iPhone) AppleWebKit Version/26 Safari/605')).toBe('Safari (iOS)');
+});
+test('base64url', () => expect([...bytes('-_8')]).toEqual([251, 255]));
+test('the page may not load or run anything foreign', () => {
+  const csp = headers['Content-Security-Policy'];
+  expect(csp).not.toMatch(/unsafe-inline|'unsafe-eval'|https?:|\*/);
+  expect(csp).toContain("default-src 'none'");
+  expect(readFileSync('index.html', 'utf8')).not.toMatch(/<script(?![^>]*src=)|style=/);
+});

@@ -24,6 +24,8 @@ pub struct Config {
     pub audit_days: i32,
     /// Sustained requests per minute and person; short bursts may use a quarter of it at once.
     pub requests_per_minute: f64,
+    /// New accounts per hour from one network address. Raise it while a whole office signs up.
+    pub sign_ups_per_hour: f64,
 }
 
 fn var(name: &str) -> Result<Option<String>, String> {
@@ -68,6 +70,7 @@ impl Config {
             trust_proxy: flag("RELAY_TRUST_PROXY")?,
             audit_days: var("RELAY_AUDIT_DAYS")?.map_or(Ok(365), |s| s.parse::<i32>().map_err(|e| format!("RELAY_AUDIT_DAYS: {e}")))?,
             requests_per_minute: var("RELAY_REQUESTS_PER_MINUTE")?.map_or(Ok(2400.0), |s| s.parse::<u32>().map(f64::from).map_err(|e| format!("RELAY_REQUESTS_PER_MINUTE: {e}")))?,
+            sign_ups_per_hour: var("RELAY_SIGN_UPS_PER_HOUR")?.map_or(Ok(120.0), |s| s.parse::<u32>().map(f64::from).map_err(|e| format!("RELAY_SIGN_UPS_PER_HOUR: {e}")))?,
             server,
         })
     }

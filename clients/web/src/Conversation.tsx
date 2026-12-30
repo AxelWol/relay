@@ -1,0 +1,109 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { day, t } from './i18n';
+import { act, core, discard, open, openAt, post, useRelay } from './relay';
+import type { Message } from './types';
+import { announce, LevelIcon, useTask } from './ui';
+import { Composer } from './Composer';
+import { Details } from './Details';
+import { MessageRow } from './Message';
+import { PersonDialog } from './People';
+
+const GROUP = 5 * 60_000;
+
+export function Conversation() {
+  const { snapshot, current, timeline, pending } = useRelay();
+  const c = snapshot?.channels.find((x) => x.id === current);
+  const [details, setDetails] = useState(false);
+  const [reply, setReply] = useState<Message>();
+  const [edit, setEdit] = useState<Message>();
+  const [person, setPerson] = useState<{ user: string; name: string }>();
+  const [atEnd, setAtEnd] = useState(true);
+  const list = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const older = useTask();
+  const known = useRef<string>(undefined);
+  const id = c?.id;
+  const messages = timeline?.messages ?? [];
+  const last = messages.at(-1);
+
+  useEffect(() => { setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
+  // Stay at the newest message, unless the person scrolled up to read.
+  useLayoutEffect(() => { const l = list.current; if (l && atEnd) l.scrollTop = l.scrollHeight; }, [timeline, pending, atEnd, id]);
+  useEffect(() => {
+    if (!id || !last) return;
+    if (known.current && known.current !== last.id && !last.mine && last.state === 'ok' && !last.system) announce(t('msg.new_from', { name: last.via ?? last.sender_name, text: last.body || t('msg.file') }));
+    known.current = last.id;
+    const read = () => { if (document.visibilityState === 'visible' && atEnd) void core.mark_read(id).then(() => {}, () => {}); };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [id, last, atEnd]);
+
+  const jump = useCallback((m: string) => { if (id) void openAt(id, m); }, [id]);
+  const onPerson = useCallback((user: string, name: string) => setPerson({ user, name }), []);
+  const done = useCallback(() => { setReply(undefined); setEdit(undefined); }, []);
+  const onReply = useCallback((m: Message) => { setEdit(undefined); setReply(m); }, []);
+  const onEdit = useCallback((m: Message) => { setReply(undefined); setEdit(m); }, []);
+
+  if (!c) return <main id="main" className="chat none" tabIndex={-1}><h1>{t('chat.pick')}</h1></main>;
+  const locked = c.info.members.filter((m) => !c.can_read.includes(m.user));
+  const more = () => void older.run(async () => {
+    const l = list.current;
+    const before = l ? l.scrollHeight - l.scrollTop : 0;
+    setAtEnd(false);
+    await act(core.load_older(c.id));
+    requestAnimationFrame(() => { if (l) l.scrollTop = l.scrollHeight - before; });
+  });
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  return (
+    <>
+      <main id="main" className="chat" tabIndex={-1}>
+        <header>
+          <button className="plain only-small" onClick={() => void open(undefined)}>{t('common.back')}</button>
+          <div className="grow">
+            <h1 ref={heading} tabIndex={-1}>{c.title}</h1>
+            {c.info.topic && <p className="quiet small">{c.info.topic}</p>}
+          </div>
+          <button className="lvl" aria-expanded={details} onClick={() => setDetails(!details)}>
+            <LevelIcon level={c.info.level} /><span>{t(`level.${c.info.level}`)}</span><span className="sr">, {t('chat.details')}</span>
+          </button>
+        </header>
+        <div ref={list} className="scroll" role="region" aria-label={t('chat.messages', { name: c.title })} tabIndex={0}
+          onScroll={(e) => { const l = e.currentTarget; const end = l.scrollHeight - l.scrollTop - l.clientHeight < 60; if (end !== atEnd) setAtEnd(end); }}>
+          {timeline?.has_older && <button aria-disabled={older.busy} onClick={more}>{older.busy ? t('common.working') : t('chat.older')}</button>}
+          {timeline && !messages.length && !pending.length && <p className="quiet">{t('chat.empty')}</p>}
+          <ol>
+            {messages.map((m, i) => {
+              const p = messages[i - 1];
+              const newDay = !p || new Date(p.at).toDateString() !== new Date(m.at).toDateString();
+              const head = newDay || !p || !!p.system || p.sender !== m.sender || p.via !== m.via || Date.parse(m.at) - Date.parse(p.at) > GROUP || !!m.reply_to;
+              return (
+                <Fragment key={m.id}>
+                  {newDay && <li className="day"><h2>{day(m.at)}</h2></li>}
+                  <MessageRow c={c} m={m} head={head} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} />
+                </Fragment>
+              );
+            })}
+            {pending.filter((p) => p.channel === c.id).map((p, i) => (
+              <li key={`p${i}`} className="message head">
+                <div className="body">{p.text}{p.files.map((f) => <div key={f.file.name}>{f.file.name}</div>)}</div>
+                {p.error === undefined
+                  ? <span className="quiet small">{p.uploading ? t('write.uploading', { name: p.uploading }) : t('msg.sending')}</span>
+                  : <div role="alert"><p className="problem">{t('msg.not_sent')} {p.error}</p><div className="buttons"><button onClick={() => void post(p)}>{t('msg.retry')}</button><button onClick={() => discard(p)}>{t('msg.discard')}</button></div></div>}
+              </li>
+            ))}
+          </ol>
+        </div>
+        {!atEnd && <button className="to-end" onClick={() => setAtEnd(true)}>{t('chat.to_end')}</button>}
+        {c.waiting && <p className="note">{t('chat.waiting')}</p>}
+        {!c.waiting && locked.length > 0 && (
+          <details className="note"><summary>{t('chat.no_access', { n: locked.length, names: locked.map((m) => m.display_name).join(', ') })}</summary><p>{t('chat.no_access_text')}</p></details>
+        )}
+        <p className="typing quiet small">{c.typing.length > 0 && t('chat.typing', { n: c.typing.length, names: c.typing.join(', ') })}</p>
+        <Composer key={c.id} c={c} reply={reply} edit={edit} onDone={done} onEdit={onEdit} />
+      </main>
+      {details && <Details key={c.id} c={c} onClose={() => { setDetails(false); heading.current?.focus(); }} onPerson={onPerson} />}
+      {person && <PersonDialog {...person} onClose={() => setPerson(undefined)} />}
+    </>
+  );
+}
