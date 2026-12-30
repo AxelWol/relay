@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { day, t } from './i18n';
 import { act, core, discard, open, openAt, post, useRelay } from './relay';
 import type { Message } from './types';
 import { announce, LevelIcon, useTask } from './ui';
 import { Composer } from './Composer';
 import { Details } from './Details';
+import { gather, Viewer } from './Media';
 import { MessageRow } from './Message';
 import { PersonDialog } from './People';
 
@@ -17,6 +18,7 @@ export function Conversation() {
   const [reply, setReply] = useState<Message>();
   const [edit, setEdit] = useState<Message>();
   const [person, setPerson] = useState<{ user: string; name: string }>();
+  const [shown, setShown] = useState<{ key: string }>();
   const [atEnd, setAtEnd] = useState(true);
   const list = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -26,7 +28,7 @@ export function Conversation() {
   const messages = timeline?.messages ?? [];
   const last = messages.at(-1);
 
-  useEffect(() => { setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
+  useEffect(() => { setShown(undefined); setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
   // Stay at the newest message, unless the person scrolled up to read.
   useLayoutEffect(() => { const l = list.current; if (l && atEnd) l.scrollTop = l.scrollHeight; }, [timeline, pending, atEnd, id]);
   useEffect(() => {
@@ -41,6 +43,8 @@ export function Conversation() {
 
   const jump = useCallback((m: string) => { if (id) void openAt(id, m); }, [id]);
   const onPerson = useCallback((user: string, name: string) => setPerson({ user, name }), []);
+  const onMedia = useCallback((key: string) => setShown({ key }), []);
+  const media = useMemo(() => gather(timeline?.messages ?? []), [timeline]);
   const done = useCallback(() => { setReply(undefined); setEdit(undefined); }, []);
   const onReply = useCallback((m: Message) => { setEdit(undefined); setReply(m); }, []);
   const onEdit = useCallback((m: Message) => { setReply(undefined); setEdit(m); }, []);
@@ -80,7 +84,7 @@ export function Conversation() {
               return (
                 <Fragment key={m.id}>
                   {newDay && <li className="day"><h2>{day(m.at)}</h2></li>}
-                  <MessageRow c={c} m={m} head={head} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} />
+                  <MessageRow c={c} m={m} head={head} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} onMedia={onMedia} />
                 </Fragment>
               );
             })}
@@ -103,6 +107,7 @@ export function Conversation() {
         <Composer key={c.id} c={c} reply={reply} edit={edit} onDone={done} onEdit={onEdit} />
       </main>
       {details && <Details key={c.id} c={c} onClose={() => { setDetails(false); heading.current?.focus(); }} onPerson={onPerson} />}
+      {shown && media.some((x) => x.key === shown.key) && <Viewer channel={c.id} items={media} start={shown} onClose={() => setShown(undefined)} />}
       {person && <PersonDialog {...person} onClose={() => setPerson(undefined)} />}
     </>
   );

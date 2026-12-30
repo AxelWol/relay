@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { errorText, size, t, time } from './i18n';
+import { blobUrl, kindOf, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
 import { type Attachment, type ChannelView, INLINE, type Message, type Span } from './types';
 import { Dialog, Field, Form, Check, Problem, useAsk, useTask } from './ui';
@@ -19,53 +20,24 @@ export function Text({ spans }: { spans: Span[] }) {
   });
 }
 
-const AUTO = 10_000_000;
-function File({ channel, a }: { channel: string; a: Attachment }) {
+function File({ channel, a, onOpen }: { channel: string; a: Attachment; onOpen: () => void }) {
   const [url, setUrl] = useState<string>();
   const [problem, setProblem] = useState<string>();
-  const inline = INLINE.has(a.mime);
-  const [kind] = a.mime.split('/');
-  const auto = inline && kind === 'image' && a.size < AUTO;
-  const load = async () => {
-    try {
-      const data = await core.download(channel, a);
-      // Types that could carry scripts never get their real type, so they cannot run here.
-      return URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: inline ? a.mime : 'application/octet-stream' }));
-    } catch (e) {
-      setProblem(errorText(e));
-      return undefined;
-    }
-  };
-  const loader = useRef(load);
-  useEffect(() => {
-    if (!auto) return;
-    let mine: string | undefined;
-    let gone = false;
-    void loader.current().then((u) => { mine = u; if (gone && u) URL.revokeObjectURL(u); else setUrl(u); });
-    return () => { gone = true; if (mine) URL.revokeObjectURL(mine); };
-  }, [auto]);
-  const save = async () => {
-    const u = url ?? await load();
-    if (!u) return;
-    const link = document.createElement('a');
-    link.href = u;
-    link.download = a.name;
-    link.click();
-    if (!url) setTimeout(() => URL.revokeObjectURL(u), 60_000);
-  };
+  const kind = kindOf(a);
+  const audio = !kind && INLINE.has(a.mime);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const listen = async () => { try { setUrl(await blobUrl(channel, a)); } catch (e) { setProblem(errorText(e)); } };
+  const save = async () => { try { await saveFile(channel, a, url); } catch (e) { setProblem(errorText(e)); } };
   const about = { name: a.name, size: size(a.size) };
-  const alt = a.alt || t('file.no_alt', { name: a.name });
   return (
     <figure className="file">
-      {url && kind === 'image' && <img src={url} alt={alt} />}
-      {/* The sender's description stands in for captions, which nobody writes for a chat video. */}
+      {kind && <Thumb channel={channel} a={a} kind={kind} onOpen={onOpen} />}
+      {/* The sender's description stands in for captions, which nobody writes for a chat recording. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
-      {url && kind === 'video' && <video src={url} controls aria-label={alt} />}
-      {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
-      {url && kind === 'audio' && <audio src={url} controls aria-label={alt} />}
-      {url && kind !== 'image' && a.alt && <figcaption>{a.alt}</figcaption>}
+      {url && audio && <audio src={url} controls aria-label={a.alt || a.name} />}
+      {a.alt && kind !== 'image' && <figcaption>{a.alt}</figcaption>}
       <div className="buttons">
-        {inline && !url && <button onClick={async () => setUrl(await load())}>{t('file.open', about)}</button>}
+        {audio && !url && <button onClick={() => void listen()}>{t('file.open', about)}</button>}
         <button className="plain" onClick={() => void save()}>{t('file.save', about)}</button>
       </div>
       <Problem text={problem} />
@@ -74,9 +46,9 @@ function File({ channel, a }: { channel: string; a: Attachment }) {
 }
 
 const QUICK = ['👍', '❤️', '😄', '🎉', '👀', '✅'];
-export interface Row { c: ChannelView; m: Message; head: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void }
+export interface Row { c: ChannelView; m: Message; head: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void; onMedia: (key: string) => void }
 
-export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply, onEdit, onPerson, onJump }: Row) {
+export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply, onEdit, onPerson, onJump, onMedia }: Row) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(false);
   const task = useTask();
@@ -108,7 +80,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, answer, onReply
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>
       )}
       {status ? <p className="quiet"><em>{t(status)}</em></p> : m.body && <div className="body"><Text spans={m.spans} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
-      {readable && m.attachments.map((a) => <File key={a.blob} channel={c.id} a={a} />)}
+      {readable && m.attachments.length > 0 && <div className="file-row">{m.attachments.map((a, i) => <File key={a.blob} channel={c.id} a={a} onOpen={() => onMedia(`${m.id}/${i}`)} />)}</div>}
       {m.reactions.length > 0 && (
         <ul className="reactions">
           {m.reactions.map((r) => (

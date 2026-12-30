@@ -34,7 +34,25 @@ mod js {
     }
 }
 #[cfg(target_arch = "wasm32")]
-pub use js::*;
+mod media {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(module = "/src/media.js")]
+    extern "C" {
+        pub fn relay_viewer_open(id: &str);
+        pub fn relay_viewer_do(id: &str, what: &str);
+        pub fn relay_viewer_go(id: &str, index: &str);
+        pub fn relay_viewer_closed(id: &str);
+        #[wasm_bindgen(catch)]
+        pub async fn relay_pdf_open(bytes: js_sys::Uint8Array) -> Result<JsValue, JsValue>;
+        #[wasm_bindgen(catch)]
+        pub async fn relay_pdf_page(id: f64, page: u32, width: u32) -> Result<JsValue, JsValue>;
+        #[wasm_bindgen(catch)]
+        pub async fn relay_pdf_text(id: f64, page: u32) -> Result<JsValue, JsValue>;
+        pub fn relay_pdf_close(id: f64);
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub use {js::*, media::*};
 
 #[cfg(not(target_arch = "wasm32"))]
 macro_rules! page {
@@ -60,9 +78,17 @@ page! {
     relay_copy(text);
     relay_print();
     relay_keys();
+    relay_viewer_open(id);
+    relay_viewer_do(id, what);
+    relay_viewer_go(id, index);
+    relay_viewer_closed(id);
 }
 /// The same functions as an ordinary script for the window of the installed apps.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile", test)))]
 pub fn script() -> String {
-    include_str!("dom.js").replace("export function", "function")
+    // Each file keeps its own names to itself, as it would as a module.
+    [include_str!("dom.js"), include_str!("media.js")].map(|s| {
+        let names: Vec<_> = s.lines().filter_map(|l| l.strip_prefix("export ")?.trim_start_matches("async ").strip_prefix("function ")?.split('(').next()).collect();
+        format!("(() => {{\n{}\nObject.assign(globalThis, {{ {} }});\n}})();\n", s.replace("\nexport ", "\n"), names.join(", "))
+    }).concat()
 }

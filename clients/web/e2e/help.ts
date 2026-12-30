@@ -52,3 +52,36 @@ export async function a11y(page: Page, what: string) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
   expect(r.violations.map((v) => `${what}: ${v.id} ${v.nodes.map((x) => x.target.join(' ')).join(' | ')}`)).toEqual([]);
 }
+
+/** A small PDF, one page per entry. */
+export function pdf(pages: string[]): Buffer {
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  pages.forEach((text, i) => {
+    const body = `BT /F 24 Tf 40 320 Td (${text}) Tj ET`;
+    objects.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Resources<</Font<</F 3 0 R>>>>/Contents ${5 + 2 * i} 0 R>>`, `<</Length ${body.length}>>stream\n${body}\nendstream`);
+  });
+  let out = '%PDF-1.7\n';
+  const at = objects.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; });
+  const x = out.length;
+  out += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((p) => `${String(p).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
+/** Half a second of a real video, recorded by the browser itself. */
+export async function video(page: Page): Promise<Buffer> {
+  return Buffer.from(await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 160, height: 90 });
+    const g = c.getContext('2d');
+    const r = new MediaRecorder(c.captureStream(20), { mimeType: 'video/webm' });
+    const parts: Blob[] = [];
+    r.ondataavailable = (e) => parts.push(e.data);
+    const done = new Promise((ok) => { r.onstop = ok; });
+    r.start(100);
+    // The very first recording of a browser starts late, so go by what has arrived.
+    for (let i = 0; i < 200 && (i < 10 || parts.reduce((x, p) => x + p.size, 0) < 1500); i++) { if (g) { g.fillStyle = `hsl(${i * 36} 80% 50%)`; g.fillRect(0, 0, 160, 90); } await new Promise((ok) => setTimeout(ok, 50)); }
+    r.stop();
+    await done;
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+    return btoa(String.fromCharCode(...bytes));
+  }), 'base64');
+}
+export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');

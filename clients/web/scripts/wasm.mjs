@@ -10,3 +10,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: 'inherit'
 
 run('cargo', ['build', '-p', 'relay-wasm', '--locked', '--target', 'wasm32-unknown-unknown', '--profile', 'wasm-release']);
 run('wasm-bindgen', ['--target', 'web', '--out-dir', path.join(web, 'src/wasm'), '--out-name', 'relay', path.join(target, 'wasm32-unknown-unknown/wasm-release/relay_wasm.wasm')]);
+
+// Pages of PDF files, for the worker that both clients use.
+run('cargo', ['build', '-p', 'relay-pdf', '--locked', '--target', 'wasm32-unknown-unknown', '--profile', 'wasm-release']);
+run('wasm-bindgen', ['--target', 'web', '--no-typescript', '--out-dir', path.join(web, 'public/pdf'), '--out-name', 'relay_pdf', path.join(target, 'wasm32-unknown-unknown/wasm-release/relay_pdf.wasm')]);

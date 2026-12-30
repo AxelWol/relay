@@ -1,13 +1,11 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{details::Details, dom, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*};
+use crate::{details::Details, dom, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*};
 use dioxus::{html::FileData, prelude::*};
 use relay_client::{Error, format::{Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
 use relay_proto::*;
 use serde::Deserialize;
 
-/// Types the page may show. Anything else, above all HTML and SVG, can only be saved.
-const INLINE: [&str; 12] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "video/mp4", "video/webm", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm", "audio/wav"];
 const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
 
 #[component]
@@ -28,9 +26,9 @@ pub fn Text(spans: Vec<Span>) -> Element {
 }
 
 #[component]
-fn File(channel: ChannelId, a: Attachment) -> Element {
-    let inline = INLINE.contains(&a.mime.as_str());
-    let kind = a.mime.split('/').next().unwrap_or_default().to_owned();
+fn File(channel: ChannelId, a: Attachment, onopen: EventHandler<()>) -> Element {
+    let kind = Kind::of(&a);
+    let audio = kind.is_none() && INLINE.contains(&a.mime.as_str());
     let mut url = use_signal(|| None::<String>);
     let mut saved = use_signal(|| None::<String>);
     let task = use_task();
@@ -46,23 +44,16 @@ fn File(channel: ChannelId, a: Attachment) -> Element {
             });
         }
     });
-    let auto = inline && kind == "image" && a.size < 10_000_000;
-    use_hook(move || if auto { load.call(false) });
     use_drop(move || if let Some(u) = url.peek().as_ref() { platform::free(u) });
     let bytes = size(a.size);
-    let alt = a.alt.clone().unwrap_or_else(|| tv("file.no_alt", &[("name", &a.name)]));
+    let alt = a.alt.clone().unwrap_or_else(|| a.name.clone());
     rsx! {
         figure { class: "file",
-            if let Some(u) = url() {
-                match kind.as_str() {
-                    "image" => rsx! { img { src: "{u}", alt: "{alt}" } },
-                    "video" => rsx! { video { src: "{u}", controls: true, aria_label: "{alt}" } },
-                    _ => rsx! { audio { src: "{u}", controls: true, aria_label: "{alt}" } },
-                }
-                if let (true, Some(x)) = (kind != "image", &a.alt) { figcaption { "{x}" } }
-            }
+            if let Some(kind) = kind { Thumb { channel, a: a.clone(), kind, onopen } }
+            if let Some(u) = url() { audio { src: "{u}", controls: true, aria_label: "{alt}" } }
+            if let (true, Some(x)) = (kind != Some(Kind::Image), &a.alt) { figcaption { "{x}" } }
             div { class: "buttons",
-                if inline && url.read().is_none() { button { onclick: move |_| load.call(false), {tv("file.open", &[("name", &a.name), ("size", &bytes)])} } }
+                if audio && url.read().is_none() { button { onclick: move |_| load.call(false), {tv("file.open", &[("name", &a.name), ("size", &bytes)])} } }
                 button { class: "plain", onclick: move |_| load.call(true), {tv("file.save", &[("name", &a.name), ("size", &bytes)])} }
             }
             p { role: "status", class: "hint", if let Some(p) = saved() { {tv("file.saved", &[("path", &p)])} } }
@@ -72,7 +63,7 @@ fn File(channel: ChannelId, a: Attachment) -> Element {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Actions { reply: EventHandler<MessageView>, edit: EventHandler<MessageView>, person: EventHandler<Someone> }
+struct Actions { reply: EventHandler<MessageView>, edit: EventHandler<MessageView>, person: EventHandler<Someone>, media: EventHandler<String> }
 
 #[component]
 fn Row(c: ChannelView, m: MessageView, head: bool, answer: Option<(String, String)>, on: Actions) -> Element {
@@ -127,7 +118,9 @@ fn Row(c: ChannelView, m: MessageView, head: bool, answer: Option<(String, Strin
             }
             if let Some(s) = status { p { class: "quiet", em { {t(s)} } } }
             else if !m.body.is_empty() { div { class: "body", Text { spans: m.spans.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
-            if readable { for a in m.attachments.clone() { File { key: "{a.blob}", channel, a } } }
+            if readable && !m.attachments.is_empty() {
+                div { class: "file-row", for (i, a) in m.attachments.iter().cloned().enumerate() { File { key: "{a.blob}", channel, a, onopen: move |()| on.media.call(format!("{id}/{i}")) } } }
+            }
             if !m.reactions.is_empty() {
                 ul { class: "reactions",
                     for r in m.reactions.clone() {
@@ -187,6 +180,7 @@ pub fn Conversation() -> Element {
     let mut reply = use_signal(|| None::<MessageView>);
     let mut edit = use_signal(|| None::<MessageView>);
     let mut person = use_signal(|| None::<Someone>);
+    let mut large = use_signal(|| None::<(String, u64)>);
     let mut at_end = use_signal(|| true);
     let mut known = use_signal(|| None::<EventId>);
     let older = use_task();
@@ -196,7 +190,7 @@ pub fn Conversation() -> Element {
     // Another conversation starts at its end, with an empty reply line.
     use_effect(move || {
         if shown().is_some() {
-            reply.set(None); edit.set(None); known.set(None); at_end.set(true);
+            large.set(None); reply.set(None); edit.set(None); known.set(None); at_end.set(true);
             dom::relay_focus("chat-title");
         }
     });
@@ -216,6 +210,8 @@ pub fn Conversation() -> Element {
     });
     let on = Actions {
         reply: use_callback(move |m| { edit.set(None); reply.set(Some(m)); }), edit: use_callback(move |m| { reply.set(None); edit.set(Some(m)); }), person: use_callback(move |p| person.set(Some(p))),
+        // The number makes a second click on the same picture count as a new wish.
+        media: use_callback(move |key| large.set(Some((key, number())))),
     };
     let Some(c) = id.and_then(channel) else {
         return rsx! { main { id: "main", class: "chat none", tabindex: "-1", h1 { {t("chat.pick")} } } };
@@ -225,6 +221,8 @@ pub fn Conversation() -> Element {
     let timeline = TIMELINE.read();
     let messages = timeline.as_ref().map(|t| t.messages.as_slice()).unwrap_or_default();
     let pending: Vec<_> = PENDING.read().iter().filter(|p| p.channel == ch).cloned().collect();
+    let media: Vec<Item> = if large.read().is_some() { gather(messages) } else { vec![] };
+    let start = large().filter(|s| media.iter().any(|x| x.key == s.0));
     let locked: Vec<_> = c.info.members.iter().filter(|m| !c.can_read.contains(&m.user)).map(|m| m.display_name.as_str()).collect();
     let names = locked.join(", ");
     let rows = messages.iter().enumerate().map(|(i, m)| {
@@ -274,6 +272,7 @@ pub fn Conversation() -> Element {
             Composer { key: "{ch}", c: c.clone(), reply: reply(), edit: edit(), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit }
         }
         if details() { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } }
+        if let Some(start) = start { Viewer { channel: ch, items: media, start, onclose: move |()| large.set(None) } }
         if let Some(who) = person() { PersonDialog { key: "{who.user}", who, onclose: move |()| person.set(None) } }
     }
 }

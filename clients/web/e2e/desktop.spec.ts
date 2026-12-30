@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, expect, type Page, test } from '@playwright/test';
-import { a11y, PASSWORD, unique, write } from './help';
+import { a11y, PASSWORD, pdf, PNG, unique, write } from './help';
 
 // The installed Windows app shows its interface in WebView2, which can be driven like Edge.
 // RELAY_DESKTOP is the path of relay-app.exe.
@@ -45,15 +45,31 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     await page.getByRole('button', { name: 'Create channel' }).click();
     await expect(page.getByRole('heading', { name: 'Werkstatt' })).toBeFocused();
     await write(page, 'Vom Schreibtisch');
-    const picture = path.join(data, 'skizze.png');
-    writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64'));
-    await page.getByText('Add file').click();
-    execFileSync('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'pick-file.ps1'), '-Process', String(app?.pid), '-File', picture]);
+    const add = async (name: string, content: Buffer) => {
+      const file = path.join(data, name);
+      writeFileSync(file, content);
+      await page.getByText('Add file').click();
+      execFileSync('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'pick-file.ps1'), '-Process', String(app?.pid), '-File', file]);
+      await expect(page.getByRole('button', { name: `Remove ${name}` })).toBeVisible();
+    };
+    await add('skizze.png', PNG);
     await page.getByLabel(/Describe “skizze.png”/).fill('Skizze');
+    await add('vertrag.pdf', pdf(['Erste Seite', 'Zweite Seite']));
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => page.getByRole('img', { name: 'Skizze' }).evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(10);
+    const natural = (name: string) => page.getByRole('button', { name }).locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth);
+    await expect.poll(() => natural('Open picture: Skizze')).toBe(10);
+    await expect.poll(() => natural('Open PDF: vertrag.pdf')).toBe(400);
+    // The app draws PDF pages itself, without a browser worker.
+    await page.getByRole('button', { name: 'Open PDF: vertrag.pdf' }).click();
+    const viewer = page.getByRole('dialog', { name: 'Preview' });
+    await expect(viewer.getByRole('region', { name: /page 1 of 2/ })).toContainText('Erste Seite');
+    await page.keyboard.press('ArrowRight');
+    await expect(viewer.getByRole('region', { name: /page 2 of 2/ })).toContainText('Zweite Seite');
+    await expect(viewer.getByRole('img', { name: /page 2 of 2/ })).toBeVisible();
     await a11y(page, 'window');
     if (process.env['SHOTS']) await page.screenshot({ path: `${process.env['SHOTS']}/desktop.png` });
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
     await stop();
     // Nothing readable on the disk, and everything back after a restart without a password.
     expect(readdirSync(data)).toBeTruthy();

@@ -6,7 +6,9 @@ dist
 /deploy/secrets
 /deploy/.env
 /clients/web/src/wasm
+/clients/web/public/pdf/relay_pdf*
 /clients/web/test-results
 /clients/web/playwright-report
 /data
 .DS_Store
+/crates/relay-app/assets

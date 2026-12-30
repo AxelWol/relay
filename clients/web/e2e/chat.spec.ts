@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { person, startChat, strict, write } from './help';
+import { person, PNG, startChat, strict, write } from './help';
 
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
 
 test('two people write, answer, react, edit, delete, send a picture and search', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
@@ -34,7 +33,7 @@ test('two people write, answer, react, edit, delete, send a picture and search',
   await anna.page.locator('input[type=file]').setInputFiles([{ name: 'skizze.png', mimeType: 'image/png', buffer: PNG }, { name: 'seite.html', mimeType: 'text/html', buffer: Buffer.from('<script>alert(1)</script>') }]);
   await anna.page.getByLabel(/Describe “skizze.png”/).fill('Skizze des Plans');
   await anna.page.getByRole('button', { name: 'Send', exact: true }).click();
-  const img = ben.page.getByRole('img', { name: 'Skizze des Plans' });
+  const img = ben.page.getByRole('button', { name: 'Open picture: Skizze des Plans' }).locator('img');
   await expect(img).toBeVisible();
   await expect.poll(() => img.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(10);
   // Pages with scripts can be saved but never opened inside Relay.

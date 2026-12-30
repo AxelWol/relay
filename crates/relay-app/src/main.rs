@@ -7,6 +7,7 @@ mod auth;
 mod conversation;
 mod details;
 mod dom;
+mod media;
 mod people;
 mod platform;
 mod settings;

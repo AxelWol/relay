@@ -130,7 +130,11 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 .mention { font-weight: 700; color: var(--petrol); }
 .quote { display: block; border: 0; border-inline-start: 3px solid var(--line); border-radius: 0; background: none; padding: 0 0.7rem; min-height: 1.6rem; color: var(--quiet); text-align: start; font-size: 0.95rem; }
 .file { margin-block: 0.4rem; }
-.file img, .file video { max-width: min(100%, 26rem); max-height: 22rem; border-radius: 4px; }
+.file-row { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: start; }
+.file .thumb { position: relative; display: block; padding: 0; border: 1px solid var(--fold); border-radius: 4px; overflow: hidden; background: var(--mist); cursor: zoom-in; max-width: 100%; }
+.thumb img, .thumb video { display: block; max-width: min(100%, 18rem); max-height: 13rem; min-width: 4rem; min-height: 3rem; object-fit: contain; pointer-events: none; }
+.thumb .tile { display: grid; place-content: center; width: 12rem; max-width: 100%; min-height: 7rem; padding: 0.8rem; color: var(--quiet); overflow-wrap: anywhere; }
+.thumb .kind { position: absolute; inset: auto auto 0.3rem 0.3rem; background: #14213a; color: #fff; border-radius: 4px; padding: 0.05rem 0.5rem; font-size: 0.875rem; }
 .file .buttons { margin-top: 0.3rem; }
 .file .plain { padding-inline: 0; }
 .reactions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-block: 0.3rem; }
@@ -169,6 +173,19 @@ summary { cursor: pointer; font-weight: 600; min-height: 1.75rem; }
 
 dialog { color: var(--ink); background: var(--paper); border: 0; border-radius: 4px; padding: 0 1.5rem 1.5rem; width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); }
 dialog.wide { width: min(46rem, calc(100vw - 1.5rem)); }
+/* A window beside the conversation, not in front of it. The frame around it is for the pointer. */
+dialog.viewer { position: fixed; inset: auto; margin: 0; z-index: 3; display: flex; flex-direction: column; max-width: none; max-height: none; padding: 0.6rem; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 0.8rem 2.5rem rgb(11 18 30 / 0.35); }
+.viewer:not([open]) { display: none; }
+.viewer[data-full] { inset: 0 !important; width: 100vw !important; height: 100dvh !important; border-radius: 0; }
+.viewer > header { position: static; flex-wrap: wrap; gap: 0 1rem; padding: 0 0.4rem 0.3rem; cursor: move; touch-action: none; }
+.viewer[data-full] > header { cursor: auto; }
+.viewer > header p { min-width: 8rem; flex: 1; overflow-wrap: anywhere; }
+.viewer .tools { display: flex; flex-wrap: wrap; align-items: center; }
+.viewer .tools button { min-width: 2.2rem; padding-inline: 0.6rem; }
+.slides { flex: 1; min-height: 0; overflow-y: scroll; scroll-snap-type: y mandatory; background: var(--mist); border-radius: 4px; cursor: auto; }
+.slide { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 0.4rem; position: relative; overflow: hidden; }
+.viewer .slide + .slide { border: 0; margin: 0; }
+.slide img, .slide video { width: 100%; height: 100%; object-fit: contain; }
 dialog::backdrop { background: rgb(11 18 30 / 0.6); }
 dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; position: sticky; top: 0; background: var(--paper); padding-block: 1rem 0.6rem; z-index: 1; }
 dialog section + section { border-top: 1px solid var(--fold); margin-top: 1.5rem; }
@@ -184,6 +201,8 @@ dialog section + section { border-top: 1px solid var(--fold); margin-top: 1.5rem
   .app { grid-template-columns: minmax(0, 1fr); }
   .app .chat, .app.has-chat .side { display: none; }
   .app.has-chat .chat { display: flex; }
+  dialog.viewer { inset: 0 !important; width: 100vw !important; height: 100dvh !important; border: 0; border-radius: 0; }
+  .viewer .sizes { display: none; }
   .only-small { display: inline-block; padding-inline: 0; }
   .chat > header, .scroll { padding-inline: 0.8rem; }
   .composer { margin-inline: 0.5rem; margin-bottom: 0.5rem; }

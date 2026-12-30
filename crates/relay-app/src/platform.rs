@@ -21,6 +21,17 @@ mod imp {
     pub fn device_name() -> String { super::browser_name(&relay_agent()) }
     pub fn media(bytes: &[u8], mime: &str) -> String { relay_url(bytes, mime) }
     pub fn free(url: &str) { relay_free(url); }
+    /// A PDF that a worker without any keys has opened.
+    #[derive(Clone, PartialEq)]
+    pub struct Pdf { id: f64, pub ratios: Vec<f32> }
+    pub async fn pdf_open(bytes: Vec<u8>) -> Option<Pdf> {
+        let all = js_sys::Float64Array::from(relay_pdf_open(bytes.as_slice().into()).await.ok()?).to_vec();
+        let (id, ratios) = all.split_first()?;
+        Some(Pdf { id: *id, ratios: ratios.iter().map(|r| *r as f32).collect() })
+    }
+    pub async fn pdf_page(p: &Pdf, page: usize, width: u32) -> Option<String> { relay_pdf_page(p.id, page as u32, width).await.ok()?.as_string() }
+    pub async fn pdf_text(p: &Pdf, page: usize) -> Option<String> { relay_pdf_text(p.id, page as u32).await.ok()?.as_string() }
+    pub fn pdf_close(p: &Pdf) { relay_pdf_close(p.id); }
     pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Option<String>> { relay_save_file(&bytes, name); Ok(None) }
     pub async fn sleep(ms: u32) {
         let p = js_sys::Promise::new(&mut |ok, _| {
@@ -52,7 +63,7 @@ mod imp {
     /// A folder only this user (on phones: only this app) can read.
     pub fn folder() -> Option<PathBuf> {
         #[cfg(target_os = "android")]
-        return super::android::files_dir().ok();
+        return relay_android::files_dir().ok();
         #[cfg(not(target_os = "android"))]
         Some(std::env::var_os("RELAY_DATA").map(PathBuf::from).or_else(dirs::data_local_dir)?.join("Relay"))
     }
@@ -76,13 +87,15 @@ mod imp {
     /// Android: wrapped by a key that never leaves the Android Keystore.
     #[cfg(target_os = "android")]
     fn key() -> Result<relay_crypto::Key> {
-        let file = folder().ok_or_else(|| bad("no folder"))?.join("key");
+        let file = folder().ok_or_else(|| bad("no folder"))?;
+        std::fs::create_dir_all(&file).map_err(bad)?;
+        let file = file.join("key");
         if let Ok(sealed) = std::fs::read(&file) {
-            let text = super::android::keystore(false, &sealed).map_err(bad)?;
+            let text = relay_android::open(&sealed).map_err(bad)?;
             return String::from_utf8(text).ok().and_then(|s| client::parse_storage_key(&s)).ok_or_else(|| bad("the key is damaged"));
         }
         let (k, text) = client::new_storage_key();
-        std::fs::write(&file, super::android::keystore(true, text.as_bytes()).map_err(bad)?).map_err(bad)?;
+        std::fs::write(&file, relay_android::seal(text.as_bytes()).map_err(bad)?).map_err(bad)?;
         Ok(k)
     }
     pub async fn storage() -> Result<Arc<dyn Storage>> {
@@ -110,7 +123,7 @@ mod imp {
     }
     pub fn language() -> String {
         #[cfg(target_os = "android")]
-        return super::android::language().unwrap_or_default();
+        return relay_android::language().unwrap_or_default();
         #[cfg(not(target_os = "android"))]
         super::system_language()
     }
@@ -124,6 +137,28 @@ mod imp {
         format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
     }
     pub fn free(_: &str) {}
+    #[derive(Clone)]
+    pub struct Pdf { file: Arc<relay_pdf::Document>, pub ratios: Vec<f32> }
+    impl PartialEq for Pdf { fn eq(&self, o: &Self) -> bool { Arc::ptr_eq(&self.file, &o.file) } }
+    /// On a thread of its own: neither a crash nor a file that never ends stops the app.
+    async fn aside<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
+        tokio::time::timeout(std::time::Duration::from_secs(30), tokio::task::spawn_blocking(f)).await.ok()?.ok()?
+    }
+    pub async fn pdf_open(bytes: Vec<u8>) -> Option<Pdf> {
+        aside(|| {
+            let file = relay_pdf::Document::open(bytes)?;
+            Some(Pdf { ratios: (0..file.pages()).map(|i| file.ratio(i)).collect(), file: Arc::new(file) })
+        }).await
+    }
+    pub async fn pdf_page(p: &Pdf, page: usize, width: u32) -> Option<String> {
+        let f = p.file.clone();
+        aside(move || f.png(page, width)).await.map(|b| media(&b, "image/png"))
+    }
+    pub async fn pdf_text(p: &Pdf, page: usize) -> Option<String> {
+        let f = p.file.clone();
+        aside(move || Some(f.text(page))).await
+    }
+    pub fn pdf_close(_: &Pdf) {}
     /// Returns where the file went, if the person did not choose that.
     pub async fn save(name: &str, bytes: Vec<u8>) -> Result<Option<String>> {
         let name = super::file_name(name);
