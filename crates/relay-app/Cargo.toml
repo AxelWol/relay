@@ -43,7 +43,7 @@ relay-pdf.workspace = true
 tokio = { workspace = true }
 dirs = "7"
 sys-locale = "0.3"
-rfd = { version = "0.17", optional = true, default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.18", optional = true, default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "ios", target_os = "linux"))'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
