@@ -41,7 +41,7 @@ web-sys = { version = "0.3", features = ["Location"] }
 relay-crypto.workspace = true
 relay-pdf.workspace = true
 tokio = { workspace = true }
-dirs = "6"
+dirs = "7"
 sys-locale = "0.3"
 rfd = { version = "0.17", optional = true, default-features = false, features = ["xdg-portal"] }
 
