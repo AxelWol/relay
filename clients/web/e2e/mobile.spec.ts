@@ -53,13 +53,17 @@ test('phone: one column, back button, nothing wider than the screen', async ({ p
   await page.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(page.getByRole('navigation')).toBeVisible();
+  // For screen readers this page has a main area and a heading too. There are no messages to skip to.
+  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText('Choose a conversation');
+  await expect(page.locator('.skip')).toBeHidden();
+  await a11y(page, 'phone list');
+  await fits();
   // Without a mouse, the menu of a conversation is always in sight, and fits on the screen.
   const dots = page.getByRole('button', { name: 'Actions for Unterwegs' });
   await expect(dots).toHaveCSS('opacity', '1');
   await dots.click();
   await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
-  await a11y(page, 'phone menu', '.item');
-  await a11y(page, 'phone menu', '.menu');
+  await a11y(page, 'phone menu');
   await page.getByRole('navigation').getByText('Relay Test').click();
   await expect(page.getByRole('menu')).toHaveCount(0);
   // 320 CSS pixels: a normal window at 400 % zoom (WCAG 1.4.10).

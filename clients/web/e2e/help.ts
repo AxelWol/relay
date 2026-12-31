@@ -73,11 +73,11 @@ export async function startChat(page: Page, user: string) {
   await expect(page.getByRole('dialog')).toHaveCount(0); // Until then, the conversation before is still there.
   await expect(page.getByRole('textbox', { name: /^Message to/ })).toBeVisible();
 }
-export async function a11y(page: Page, what: string, part?: string) {
-  await page.waitForTimeout(250); // opening animation of dialogs
-  const axe = new AxeBuilder({ page });
-  if (part) axe.include(part);
-  const r = await axe.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+export async function a11y(page: Page, what: string) {
+  await page.waitForTimeout(250);
+  // Half open, a dialog has too little contrast.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
   expect(r.violations.map((v) => `${what}: ${v.id} ${v.nodes.map((x) => x.target.join(' ')).join(' | ')}`)).toEqual([]);
 }
 

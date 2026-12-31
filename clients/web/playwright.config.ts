@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
@@ -10,6 +11,10 @@ const url = process.env.RELAY_URL;
 const api = process.env.RELAY_API ?? 'http://127.0.0.1:8080';
 // There the test server leaves the invitation of an administrator and every e-mail.
 if (!url) process.env.RELAY_DEV_DIR ??= path.join(tmpdir(), 'relay-e2e');
+// Every build of the React client empties this folder. Without the Rust client, its address would
+// show the React client, and the tests would check the wrong one.
+if (!url && process.env['RELAY_CLIENT'] === 'rust' && !existsSync('dist/app-rs/index.html')) throw new Error('Build the Rust client first: npm run rust-app');
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,

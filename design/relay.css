@@ -282,6 +282,9 @@ dialog section + section { border-top: 1px solid var(--fold); margin-top: 1.5rem
   .app { grid-template-columns: minmax(0, 1fr); }
   .app .chat, .app.has-chat .side { display: none; }
   .app.has-chat .chat { display: flex; }
+  /* Beside the list there is no room for "Choose a conversation". It stays for screen readers: the main area and the heading of the page. */
+  .app .chat.none { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .skip:has(~ .app:not(.has-chat)) { display: none; }
   dialog.viewer { inset: 0 !important; width: 100vw !important; height: 100dvh !important; border: 0; border-radius: 0; }
   .viewer .sizes { display: none; }
   .only-small { display: inline-block; padding-inline: 0; }
