@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { t } from './i18n';
-import { act, core, open, useRelay } from './relay';
+import { act, core, open, prefer, useRelay } from './relay';
 import { logo } from './theme';
 import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
 import { Check, Choice, Dialog, Field, Form, LevelIcon, Problem, Select, useAsk, useTask } from './ui';
@@ -21,6 +21,16 @@ export function useTeams() {
   return { teams, load };
 }
 
+function Unread({ n, mentions }: { n: number; mentions: number }) {
+  if (!n) return null;
+  return (
+    <span className={mentions ? 'badge strong' : 'badge'}>
+      <span aria-hidden="true">{mentions > 0 && '@'}{n}</span>
+      <span className="sr">, {t('side.unread', { n })}{mentions > 0 && `, ${t('side.mentioned')}`}</span>
+    </span>
+  );
+}
+
 function Entry({ c, current, twin }: { c: ChannelView; current: boolean; twin: boolean }) {
   const { snapshot } = useRelay();
   const others = c.info.members.filter((m) => m.user !== snapshot?.me.user);
@@ -36,14 +46,28 @@ function Entry({ c, current, twin }: { c: ChannelView; current: boolean; twin: b
           {c.info.kind === 'channel' && <span className="sr">, {t(`level.${c.info.level}`)}</span>}
           {c.typing.length > 0 && <span className="quiet small"> …</span>}
         </span>
-        {c.unread > 0 && (
-          <span className={c.mentions ? 'badge strong' : 'badge'}>
-            <span aria-hidden="true">{c.mentions > 0 && '@'}{c.unread}</span>
-            <span className="sr">, {t('side.unread', { n: c.unread })}{c.mentions > 0 && `, ${t('side.mentioned')}`}</span>
-          </span>
-        )}
+        <Unread n={c.unread} mentions={c.mentions} />
       </button>
     </li>
+  );
+}
+
+/** A folded group still shows the open conversation, and how much is unread in the hidden ones. */
+function Group({ name, list, current, twin, folded, onFold }: { name: string; list: ChannelView[]; current?: string; twin: (c: ChannelView) => boolean; folded: boolean; onFold: () => void }) {
+  const hidden = folded ? list.filter((c) => c.id !== current) : [];
+  const shown = list.filter((c) => !hidden.includes(c));
+  const sum = (f: (c: ChannelView) => number) => hidden.reduce((n, c) => n + f(c), 0);
+  return (
+    <section aria-label={name}>
+      <h2>
+        <button className="fold" aria-expanded={!folded} onClick={onFold}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={folded ? 'm5 9 7 7 7-7' : 'm5 15 7-7 7 7'} /></svg>
+          <span className="grow">{name}</span>
+          <Unread n={sum((c) => c.unread)} mentions={sum((c) => c.mentions)} />
+        </button>
+      </h2>
+      {shown.length > 0 && <ul>{shown.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={twin(c)} />)}</ul>}
+    </section>
   );
 }
 
@@ -51,6 +75,8 @@ export function Sidebar() {
   const { snapshot, current, me } = useRelay();
   const [dialog, setDialog] = useState<Open>();
   const { teams, load } = useTeams();
+  // What was just clicked, until it is stored: the list must not wait for the server.
+  const [clicked, setClicked] = useState<Record<string, boolean>>({});
   const close = () => { setDialog(undefined); void load(); };
   useEffect(() => {
     // Ctrl+K is the search shortcut people know from other chat programs.
@@ -59,7 +85,7 @@ export function Sidebar() {
     return () => removeEventListener('keydown', key);
   }, []);
   if (!snapshot) return null;
-  const { favourites, categories } = snapshot.prefs;
+  const { favourites, categories, folded } = snapshot.prefs;
   const all = snapshot.channels.filter((c) => !c.archived);
   const find = (ids: string[]) => ids.flatMap((id) => all.find((c) => c.id === id) ?? []);
   const sorted = new Set([...favourites, ...categories.flatMap((x) => x.channels)]);
@@ -70,14 +96,22 @@ export function Sidebar() {
   const names = new Map<string, Set<string>>();
   for (const c of all) if (c.info.kind === 'channel') names.set(c.title, (names.get(c.title) ?? new Set()).add(c.info.hub));
   const byName = (l: ChannelView[]) => l.toSorted((a, b) => a.title.localeCompare(b.title));
-  const groups: [string, ChannelView[]][] = [
-    [t('side.newest'), find(snapshot.newest)],
-    [t('side.favourites'), byName(find(favourites))],
-    ...categories.map((x): [string, ChannelView[]] => [x.name, byName(find(x.channels))]),
-    ...teams.map((x): [string, ChannelView[]] => [x.name, channels.filter((c) => c.info.team === x.id)]),
-    [t('side.channels'), channels.filter((c) => !teams.some((x) => x.id === c.info.team))],
-    [t('side.direct'), direct],
+  const groups: [string, string, ChannelView[]][] = [
+    ['newest', t('side.newest'), find(snapshot.newest)],
+    ['favourites', t('side.favourites'), byName(find(favourites))],
+    ...categories.map((x): [string, string, ChannelView[]] => [x.id, x.name, byName(find(x.channels))]),
+    ...teams.map((x): [string, string, ChannelView[]] => [x.id, x.name, channels.filter((c) => c.info.team === x.id)]),
+    ['channels', t('side.channels'), channels.filter((c) => !teams.some((x) => x.id === c.info.team))],
+    ['direct', t('side.direct'), direct],
   ];
+  const isFolded = (group: string) => clicked[group] ?? folded.includes(group);
+  const fold = async (group: string) => {
+    const on = !isFolded(group);
+    setClicked((x) => ({ ...x, [group]: on }));
+    // If the server refuses, this device keeps the step and sends it again later.
+    try { await prefer({ kind: 'fold', group, on }); } catch { /* see above */ }
+    setClicked(({ [group]: last, ...x }) => (last === undefined || last === on ? x : { ...x, [group]: last }));
+  };
   const admin = snapshot.me.role === 'admin';
   const newcomer = snapshot.me.role === 'newcomer';
   const may = snapshot.me.role === 'member' || admin;
@@ -92,11 +126,8 @@ export function Sidebar() {
       <div className="lists">
         {newcomer && <p className="hint">{t('side.newcomer')}</p>}
         {!newcomer && !snapshot.channels.length && <p>{t('side.empty')}</p>}
-        {groups.filter((g) => g[1].length).map(([name, list], i) => (
-          <section key={`${i} ${name}`} aria-label={name}>
-            <h2>{name}</h2>
-            <ul>{list.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={(names.get(c.title)?.size ?? 0) > 1} />)}</ul>
-          </section>
+        {groups.filter((g) => g[2].length).map(([id, name, list]) => (
+          <Group key={id} name={name} list={list} current={current} twin={(c) => (names.get(c.title)?.size ?? 0) > 1} folded={isFolded(id)} onFold={() => void fold(id)} />
         ))}
         {(
           <ul className="more">

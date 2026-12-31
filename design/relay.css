@@ -103,8 +103,12 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 .side > header, .side > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
 /* Positioned, so that hidden texts for screen readers scroll along instead of making the page longer. */
 .side .lists { position: relative; flex: 1; overflow-y: auto; margin-inline: -0.8rem; padding-inline: 0.8rem; }
-.side section { margin-bottom: 1.2rem; }
-.side h2 { font-size: 0.95rem; color: var(--quiet); font-weight: 600; padding-inline: 0.6rem; }
+.side section { margin-bottom: 0.6rem; }
+.side h2 { font-size: 0.95rem; }
+.fold { display: flex; align-items: center; gap: 0.4rem; width: 100%; min-height: 2.2rem; background: none; border: 0; padding: 0.2rem 0.6rem; color: var(--quiet); font-weight: 600; text-align: start; }
+.fold:hover { background: var(--fold); color: var(--ink); }
+.fold svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+@media (pointer: coarse) { .fold { min-height: 2.75rem; } }
 .entry { display: flex; align-items: center; gap: 0.6rem; width: 100%; background: none; border: 0; padding: 0.4rem 0.6rem; text-align: start; }
 .entry:hover { background: var(--fold); }
 .entry[aria-current] { background: var(--paper); font-weight: 600; box-shadow: inset 4px 0 0 var(--petrol); }

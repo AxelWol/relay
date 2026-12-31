@@ -300,18 +300,20 @@ async fn settings_follow_to_every_device() {
 
     // All change something at the same moment, each from the same old state.
     let id = CategoryId::new();
-    let (r0, r1, r2, r3, r4) = tokio::join!(
+    let (r0, r1, r2, r3, r4, r5) = tokio::join!(
         devices[0].change_prefs(Change::Favourite { channel: ch, on: true }),
         devices[1].change_prefs(Change::Category { id, name: "  Vertrauliche   Sachen ".into() }),
         devices[2].change_prefs(Change::Theme { theme: "dark".into() }),
         devices[3].change_prefs(Change::Language { language: "de".into() }),
         devices[4].change_prefs(Change::Newest { count: 10 }),
+        devices[0].change_prefs(Change::Fold { group: "direct".into(), on: true }),
     );
-    for r in [r0, r1, r2, r3, r4] { r.unwrap(); }
+    for r in [r0, r1, r2, r3, r4, r5] { r.unwrap(); }
     all().await;
     let p = prefs(0).await;
     assert_eq!((p.favourites.as_slice(), p.theme.as_deref(), p.language.as_deref(), p.newest), ([ch].as_slice(), Some("dark"), Some("de"), Some(10)));
     assert_eq!(p.categories[0].name, "Vertrauliche Sachen");
+    assert_eq!(p.folded, ["direct"]);
     for i in 1..5 { assert_eq!(prefs(i).await, p); }
     assert!(devices[0].change_prefs(Change::Category { id, name: " ".into() }).await.is_err());
 

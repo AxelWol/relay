@@ -81,7 +81,7 @@ An administrator can **close** a channel for everybody. **Putting away** is pers
 
 ### Personal settings on all devices
 
-Favourites, categories, archive, colours, language and compared safety numbers are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
+Favourites, categories, folded groups, archive, colours, language and compared safety numbers are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
 
 ### Pictures of people
 

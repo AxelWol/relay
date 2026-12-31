@@ -2,13 +2,43 @@
 
 use crate::{admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
 use dioxus::prelude::*;
-use relay_client::view::{ChannelView, SearchResult};
+use relay_client::{prefs::Change, view::{ChannelView, SearchResult}};
 use relay_proto::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Open { Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Admin }
+
+#[component]
+fn Unread(n: usize, mentions: usize) -> Element {
+    if n == 0 { return rsx! {} }
+    rsx! {
+        span { class: if mentions > 0 { "badge strong" } else { "badge" },
+            span { "aria-hidden": "true", if mentions > 0 { "@" } "{n}" }
+            span { class: "sr", ", " {tn("side.unread", n, &[])} if mentions > 0 { ", " {t("side.mentioned")} } }
+        }
+    }
+}
+
+/// A folded group still shows the open conversation, and how much is unread in the hidden ones.
+#[component]
+fn Group(name: String, list: Vec<ChannelView>, twins: HashSet<String>, folded: bool, onfold: EventHandler<()>) -> Element {
+    let current = CURRENT();
+    let (shown, hidden): (Vec<_>, Vec<_>) = list.into_iter().partition(|c| !folded || Some(c.id) == current);
+    rsx! {
+        section { aria_label: "{name}",
+            h2 {
+                button { class: "fold", aria_expanded: "{!folded}", onclick: move |_| onfold.call(()),
+                    svg { view_box: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true", path { d: if folded { "m5 9 7 7 7-7" } else { "m5 15 7-7 7 7" } } }
+                    span { class: "grow", "{name}" }
+                    Unread { n: hidden.iter().map(|c| c.unread).sum::<usize>(), mentions: hidden.iter().map(|c| c.mentions).sum::<usize>() }
+                }
+            }
+            if !shown.is_empty() { ul { for c in shown { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twins.contains(&c.title), c } } } }
+        }
+    }
+}
 
 #[component]
 fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
@@ -27,12 +57,7 @@ fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
                     if channel { span { class: "sr", ", " {t(&format!("level.{level}"))} } }
                     if !c.typing.is_empty() { span { class: "quiet small", " …" } }
                 }
-                if c.unread > 0 {
-                    span { class: if c.mentions > 0 { "badge strong" } else { "badge" },
-                        span { "aria-hidden": "true", if c.mentions > 0 { "@" } "{c.unread}" }
-                        span { class: "sr", ", " {tn("side.unread", c.unread, &[])} if c.mentions > 0 { ", " {t("side.mentioned")} } }
-                    }
-                }
+                Unread { n: c.unread, mentions: c.mentions }
             }
         }
     }
@@ -42,28 +67,39 @@ fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
 pub fn Sidebar() -> Element {
     let mut dialog = use_signal(|| None::<Open>);
     let mut again = use_signal(|| 0);
+    // What was just clicked, until it is stored: the list must not wait for the server.
+    let mut clicked = use_signal(HashMap::<String, bool>::new);
     let teams = use_resource(move || async move { again(); get::<Vec<TeamInfo>>("/v1/teams").await.unwrap_or_default() });
     let close = use_later(move |()| { dialog.set(None); again += 1; });
     let reload = use_later(move |()| again += 1);
     let list = teams.read().clone().unwrap_or_default();
     let Some(s) = SNAPSHOT() else { return rsx! {} };
-    let current = CURRENT();
     let all: Vec<_> = s.channels.iter().filter(|c| !c.archived).cloned().collect();
     let find = |ids: &[ChannelId]| -> Vec<ChannelView> { ids.iter().filter_map(|id| all.iter().find(|c| c.id == *id)).cloned().collect() };
     let by_name = |mut l: Vec<ChannelView>| { l.sort_by_key(|c| c.title.to_lowercase()); l };
     let p = &s.prefs;
     let sorted: HashSet<_> = p.favourites.iter().chain(p.categories.iter().flat_map(|c| &c.channels)).copied().collect();
     let (direct, channels): (Vec<_>, Vec<_>) = all.iter().filter(|c| !sorted.contains(&c.id)).cloned().partition(|c| c.info.kind == ChannelKind::Direct);
-    let mut groups: Vec<(String, Vec<ChannelView>)> = vec![(t("side.newest"), find(&s.newest)), (t("side.favourites"), by_name(find(&p.favourites)))];
-    groups.extend(p.categories.iter().map(|x| (x.name.clone(), by_name(find(&x.channels)))));
+    let mut groups: Vec<(String, String, Vec<ChannelView>)> = vec![("newest".into(), t("side.newest"), find(&s.newest)), ("favourites".into(), t("side.favourites"), by_name(find(&p.favourites)))];
+    groups.extend(p.categories.iter().map(|x| (x.id.to_string(), x.name.clone(), by_name(find(&x.channels)))));
     // Two servers may each have a channel called "News".
     let mut names: HashMap<&str, HashSet<&str>> = HashMap::new();
     for c in all.iter().filter(|c| c.info.kind == ChannelKind::Channel) { names.entry(&c.title).or_default().insert(&c.info.hub); }
-    let twin = |c: &ChannelView| names.get(c.title.as_str()).is_some_and(|n| n.len() > 1);
-    groups.extend(list.iter().map(|x| (x.name.clone(), channels.iter().filter(|c| c.info.team == Some(x.id)).cloned().collect())));
-    groups.push((t("side.channels"), channels.into_iter().filter(|c| !list.iter().any(|x| Some(x.id) == c.info.team)).collect()));
-    groups.push((t("side.direct"), direct));
-    groups.retain(|g| !g.1.is_empty());
+    let twins: HashSet<String> = names.iter().filter(|(_, hubs)| hubs.len() > 1).map(|(n, _)| (*n).to_owned()).collect();
+    groups.extend(list.iter().map(|x| (x.id.to_string(), x.name.clone(), channels.iter().filter(|c| c.info.team == Some(x.id)).cloned().collect())));
+    groups.push(("channels".into(), t("side.channels"), channels.into_iter().filter(|c| !list.iter().any(|x| Some(x.id) == c.info.team)).collect()));
+    groups.push(("direct".into(), t("side.direct"), direct));
+    groups.retain(|g| !g.2.is_empty());
+    let is_folded = |id: &str| clicked.read().get(id).copied().unwrap_or_else(|| p.folded.iter().any(|x| x == id));
+    let groups: Vec<_> = groups.into_iter().map(|(id, name, list)| (is_folded(&id), id, name, list)).collect();
+    let mut fold = move |group: String, on: bool| {
+        clicked.write().insert(group.clone(), on);
+        go(async move {
+            // If the server refuses, this device keeps the step and sends it again later.
+            let _ = prefer(Change::Fold { group: group.clone(), on }).await;
+            if clicked.try_peek().is_ok_and(|c| c.get(&group) == Some(&on)) { clicked.write().remove(&group); }
+        });
+    };
     let admin = s.me.role == ServerRole::Admin;
     let newcomer = s.me.role == ServerRole::Newcomer;
     let may = matches!(s.me.role, ServerRole::Member | ServerRole::Admin);
@@ -79,11 +115,8 @@ pub fn Sidebar() -> Element {
             div { class: "lists",
                 if newcomer { p { class: "hint", {t("side.newcomer")} } }
                 else if s.channels.is_empty() { p { {t("side.empty")} } }
-                for (i, (name, list)) in groups.into_iter().enumerate() {
-                    section { key: "{i} {name}", aria_label: "{name}",
-                        h2 { "{name}" }
-                        ul { for c in list { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twin(&c), c } } }
-                    }
+                for (folded, id, name, list) in groups {
+                    Group { key: "{id}", name, list, twins: twins.clone(), folded, onfold: move |()| fold(id.clone(), !folded) }
                 }
                 {
                     rsx! { ul { class: "more",

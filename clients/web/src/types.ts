@@ -37,11 +37,12 @@ export interface ChannelView {
 export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[] }
 export interface Category { id: string; name: string; channels: string[] }
 /** Personal settings, the same on all devices of a person. */
-export interface Prefs { favourites: string[]; categories: Category[]; archived: string[]; theme: string | null; language: string | null; newest: number | null }
+export interface Prefs { favourites: string[]; categories: Category[]; archived: string[]; theme: string | null; language: string | null; newest: number | null; folded: string[] }
 export type Change =
   | { kind: 'favourite' | 'archive'; channel: string; on: boolean } | { kind: 'category'; id: string; name: string } | { kind: 'remove_category'; id: string }
   | { kind: 'move_category'; id: string; to: number } | { kind: 'sort'; channel: string; category: string | null } | { kind: 'theme'; theme: string }
-  | { kind: 'language'; language: string } | { kind: 'newest'; count: number };
+  | { kind: 'language'; language: string } | { kind: 'newest'; count: number }
+  | { kind: 'fold'; group: string; on: boolean };
 export interface Backup { name: string; messages: number; files: number; missing: number; data: Uint8Array }
 export interface DefaultNotify { app: Notify; mail: Notify }
 export interface Notice { channel: string; title: string; count: number }

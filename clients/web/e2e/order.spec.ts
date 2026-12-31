@@ -4,6 +4,51 @@ import { a11y, device, entry, newChannel, person, settings, startChat, test, wri
 
 const part = (page: Page, name: string) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name, exact: true });
 
+test('groups fold and stay so, on all devices', async ({ browser }) => {
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  const { page } = anna;
+  await startChat(page, ben.user);
+  await write(page, 'Hallo Ben');
+  await newChannel(page, 'Garten');
+  await newChannel(page, 'Keller');
+  const other = await device(browser, anna.user);
+  const head = (p: Page, name: string) => part(p, name).getByRole('heading').getByRole('button');
+  await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'true');
+
+  // The open conversation stays, the others hide. By mouse here, by keyboard below.
+  await head(page, 'Channels').click();
+  await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'false');
+  await expect(entry(page, /Garten/)).toHaveCount(0);
+  await expect(entry(page, /Keller/)).toBeVisible();
+  await expect(head(other.page, 'Channels')).toHaveAttribute('aria-expanded', 'false');
+  await expect(part(other.page, 'Channels').getByRole('listitem')).toHaveCount(0);
+
+  await head(page, 'People').focus();
+  await page.keyboard.press('Enter');
+  await expect(entry(page, /Ben/)).toHaveCount(0);
+  await expect(head(page, 'People')).toBeFocused();
+  await expect(head(page, 'People')).toHaveAccessibleName('People');
+
+  // What is hidden still counts.
+  await entry(ben.page, /Anna/).click();
+  await write(ben.page, 'Hallo Anna');
+  await write(ben.page, 'Bist du da?');
+  await expect(head(page, 'People')).toHaveAccessibleName(/People.*2 unread messages/);
+  await a11y(page, 'folded groups');
+
+  await page.reload();
+  await expect(head(page, 'People')).toHaveAttribute('aria-expanded', 'false');
+  await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'false');
+  // Several times in a row: the last click counts.
+  await head(page, 'Channels').click();
+  await head(page, 'Channels').click();
+  await head(page, 'Channels').click();
+  await expect(head(other.page, 'Channels')).toHaveAttribute('aria-expanded', 'true');
+  await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'true');
+  await expect(entry(page, /Garten/)).toBeVisible();
+  await expect(head(other.page, 'People')).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('favourites, categories and the newest at the top, the same on all devices', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
   const { page } = anna;
@@ -123,9 +168,10 @@ test('threads, and more people for a conversation', async ({ browser }) => {
   await entry(anna.page, /^Ben$/).click();
   await expect(anna.page.locator('.body', { hasText: 'Etwas ganz anderes' })).toBeVisible();
   await add('Add them to this conversation');
-  await expect(kim.page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name: 'People' }).getByRole('button')).toHaveCount(2);
-  await part(kim.page, 'People').getByRole('button').nth(0).click();
-  if (await kim.page.locator('.body', { hasText: 'Zu dritt' }).count()) await part(kim.page, 'People').getByRole('button').nth(1).click();
+  const people = part(kim.page, 'People').getByRole('listitem').getByRole('button');
+  await expect(people).toHaveCount(2);
+  await people.nth(0).click();
+  if (await kim.page.locator('.body', { hasText: 'Zu dritt' }).count()) await people.nth(1).click();
   await expect(kim.page.locator('.body', { hasText: 'Etwas ganz anderes' })).toBeVisible();
   await newChannel(anna.page, 'Fahrt');
   await add();

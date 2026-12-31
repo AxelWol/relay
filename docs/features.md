@@ -42,7 +42,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Start without instruction | Name, password, one code to write down |
 | Be sure who can read this | Three levels with plain names, always visible beside the title |
 | Everything on every device | Signing in opens the whole history; read marks and personal settings stay the same everywhere |
-| Keep order | The latest unread at the top; favourites; categories of one's own; an archive that can be searched |
+| Keep order | The latest unread at the top; favourites; categories of one's own; groups that fold; an archive that can be searched |
 | Follow an answer | Threads beside the conversation |
 | Recognise people | A photo, a drawn face or the initials |
 | Bring somebody in | One button above each conversation, with or without what was written before |
@@ -102,7 +102,7 @@ Found by comparing Relay with the lists of features of Slack, [Mattermost](https
 | **Push notifications on phones** | L | Needs the services of Apple and Google. They may learn only *something is new*; the app then fetches it itself |
 | **All threads in one view**, from every conversation: those I follow, the unread ones first, with the name of the channel, faces and the number of answers | M | None on the server. Each device builds it from what it has; which threads somebody follows is sealed with the account key |
 | **Start and find channels at the top** of the list instead of below it, and a field that filters the list by name | S | None, the device filters |
-| **Sections that fold**, such as favourites or a category, the same on all devices | S | Sealed with the account key |
+| **A menu "•••" at each conversation in the list**, at the right of every channel and person. It appears under the mouse and with the keyboard, and is always there on phones. It offers what fits the conversation: quick info (who can read along, topic, members, servers), favourite, put into a category, move to another or a new one, take out again, mark as read, notifications, add people, archive, leave | M | None for most. Favourites, categories and the archive are sealed with the account key, as today |
 | **Number of members** beside the title, which opens the list | S | None |
 | **Faces of those who answered** below a message with answers | S | None |
 | **Buttons for links, code, quotes and crossed-out text** | S | None |
@@ -164,4 +164,4 @@ Beside the documentation we read the source code of [Mattermost's server](https:
 
 What we leave out: plugins that change or see every message, code of plugins inside the clients, addresses under which anybody can fetch a file, pictures from outside services, and reports about the behaviour of people.
 
-**Our suggestion for the next version:** all threads in one view, channels at the top of the list, folding sections, the menu at each message, drafts, pinned and saved messages, do not disturb, and a required second factor. They are small and help every day. After that push notifications and single sign-on, one at a time, because both touch the encryption.
+**Our suggestion for the next version:** all threads in one view, channels at the top of the list, the menus at each conversation and at each message, drafts, pinned and saved messages, do not disturb, and a required second factor. They are small and help every day. After that push notifications and single sign-on, one at a time, because both touch the encryption.

@@ -11,7 +11,7 @@ You are the *controller*. Relay is software, not a service: the developers recei
 |---|---|---|---|
 | User name, displayed name, role | Account | yes | erasure |
 | Profile picture, only if somebody chooses one | Recognising each other | yes, also on connected servers with common channels | removed by the person, or erasure |
-| Favourites, categories, archive, colours, language in the app | Same view on all devices | **no** | erasure |
+| Favourites, categories, folded groups, archive, colours, language in the app | Same view on all devices | **no** | erasure |
 | Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
 | Devices, last use | Security | yes | signed out or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |

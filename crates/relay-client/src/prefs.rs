@@ -13,6 +13,8 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_CATEGORIES: usize = 50;
+/// More than anybody has groups. Teams that are gone leave their entry behind.
+const MAX_FOLDED: usize = 200;
 const TRIES: usize = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +30,9 @@ pub struct Prefs {
     pub language: Option<String>,
     /// How many unread conversations are listed at the top; 0 for none.
     pub newest: Option<u8>,
+    /// Groups of the list that show only their heading: `newest`, `favourites`, `channels`,
+    /// `direct`, or the id of a category or team.
+    pub folded: Vec<String>,
     /// People whose safety number was compared, with the key it was compared for.
     pub verified: BTreeMap<UserAddr, B64>,
     /// Whatever a newer version of Relay keeps here stays untouched.
@@ -58,21 +63,22 @@ pub enum Change {
     Theme { theme: String },
     Language { language: String },
     Newest { count: u8 },
+    Fold { group: String, on: bool },
     Verified { user: UserAddr, key: B64, on: bool },
     /// After the server lost newer settings with an old backup.
     Everything { prefs: Box<Prefs> },
 }
 
-fn put(list: &mut Vec<ChannelId>, c: ChannelId, on: bool) {
-    list.retain(|x| *x != c || on);
-    if on && !list.contains(&c) { list.push(c); }
+fn put<T: PartialEq + Clone>(list: &mut Vec<T>, c: &T, on: bool) {
+    list.retain(|x| x != c || on);
+    if on && !list.contains(c) { list.push(c.clone()); }
 }
 
 impl Prefs {
     pub fn apply(&mut self, c: &Change) {
         match c {
-            Change::Favourite { channel, on } => put(&mut self.favourites, *channel, *on),
-            Change::Archive { channel, on } => put(&mut self.archived, *channel, *on),
+            Change::Favourite { channel, on } => put(&mut self.favourites, channel, *on),
+            Change::Archive { channel, on } => put(&mut self.archived, channel, *on),
             Change::Category { id, name } => {
                 if let Some(c) = self.categories.iter_mut().find(|c| c.id == *id) {
                     c.name = name.clone();
@@ -80,7 +86,10 @@ impl Prefs {
                     self.categories.push(Category { id: *id, name: name.clone(), channels: vec![] });
                 }
             }
-            Change::RemoveCategory { id } => self.categories.retain(|c| c.id != *id),
+            Change::RemoveCategory { id } => {
+                self.categories.retain(|c| c.id != *id);
+                put(&mut self.folded, &id.to_string(), false);
+            }
             Change::MoveCategory { id, to } => if let Some(at) = self.categories.iter().position(|c| c.id == *id) {
                 let c = self.categories.remove(at);
                 self.categories.insert((*to).min(self.categories.len()), c);
@@ -95,6 +104,11 @@ impl Prefs {
             Change::Theme { theme } => self.theme = Some(theme.clone()),
             Change::Language { language } => self.language = Some(language.clone()),
             Change::Newest { count } => self.newest = Some(*count),
+            Change::Fold { group, on } => {
+                put(&mut self.folded, group, *on);
+                let old = self.folded.len().saturating_sub(MAX_FOLDED);
+                self.folded.drain(..old);
+            }
             Change::Verified { user, key, on } => if *on { self.verified.insert(user.clone(), key.clone()); } else { self.verified.remove(user); },
             Change::Everything { prefs } => *self = (**prefs).clone(),
         }
@@ -211,6 +225,7 @@ fn checked(c: Change) -> Result<Change> {
             Change::Category { id, name }
         }
         Change::Theme { theme } if !["auto", "light", "dark"].contains(&theme.as_str()) => return Err(Error::Invalid("theme", "unknown theme")),
+        Change::Fold { group, .. } if group.is_empty() || group.len() > 64 => return Err(Error::Invalid("group", "unknown group")),
         c => c,
     })
 }
@@ -242,8 +257,13 @@ mod tests {
         assert_eq!(p.favourites, [b]);
         assert_eq!(p.categories.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Home", "Office"]);
         assert_eq!(p.category_of(c), Some(home), "one category at a time, and an unknown one changes nothing");
+        for (group, on) in [("channels".to_owned(), true), (home.to_string(), true), ("channels".to_owned(), true), ("direct".to_owned(), true), ("direct".to_owned(), false)] { p.apply(&Change::Fold { group, on }); }
+        assert_eq!(p.folded, ["channels".to_owned(), home.to_string()]);
         p.apply(&Change::RemoveCategory { id: home });
         assert_eq!(p.category_of(c), None);
+        assert_eq!(p.folded, ["channels"], "nothing stays of a category that is gone");
+        for i in 0..MAX_FOLDED { p.apply(&Change::Fold { group: format!("team {i}"), on: true }); }
+        assert_eq!((p.folded.len(), p.folded[0].as_str()), (MAX_FOLDED, "team 0"), "the oldest makes room");
     }
 
     #[test]

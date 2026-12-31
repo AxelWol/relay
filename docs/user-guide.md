@@ -101,6 +101,7 @@ Only you see how your list is arranged, and it is the same on all your devices.
 * **Latest unread:** what is new stands at the top. *Arrange this list* sets how many: 5, 10 or none.
 * **Favourites:** the star above a conversation.
 * **Categories** of your own, for people and channels: in the details of a conversation under *In my list*. *Arrange this list* renames and sorts them. A favourite in a category stands in both places.
+* **Fold a group:** click its heading, such as *Favourites*, *Channels*, *People* or a category. The arrow points up while the group is open and down while it is folded. A folded group still shows the conversation you have open, and how many unread messages the others have.
 * **Archive:** *Move to my archive* puts a conversation out of the way, only for you. A private conversation comes back when somebody writes. An administrator of a channel can also close it for everybody.
 
 *Archive* in the list shows what is in there. You can open it, bring it back, save it, or **delete it forever**. Deleting a private conversation means that you leave it; the others keep their part. Deleting a channel erases it for everybody and on all servers, and only its administrators can do it.
