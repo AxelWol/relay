@@ -23,11 +23,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev # key store of the Linux app
-      - run: rustup toolchain install $RUST --profile minimal -c clippy -t wasm32-unknown-unknown && rustup default $RUST
+      - run: rustup toolchain install $RUST --profile minimal -c clippy -t wasm32-unknown-unknown -t x86_64-linux-android && rustup default $RUST
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --locked --workspace --exclude relay-app --exclude relay-android --all-targets --all-features -- -D warnings
       - run: cargo clippy --locked -p relay-app --features web --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy --locked -p relay-plugin-sdk -p relay-plugin-poll --target wasm32-unknown-unknown -- -D warnings
+      # Everywhere else this crate is empty, so nothing above notices when it is broken.
+      - run: cargo clippy --locked -p relay-android --target x86_64-linux-android -- -D warnings
       - run: cargo test --locked --workspace --exclude relay-android
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with: { tool: cargo-audit }

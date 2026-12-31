@@ -78,8 +78,13 @@ impl Store {
     }
     /// Done, unless name or picture have changed once more in the meantime.
     pub async fn profile_told(&self, server: &str, u: &User) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // Waits for a change that is just being stored. It would find its note still here, write no
+        // new one, and be forgotten with it.
+        sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(u.id).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM profile_news n USING users u WHERE n.server = $1 AND n.user_id = $2 AND u.id = n.user_id AND u.display_name = $3 AND u.avatar IS NOT DISTINCT FROM $4")
-            .bind(server).bind(u.id).bind(&u.info.display_name).bind(u.info.avatar.as_ref().map(Avatar::to_string)).execute(&self.pool).await?;
+            .bind(server).bind(u.id).bind(&u.info.display_name).bind(u.info.avatar.as_ref().map(Avatar::to_string)).execute(&mut *tx).await?;
+        tx.commit().await?;
         Ok(())
     }
     /// Some of the people on other servers whose name is not known here, in channels managed here.

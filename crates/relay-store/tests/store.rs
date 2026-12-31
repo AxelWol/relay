@@ -251,6 +251,43 @@ async fn audit_log_shows_tampering() {
     db.close().await;
 }
 
+/// A new picture right after a new name: when the name has been delivered, the picture must not
+/// count as delivered too.
+#[tokio::test]
+async fn no_change_of_a_profile_gets_lost() {
+    let (a, b) = (TestDb::new("a.test").await, TestDb::new("b.test").await);
+    let (anna, ben) = (a.user("anna", ServerRole::Member).await, b.user("ben", ServerRole::Member).await);
+    a.store.add_peer("b.test", "https://b.test", &[2; 49]).await.unwrap();
+    b.store.add_peer("a.test", "https://a.test", &[2; 49]).await.unwrap();
+    let ch = a.store.create_channel(&CreateChannel { federated: true, ..channel(SecurityLevel::Open, Visibility::Private) }, &actor(&anna)).await.unwrap();
+    a.store.change_member(ch.id, &add(&ben, Role::Member), &actor(&anna)).await.unwrap();
+    for p in a.store.pushes("b.test").await.unwrap() {
+        b.store.mirror("a.test", &p).await.unwrap();
+    }
+    b.store.set_display_name(&ben, "Ben B.").await.unwrap();
+    let told = b.store.profile_news("a.test").await.unwrap().remove(0);
+
+    // Holds up the change of the picture at its last step.
+    let mut hold = b.store.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM channels FOR UPDATE").fetch_all(&mut *hold).await.unwrap();
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(300));
+    let face = SetAvatar::Drawn { seed: "k7".into() };
+    let (picture, done, ()) = tokio::join!(
+        b.store.set_avatar(&ben, &face),
+        async { pause().await; b.store.profile_told("a.test", &told).await },
+        async { pause().await; pause().await; hold.commit().await.unwrap() },
+    );
+    picture.unwrap();
+    done.unwrap();
+    let news = b.store.profile_news("a.test").await.unwrap();
+    assert_eq!(news.len(), 1, "the picture still has to be delivered");
+    assert_eq!(news[0].info.avatar, Some(Avatar::Drawn("k7".into())));
+    b.store.profile_told("a.test", &news[0]).await.unwrap();
+    assert!(b.store.profile_news("a.test").await.unwrap().is_empty());
+    a.close().await;
+    b.close().await;
+}
+
 #[tokio::test]
 async fn mirrored_channels() {
     let (a, b) = (TestDb::new("a.test").await, TestDb::new("b.test").await);
