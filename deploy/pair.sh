@@ -10,7 +10,8 @@
 #   deploy/pair.sh start           starts without building, for example after a restart of the computer
 #   deploy/pair.sh remove          deletes the containers and everything they stored
 # Apps on this computer connect to localhost:18081 (north) and localhost:18082 (south), and
-# browsers open http://localhost:18081 and http://localhost:18082.
+# browsers open http://localhost:18081 and http://127.0.0.1:18082. Not localhost for both: browsers
+# share cookies between ports, so signing in to one would sign you out of the other.
 # E-mails: http://localhost:18025
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -88,5 +89,5 @@ case $what in
   remove)
     for s in north south; do [ ! -d "$PAIR_DIR/$s/deploy" ] || compose $s down -v; done
     mail down -v; docker network rm relay-pair; rm -rf "$PAIR_DIR"; pkill -f "^relay-pair-awake" || true ;;
-  *) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

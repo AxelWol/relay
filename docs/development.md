@@ -33,7 +33,7 @@ To look around without setting anything up, start `cargo run -p relay-client --e
 | `deploy/pair.sh stop`, `start` | Stops, and starts again without building, for example after a restart of the computer |
 | `deploy/pair.sh remove` | Deletes everything |
 
-Apps connect to `localhost:18081` (north) and `localhost:18082` (south); browsers open <http://localhost:18081> and <http://localhost:18082>. E-mails appear at <http://localhost:18025>. All accounts have the same password, which is in `load.rs`, so never let others reach these servers.
+Apps connect to `localhost:18081` (north) and `localhost:18082` (south); browsers open <http://localhost:18081> and <http://127.0.0.1:18082>. Not `localhost` for both: browsers share cookies between ports, so signing in to one server would sign you out of the other. E-mails appear at <http://localhost:18025>. All accounts have the same password, which is in `load.rs`, so never let others reach these servers.
 
 #### Results
 
