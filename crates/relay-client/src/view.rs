@@ -67,7 +67,7 @@ pub struct MessageView {
     pub mine: bool,
     pub body: String,
     /// The same text, split into styled pieces.
-    pub spans: Vec<crate::format::Span>,
+    pub blocks: Vec<crate::format::Block>,
     pub edited: bool,
     pub reply_to: Option<EventId>,
     pub mentions_me: bool,
@@ -197,7 +197,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
         bot: member(ch, &i.event.sender).is_some_and(|m| m.bot), mine: &i.event.sender == me,
-        body: String::new(), spans: vec![], edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
+        body: String::new(), blocks: vec![], edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
     };
     for i in ch.items.values() {
         let mut m = blank(i);
@@ -271,13 +271,13 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         if let Content::Text { body, reply_to, attachments, .. } = c {
             seq += 1;
             out.push(MessageView {
-                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), via: None, bot: false, mine: true, body: body.clone(), spans: vec![], edited: false,
+                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), via: None, bot: false, mine: true, body: body.clone(), blocks: vec![], edited: false,
                 reply_to: *reply_to, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, system: None,
             });
         }
     }
     for m in &mut out {
-        m.spans = crate::format::spans(&m.body);
+        m.blocks = crate::format::blocks(&m.body);
     }
     Timeline { messages: out, has_older: ch.from > 1 }
 }

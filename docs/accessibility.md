@@ -11,6 +11,7 @@ Goal: WCAG 2.2, levels A and AA. This is also the basis of [EN 301 549 V4.1.1](h
 | Keyboard only | Everything, including resizing the preview window | 2.1.1, 2.5.7 |
 | Visible focus | Thick ring, never covered | 2.4.7, 2.4.11 |
 | Screen reader | Landmarks, headings, lists; new messages are announced; errors are linked to their field | 1.3.1, 4.1.3 |
+| Writing | The buttons for formats are one stop for the Tab key, arrows lead through them; emojis have names and can be searched; headings in messages leave no gaps | 2.1.1, 1.3.1 |
 | Low vision | Contrast at least 4.5 : 1, usable at 400 percent, own zoom allowed, light and dark | 1.4.3, 1.4.10, 1.4.12 |
 | Colour blindness | Levels have a sign and a word, not only a colour; new messages have a line and a word | 1.4.1 |
 | Reading difficulties | Short words, [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) | 3.1.5 (AAA) |

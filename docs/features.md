@@ -46,6 +46,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Find things again | One search for everything |
 | Files, pictures, videos, PDF | Thumbnails and a preview window; descriptions for blind people |
 | Not be locked out | Recovery code; key file; passkeys; new password by e-mail; optional recovery by the organisation |
+| Write clearly | Buttons for bold, italic, headings and lists; emojis with a search in German and English; mentions; `/help` |
 | Undo mistakes | Edit, delete for everybody |
 
 **Members and leaders of teams**
@@ -125,7 +126,9 @@ Found by comparing Relay with the lists of features of Slack, [Mattermost](https
 | **Scheduled messages** | M | [Elsewhere the server sends them](https://mattermost.com/blog/introducing-scheduled-messages/). Here a device has to be on, or the message is encrypted for a group that may have changed |
 | **Read receipts** | S | Sensitive at work, so off by default |
 | **Polls** in encrypted channels | M | The plugin works in *Postcard* channels only |
-| **Own emoji, stickers, GIFs** | S | No requests to outside services |
+| **Own emojis, skin tones, stickers, GIFs** | S | No requests to outside services |
+| **Commands of bots** in the suggestions, also in encrypted channels | S | The bot tells its commands to the members, not to the server |
+| **Tables, quotes and nested lists** in messages | S | None |
 | **Shared notes and task lists** | L | Encrypted documents that several people change |
 | **Directory of plugins** | M | Signatures of the authors |
 | **Bridges** to Matrix, Slack, e-mail | L | End the encryption at the bridge. Must be visible |

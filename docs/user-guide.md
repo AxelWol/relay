@@ -25,11 +25,33 @@ Usually you stay signed in, so you rarely see this page.
 
 * **To somebody:** *New message*, type a name, *Start conversation*. For people on another server type the full address, such as `@kim:chat.example.org`.
 * **In a channel:** choose it on the left, or *Find channels*. There you find the channels you are in and those you can join. Other private channels do not appear; ask a member to add you.
-* Enter sends, Shift+Enter starts a new line. `@` mentions somebody.
-* `**bold**`, `*italic*` and `` `code` `` are formatted.
+* Enter sends, Shift+Enter starts a new line. On a phone, Enter starts a new line and the button sends.
 * At each message you can reply, react, edit and delete. Deleting erases it for everybody.
 
 When you open a conversation, a line with **New messages** shows where you stopped reading, and each new message has a mark. Relay begins there, not at the end.
+
+### Format, emojis, mentions and commands
+
+The buttons below the message field do all of this for you. Or type the signs yourself:
+
+| You want | Button | Or type |
+|---|---|---|
+| **Bold** | B | `**text**`, or Ctrl+B |
+| *Italic* | I | `*text*`, or Ctrl+I |
+| Heading, subheading | large H, small H | `# text`, `## text` |
+| Bulleted list | • | `- text`. Shift+Enter begins the next entry, twice ends the list |
+| Numbered list | 1. | `1. text` |
+| Code | | `` `text` ``, or three such signs around several lines |
+| Emoji | the face | `:` and the beginning of a word, such as `:heart` |
+| Mention somebody | @ | `@` and the beginning of a name |
+| Help | ? | `/help` |
+
+On a Mac, use ⌘ instead of Ctrl. The Tab key takes the first suggestion.
+
+* **A mention** such as `@anna` works for members of the conversation. Anna sees the message marked, and an @ beside the number of new messages.
+* **React** to a message with •••. The **+** there offers all emojis.
+* **Commands** begin with `/` at the start of a message. `/help` works everywhere and is not sent. Others come from plugins, for example `/poll`. They work only in postcards, because the server cannot read letters. `/help` shows which ones your server has.
+* **Bots** are members with the sign *Bot*. Write to them as to a person: mention them, or start a conversation.
 
 If a message could not be sent, it says *Not sent* with a button to try again. Keep Relay open until everything is sent.
 

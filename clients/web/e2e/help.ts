@@ -60,7 +60,9 @@ export async function settings(page: Page) {
 }
 export async function write(page: Page, text: string, shown = text) {
   await page.getByRole('textbox', { name: /^Message to/ }).fill(text);
-  await page.keyboard.press('Enter');
+  // On a phone, Enter begins a new line.
+  if (await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)) await page.getByRole('button', { name: 'Send', exact: true }).click();
+  else await page.keyboard.press('Enter');
   await expect(page.locator('li[id^="m-"] .body').last()).toContainText(shown);
 }
 export async function startChat(page: Page, user: string) {

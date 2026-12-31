@@ -7,6 +7,14 @@ test('phone: one column, back button, nothing wider than the screen', async ({ p
   await page.getByLabel('Name', { exact: true }).fill('Unterwegs');
   await page.getByRole('button', { name: 'Create channel' }).click();
   await write(page, 'x'.repeat(300));
+  // Lists can be written without Shift+Enter, which a phone does not have.
+  const box = page.getByRole('textbox', { name: /^Message to/ });
+  await box.fill('- eins');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('zwei');
+  await expect(box).toHaveValue('- eins\n- zwei');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.body li')).toHaveText(['eins', 'zwei']);
   await expect(page.getByRole('navigation')).toBeHidden();
   const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await fits();

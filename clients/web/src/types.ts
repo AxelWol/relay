@@ -36,12 +36,13 @@ export interface DefaultNotify { app: Notify; mail: Notify }
 export interface Notice { channel: string; title: string; count: number }
 export interface Attachment { blob: string; server: string; name: string; mime: string; size: number; key?: string | null; alt?: string | null }
 export interface Reaction { emoji: string; users: string[]; mine: boolean }
-export interface Span { style: 'text' | 'bold' | 'italic' | 'code' | 'code_block' | 'link' | 'mention'; text: string }
+export interface Span { style: 'text' | 'code' | 'link' | 'mention'; bold: boolean; italic: boolean; text: string }
+export type Block = { kind: 'text'; spans: Span[] } | { kind: 'heading'; size: number; depth: number; spans: Span[] } | { kind: 'list'; start: number | null; items: Span[][] } | { kind: 'code'; text: string };
 export type System =
   | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string }
   | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string };
 export interface Message {
-  id: string; seq: number; at: string; sender: string; sender_name: string; via: string | null; bot: boolean; mine: boolean; body: string; spans: Span[];
+  id: string; seq: number; at: string; sender: string; sender_name: string; via: string | null; bot: boolean; mine: boolean; body: string; blocks: Block[];
   edited: boolean; reply_to: string | null; mentions_me: boolean; attachments: Attachment[]; reactions: Reaction[];
   state: 'ok' | 'sending' | 'deleted' | 'no_key' | 'forged' | 'identity_changed'; system: System | null;
 }

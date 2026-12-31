@@ -50,6 +50,10 @@ iOS 27 ends apps that were built with Xcode 27 and do not use scenes. The window
 
 `.github/workflows/apps.yml` builds all of them, starts all except the one for Windows, and checks a picture of the first page. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
 
+## New emojis
+
+`locales/emoji.json` is made by `clients/web/scripts/emoji.mjs`; the first lines there say how.
+
 ## Rules
 
 * Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.

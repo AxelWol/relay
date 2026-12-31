@@ -2,6 +2,8 @@
 
 All of them work only where people can see them.
 
+People find the commands of all plugins when they type `/` in an open channel, and with `/help`. The name `help` belongs to Relay, so choose another one.
+
 ## Webhook: a service posts into a channel
 
 *Details → Connect a web service* in an open channel gives a secret address. Whoever knows it can post, so remove it there if it became known.
@@ -45,5 +47,7 @@ relay-admin plugin enable hello
 ## Bot: a member with its own keys
 
 A bot is an account with the role `bot` that uses the library `relay-client`. In a protected channel a member has to add it, everybody sees it, and it can read what members can read. It cannot be in sealed letters.
+
+People talk to a bot by mentioning it, such as `@robo`, or in a conversation with it. A message names the mentioned accounts in `mentions`, so a bot does not have to search the text. A bot also sees messages that begin with `/` in its channels and can answer them, but the message field does not suggest such commands.
 
 `relay-admin invite --role bot` creates the invitation. `crates/relay-client/tests/client.rs` shows how to register, read and write.

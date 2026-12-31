@@ -27,6 +27,16 @@ export function relay_back() {
   return !!button;
 }
 export function relay_focus(id) { document.getElementById(id)?.focus({ preventScroll: true }); }
+/** The app changes the text of a field. What somebody wrote behind `old` in the meantime stays. */
+export function relay_fill(id, old, value) {
+  const e = document.getElementById(id);
+  if (!e) return;
+  const more = old && e.value !== old && e.value.startsWith(old) ? e.value.slice(old.length) : '';
+  const at = e.selectionStart;
+  if (e.value !== value + more) e.value = value + more;
+  if (value.length === old.length && typeof at === 'number') e.setSelectionRange(at, at);
+  if (more) e.dispatchEvent(new Event('input', { bubbles: true }));
+}
 export function relay_to(id) {
   requestAnimationFrame(() => {
     const e = document.getElementById(id);
@@ -58,9 +68,7 @@ export function relay_title(text) { document.title = text; }
 export function relay_copy(text) { navigator.clipboard?.writeText(text); }
 export function relay_print() { print(); }
 export function relay_keys() {
-  // Enter sends. The new line has to be stopped here, before the text field sees it.
   addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('.composer textarea')) { e.preventDefault(); e.target.form?.requestSubmit(); }
     if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); document.querySelector('[aria-keyshortcuts="Control+K"]')?.click(); }
   });
 }

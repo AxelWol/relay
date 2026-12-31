@@ -1,22 +1,30 @@
-import { memo, useEffect, useState } from 'react';
+import { Fragment, memo, useEffect, useState } from 'react';
 import { errorText, size, t, time } from './i18n';
 import { blobUrl, kindOf, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
-import { type Attachment, type ChannelView, INLINE, type Message, type Span } from './types';
+import { type Attachment, type Block, type ChannelView, INLINE, type Message, type Span } from './types';
 import { Dialog, Field, Form, Check, Problem, useAsk, useTask } from './ui';
 import { short } from './People';
+import { EmojiPicker } from './Write';
 
-export function Text({ spans }: { spans: Span[] }) {
-  return spans.map((s, i) => {
-    switch (s.style) {
-      case 'bold': return <strong key={i}>{s.text}</strong>;
-      case 'italic': return <em key={i}>{s.text}</em>;
-      case 'code': return <code key={i}>{s.text}</code>;
-      case 'code_block': return <pre key={i} tabIndex={0}><code>{s.text}</code></pre>;
-      case 'mention': return <span key={i} className="mention">{s.text}</span>;
-      case 'link': return <a key={i} href={s.text} target="_blank" rel="noopener noreferrer nofollow">{s.text}</a>;
-      default: return <span key={i}>{s.text}</span>;
-    }
+function Piece({ s }: { s: Span }) {
+  const text = s.style === 'code' ? <code>{s.text}</code>
+    : s.style === 'mention' ? <span className="mention">{s.text}</span>
+    : s.style === 'link' ? <a href={s.text} target="_blank" rel="noopener noreferrer nofollow">{s.text}</a>
+    : <span>{s.text}</span>;
+  const leaning = s.italic ? <em>{text}</em> : text;
+  return s.bold ? <strong>{leaning}</strong> : leaning;
+}
+const pieces = (spans: Span[]) => spans.map((s, i) => <Piece key={i} s={s} />);
+/** Headings begin with h3: h1 is the conversation, h2 the day. */
+const HEADS = ['h3', 'h4', 'h5'] as const;
+export function Text({ blocks }: { blocks: Block[] }) {
+  return blocks.map((b, i) => {
+    if (b.kind === 'code') return <pre key={i} tabIndex={0}><code>{b.text}</code></pre>;
+    if (b.kind === 'heading') { const H = HEADS[b.depth - 1] ?? 'h5'; return <H key={i} className={`size${b.size}`}>{pieces(b.spans)}</H>; }
+    if (b.kind === 'text') return <Fragment key={i}>{pieces(b.spans)}</Fragment>;
+    const items = b.items.map((x, n) => <li key={n}>{pieces(x)}</li>);
+    return b.start === null ? <ul key={i}>{items}</ul> : <ol key={i} start={b.start}>{items}</ol>;
   });
 }
 
@@ -51,6 +59,7 @@ export interface Row { c: ChannelView; m: Message; head: boolean; fresh: boolean
 export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, onReply, onEdit, onPerson, onJump, onMedia }: Row) {
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(false);
+  const [more, setMore] = useState(false);
   const task = useTask();
   const ask = useAsk();
   const by = m.sender_name;
@@ -81,7 +90,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
       {m.reply_to && readable && (
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>
       )}
-      {status ? <p className="quiet"><em>{t(status)}</em></p> : m.body && <div className="body"><Text spans={m.spans} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
+      {status ? <p className="quiet"><em>{t(status)}</em></p> : m.body && <div className="body"><Text blocks={m.blocks} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
       {readable && m.attachments.length > 0 && <div className="file-row">{m.attachments.map((a, i) => <File key={a.blob} channel={c.id} a={a} onOpen={() => onMedia(`${m.id}/${i}`)} />)}</div>}
       {m.reactions.length > 0 && (
         <ul className="reactions">
@@ -96,6 +105,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
           {open && (
             <div className="buttons" role="group" aria-label={t('msg.actions', { name: by })}>
               {c.can.post && QUICK.map((e) => <button key={e} aria-label={t('msg.react', { emoji: e })} onClick={() => react(e, m.reactions.some((r) => r.emoji === e && r.mine))}>{e}</button>)}
+              {c.can.post && <button aria-label={t('emoji.more')} title={t('emoji.more')} onClick={() => setMore(true)}>+</button>}
               {c.can.post && <button onClick={() => { setOpen(false); onReply(m); }}>{t('msg.reply')}</button>}
               {m.mine && c.can.post && <button onClick={() => { setOpen(false); onEdit(m); }}>{t('msg.edit')}</button>}
               {(m.mine || c.can.moderate) && <button onClick={async () => { if (await ask(t('msg.delete_ask'), t('msg.delete'))) void task.run(() => act(core.delete(c.id, m.id))); }}>{t('msg.delete')}</button>}
@@ -105,6 +115,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
         </div>
       )}
       <Problem text={task.error} />
+      {more && <EmojiPicker onClose={() => setMore(false)} onPick={(e) => { setMore(false); react(e, m.reactions.some((r) => r.emoji === e && r.mine)); }} />}
       {report && <Report c={c} m={m} onClose={() => setReport(false)} />}
     </li>
   );

@@ -52,6 +52,30 @@ pub fn Problem(text: Option<String>) -> Element {
     rsx! { div { role: "alert", if let Some(x) = text { p { class: "problem", "{x}" } } } }
 }
 
+/// The text of a field. The page keeps it, and gets a new one only when the app itself changes it.
+/// Sending back what was just typed would overwrite the letters that came in the meantime, because
+/// in the installed apps the way there and back takes a moment.
+#[derive(Clone, PartialEq)]
+pub struct Typed { pub first: String, seen: Signal<String>, value: Signal<String> }
+pub fn use_typed(id: Signal<String>, value: Signal<String>) -> Typed {
+    let first = use_hook(|| val(value));
+    let mut seen = use_signal(|| first.clone());
+    use_effect(move || {
+        let (new, old) = (value(), val(seen));
+        if new != old {
+            dom::relay_fill(&id.peek(), &old, &new);
+            seen.set(new);
+        }
+    });
+    Typed { first, seen, value }
+}
+impl Typed {
+    pub fn typed(&mut self, text: String, lower: bool) {
+        self.value.set(if lower { text.to_lowercase() } else { text.clone() });
+        self.seen.set(text);
+    }
+}
+
 #[component]
 pub fn Field(
     label: String, mut value: Signal<String>, #[props(default)] hint: Option<String>, #[props(default = "text")] kind: &'static str, #[props(default)] required: bool,
@@ -61,13 +85,14 @@ pub fn Field(
     let id = use_id();
     let mut show = use_signal(|| false);
     let secret = kind == "password";
+    let mut text = use_typed(id, value);
     rsx! {
         div { class: "field",
             label { r#for: "{id}", "{label}", if optional { span { class: "quiet", " (", {t("common.optional")}, ")" } } }
             if let Some(h) = &hint { p { class: "hint", id: "{id}h", "{h}" } }
             input {
-                id: "{id}", name, class: if mono { "mono" }, r#type: if secret && show() { "text" } else { kind }, value: "{value}",
-                oninput: move |e| value.set(if lower { e.value().to_lowercase() } else { e.value() }),
+                id: "{id}", name, class: if mono { "mono" }, r#type: if secret && show() { "text" } else { kind }, initial_value: "{text.first}",
+                oninput: move |e| text.typed(e.value(), lower),
                 aria_describedby: hint.as_ref().map(|_| format!("{id}h")), autocomplete, required, inputmode, minlength, min, max, autocapitalize: "none", spellcheck: "false",
                 "data-focus": if focus { "" },
                 onmounted: move |_| if focus { dom::relay_focus(&id.peek()) },

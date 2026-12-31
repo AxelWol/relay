@@ -10,11 +10,13 @@ const { address, short } = await import('./People');
 const { deviceName, set } = await import('./relay');
 const { bytes } = await import('./passkey');
 
+const plain = { style: 'text', bold: false, italic: false } as const;
 test('message text is shown as text, never as markup', () => {
-  render(<p data-testid="x"><Text spans={[{ style: 'text', text: '<img src=x onerror=alert(1)>' }, { style: 'bold', text: 'fett' }, { style: 'link', text: 'https://a.org/?q="><script>' }]} /></p>);
+  render(<div data-testid="x"><Text blocks={[{ kind: 'text', spans: [{ ...plain, text: '<img src=x onerror=alert(1)>' }, { ...plain, bold: true, italic: true, text: 'fett' }, { ...plain, style: 'link', text: 'https://a.org/?q="><script>' }] }, { kind: 'code', text: '<script>1</script>' }]} /></div>);
   const x = screen.getByTestId('x');
   expect(x.querySelector('img, script')).toBeNull();
   expect(x.textContent).toContain('<img src=x');
+  expect(x.querySelector('strong em')?.textContent).toBe('fett');
   const a = screen.getByRole('link');
   expect(a.getAttribute('rel')).toContain('noopener');
   expect(a.textContent).toBe('https://a.org/?q="><script>');
@@ -22,6 +24,9 @@ test('message text is shown as text, never as markup', () => {
 test('suggestions while writing', () => {
   expect(token('Hallo @an', 9)).toEqual({ sign: '@', word: 'an', from: 6 });
   expect(token('/umf', 4)).toEqual({ sign: '/', word: 'umf', from: 0 });
+  expect(token('Gut :dau', 8)).toEqual({ sign: ':', word: 'dau', from: 4 });
+  expect(token('um 10:30', 8)).toBeUndefined();
+  expect(token('also :d', 7)).toBeUndefined();
   expect(token('a/b', 3)).toBeUndefined();
   expect(token('mail@an', 7)).toBeUndefined();
 });

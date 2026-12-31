@@ -31,7 +31,7 @@ The level of a channel can never be changed, not even by the server. Direct chat
 
 ## What it can do
 
-* **Chat:** teams; private, team and public channels; direct chats with up to 10 people; replies, reactions, mentions, editing, deleting for everybody.
+* **Chat:** teams; private, team and public channels; direct chats with up to 10 people; replies, reactions, mentions, editing, deleting for everybody. Buttons for bold, italic, headings and lists, and emojis.
 * **Files:** pictures, videos and PDF files appear as thumbnails. A click opens a window that does not block the conversation, can be moved and resized, and leads through all media and pages.
 * **Nothing gets lost:** a line shows what is new since your last visit. Notices on the computer or by e-mail, for each conversation at once, hourly, daily or weekly, and never with the text of a message.
 * **Search** across everything, on the device for encrypted channels.
@@ -156,4 +156,4 @@ In the order in which we think it helps most. [What is still missing](docs/featu
 
 ## Licence
 
-[MIT](LICENSE.md). The font Atkinson Hyperlegible Next in `design` has the [SIL Open Font License](design/FONT-LICENSE.txt). Libraries keep their own licences.
+[MIT](LICENSE.md). The font Atkinson Hyperlegible Next in `design` has the [SIL Open Font License](design/FONT-LICENSE.txt), the names of the emojis have [these licences](locales/EMOJI-LICENSE.txt). Libraries keep their own licences.

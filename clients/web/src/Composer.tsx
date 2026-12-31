@@ -1,19 +1,22 @@
 import { type ChangeEvent, type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { relay_complete, relay_write } from '../../../crates/relay-app/src/write.js';
 import { errorText, t } from './i18n';
 import { act, core, post } from './relay';
 import type { ChannelView, Member, Message, Page } from './types';
 import { Field, Problem } from './ui';
 import { address, short } from './People';
+import { EmojiPicker, Help, nameOf, search, Toolbar, useCommands, useEmojis } from './Write';
 
-interface Command { name: string; help: string }
 interface Added { file: File; alt: string }
 const drafts = new Map<string, string>();
 
-/** The word before the cursor if it starts a mention or a command. */
-export function token(text: string, at: number): { sign: '@' | '/'; word: string; from: number } | undefined {
+/** The word before the cursor if it starts a mention, an emoji or a command. */
+export function token(text: string, at: number): { sign: '@' | '/' | ':'; word: string; from: number } | undefined {
   const before = text.slice(0, at);
   const m = /(?:^|\s)@([a-z0-9._:-]*)$/i.exec(before);
   if (m) return { sign: '@', word: (m[1] ?? '').toLowerCase(), from: at - (m[1] ?? '').length - 1 };
+  const e = /(?:^|\s):(\p{L}[\p{L}\d-]+)$/u.exec(before);
+  if (e) return { sign: ':', word: (e[1] ?? '').toLowerCase(), from: at - (e[1] ?? '').length - 1 };
   const c = /^\/([a-z0-9-]*)$/i.exec(before);
   return c ? { sign: '/', word: (c[1] ?? '').toLowerCase(), from: 0 } : undefined;
 }
@@ -35,12 +38,11 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
   const [cursor, setCursor] = useState(0);
   const [files, setFiles] = useState<Added[]>([]);
   const [problem, setProblem] = useState<string>();
-  const [commands, setCommands] = useState<Command[]>([]);
+  const [extra, setExtra] = useState<'emoji' | 'help'>();
   const box = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
   const id = useId();
-  const open = c.info.level === 'open';
-  useEffect(() => { if (open) core.api('GET', '/v1/commands', undefined).then((v) => setCommands(v as Command[]), () => {}); }, [open]);
+  const commands = useCommands(c.info.level === 'open');
   useEffect(() => { if (edit) setText(edit.body); if (edit || reply) box.current?.focus(); }, [edit, reply]);
   useEffect(() => { if (!edit) drafts.set(c.id, text); }, [c.id, text, edit]);
   useEffect(() => {
@@ -58,6 +60,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     }
   };
   const tok = token(text, cursor);
+  const emojis = useEmojis(tok?.sign === ':');
   // Large channels: this device does not know everybody, so ask.
   const large = c.info.member_count > c.info.members.length;
   const [found, setFound] = useState<Member[]>([]);
@@ -70,21 +73,16 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
   }, [word, c.id]);
   const options = !tok ? [] : tok.sign === '@'
     ? (large ? found : c.info.members).filter((m) => short(m.user).slice(1).startsWith(tok.word) || m.display_name.toLowerCase().startsWith(tok.word)).slice(0, 6).map((m) => ({ value: short(m.user), label: m.display_name }))
-    : commands.filter((x) => x.name.startsWith(tok.word)).slice(0, 6).map((x) => ({ value: `/${x.name}`, label: x.help }));
-  const complete = (value: string) => {
-    if (!tok) return;
-    const next = `${text.slice(0, tok.from)}${value} ${text.slice(cursor)}`;
-    setText(next);
-    const at = tok.from + value.length + 1;
-    setCursor(at);
-    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(at, at); });
-  };
+    : tok.sign === ':' ? search(emojis, tok.word).slice(0, 8).map((e) => ({ value: e[0], label: nameOf(e) }))
+    : [{ name: 'help', help: t('write.help') }, ...commands].filter((x) => x.name.startsWith(tok.word)).slice(0, 6).map((x) => ({ value: `/${x.name}`, label: x.help }));
+  const complete = (value: string) => relay_complete(id, value);
 
   const send = async () => {
     const body = text.trim();
     if (!body && !files.length) return;
     setProblem(undefined);
     setText('');
+    if (body === '/help' && !edit) return setExtra('help');
     setFiles([]);
     box.current?.focus();
     onDone();
@@ -98,8 +96,8 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     }
   };
   const keys = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
-    else if (e.key === 'Tab' && !e.shiftKey && options[0] && tok?.word && options[0].value !== text.slice(tok.from, cursor)) { e.preventDefault(); complete(options[0].value); }
+    // Enter and the keys for formats: see write.js.
+    if (e.key === 'Tab' && !e.shiftKey && options[0] && tok?.word && options[0].value !== text.slice(tok.from, cursor)) { e.preventDefault(); complete(options[0].value); }
     else if (e.key === 'Escape' && (edit || reply)) cancel();
   };
   const cancel = () => { if (edit) setText(''); onDone(); };
@@ -110,6 +108,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
   if (c.info.archived) return <p className="composer quiet">{t('chat.archived')}</p>;
   if (!c.can.post) return <p className="composer quiet">{t('chat.read_only')}</p>;
   return (
+    <>
     <form className={`composer ${c.info.level}`} onSubmit={(e) => { e.preventDefault(); void send(); }}>
       {(edit || reply) && (
         <p className="context">{edit ? t('write.editing') : t('msg.reply_to', { name: reply?.sender_name ?? '' })} <button type="button" className="link" onClick={cancel}>{t('common.cancel')}</button></p>
@@ -135,6 +134,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
       <label className="sr" htmlFor={id}>{t('write.label', { name: c.title })}</label>
       <textarea ref={box} id={id} rows={1} value={text} onChange={change} onKeyDown={keys} onPaste={paste} onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
         placeholder={t('write.label', { name: c.title })} aria-describedby={`${id}h`} />
+      <Toolbar field={id} onEmoji={() => setExtra('emoji')} onHelp={() => setExtra('help')} />
       <div className="bar">
         <span className={`quiet small level-note ${c.info.level}`}>{t(`level.${c.info.level}`)}: {t(`level.${c.info.level}_short`)}</span>
         {!edit && <label className="button">{t('write.attach')}<input className="sr" type="file" multiple onChange={(e) => { add(e.target.files); e.target.value = ''; }} /></label>}
@@ -142,5 +142,8 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
       </div>
       <p id={`${id}h`} className="sr">{t('write.keys')}</p>
     </form>
+      {extra === 'emoji' && <EmojiPicker onClose={() => setExtra(undefined)} onPick={(e) => { setExtra(undefined); relay_write(id, 'insert', e); }} />}
+      {extra === 'help' && <Help c={c} commands={commands} onClose={() => setExtra(undefined)} />}
+    </>
   );
 }

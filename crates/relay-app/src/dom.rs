@@ -9,6 +9,7 @@ mod js {
         pub fn relay_show(id: &str);
         pub fn relay_closed();
         pub fn relay_focus(id: &str);
+        pub fn relay_fill(id: &str, old: &str, value: &str);
         pub fn relay_to(id: &str);
         pub fn relay_end(id: &str);
         pub fn relay_begin(id: &str, mark: &str);
@@ -59,7 +60,17 @@ mod media {
     }
 }
 #[cfg(target_arch = "wasm32")]
-pub use {js::*, media::*};
+mod write {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(module = "/src/write.js")]
+    extern "C" {
+        pub fn relay_write(id: &str, what: &str, text: &str);
+        pub fn relay_complete(id: &str, value: &str);
+        pub fn relay_write_keys();
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub use {js::*, media::*, write::*};
 
 #[cfg(not(target_arch = "wasm32"))]
 macro_rules! page {
@@ -78,6 +89,7 @@ page! {
     relay_show(id);
     relay_closed();
     relay_focus(id);
+    relay_fill(id, old, value);
     relay_to(id);
     relay_end(id);
     relay_begin(id, mark);
@@ -92,12 +104,15 @@ page! {
     relay_viewer_do(id, what);
     relay_viewer_go(id, index);
     relay_viewer_closed(id);
+    relay_write(id, what, text);
+    relay_complete(id, value);
+    relay_write_keys();
 }
 /// The same functions as an ordinary script for the window of the installed apps.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile", test)))]
 pub fn script() -> String {
     // Each file keeps its own names to itself, as it would as a module.
-    [include_str!("dom.js"), include_str!("media.js")].map(|s| {
+    [include_str!("dom.js"), include_str!("media.js"), include_str!("write.js")].map(|s| {
         let names: Vec<_> = s.lines().filter_map(|l| l.strip_prefix("export ")?.trim_start_matches("async ").strip_prefix("function ")?.split('(').next()).collect();
         format!("(() => {{\n{}\nObject.assign(globalThis, {{ {} }});\n}})();\n", s.replace("\nexport ", "\n"), names.join(", "))
     }).concat()

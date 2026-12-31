@@ -63,6 +63,32 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     await page.getByRole('button', { name: 'Create channel' }).click();
     await expect(page.getByRole('heading', { name: 'Werkstatt' })).toBeFocused();
     await write(page, 'Vom Schreibtisch');
+    // The buttons for writing: here the page and the app talk to each other over a bridge.
+    const box = page.getByRole('textbox', { name: /^Message to/ });
+    await box.click();
+    // Nothing gets lost, however quickly somebody (or a password manager) types.
+    await page.keyboard.type('Zwölf Boxkämpfer jagen Viktor');
+    await expect(box).toHaveValue('Zwölf Boxkämpfer jagen Viktor');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.body').last()).toHaveText('Zwölf Boxkämpfer jagen Viktor');
+    await expect(box).toHaveValue('');
+    await page.getByRole('button', { name: 'Bold', exact: true }).click();
+    await page.keyboard.type('fett');
+    await page.keyboard.press('Control+b');
+    await page.keyboard.type(' :avoc');
+    await page.locator('.suggest').getByRole('button', { name: /avocado/ }).click();
+    await page.getByRole('button', { name: 'Insert emoji' }).click();
+    await page.getByLabel('Search emojis').fill('party popper');
+    await page.getByRole('dialog').getByRole('button', { name: 'party popper' }).click();
+    await expect(box).toHaveValue('**fett** 🥑 🎉');
+    await expect(box).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.body strong').last()).toHaveText('fett');
+    await box.fill('/help');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Help for writing' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     const add = async (name: string, content: Buffer) => {
       const file = path.join(data, name);
       writeFileSync(file, content);

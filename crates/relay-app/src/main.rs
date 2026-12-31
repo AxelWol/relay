@@ -18,6 +18,7 @@ mod sidebar;
 mod store;
 mod texts;
 mod ui;
+mod write;
 
 use dioxus::prelude::*;
 use store::*;
@@ -67,7 +68,7 @@ fn page() -> String {
 fn App() -> Element {
     use_hook(|| boot(false));
     // The page exists only now: before that there is nothing to set the language on.
-    use_effect(|| { auth::apply_look(); dom::relay_keys(); dom::relay_watch(); });
+    use_effect(|| { auth::apply_look(); dom::relay_keys(); dom::relay_write_keys(); dom::relay_watch(); });
     use_hook(|| {
         #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
         let window = dioxus::desktop::window();

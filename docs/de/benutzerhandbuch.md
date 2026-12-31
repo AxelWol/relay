@@ -25,11 +25,33 @@ Meist bleiben Sie angemeldet und sehen diese Seite selten.
 
 * **An eine Person:** Neue Nachricht wählen, Namen eingeben, Unterhaltung beginnen. Für Menschen auf anderen Servern geben Sie die ganze Adresse ein, zum Beispiel `@kim:chat.example.org`.
 * **In einem Kanal:** Wählen Sie ihn links aus oder suchen Sie einen.
-* Enter sendet, Umschalt+Enter beginnt eine neue Zeile. Mit `@` erwähnen Sie jemanden.
-* `**fett**`, `*kursiv*` und `` `Code` `` werden formatiert.
+* Enter sendet, Umschalt+Enter beginnt eine neue Zeile. Auf dem Telefon beginnt Enter eine neue Zeile, und die Schaltfläche sendet.
 * Jede Nachricht können Sie beantworten, mit einem Zeichen versehen und, wenn sie von Ihnen ist, ändern und löschen. Löschen gilt für alle.
 
 Öffnen Sie eine Unterhaltung, zeigt eine Linie mit **Neue Nachrichten**, bis wohin Sie gelesen haben, und jede neue Nachricht ist markiert. Relay beginnt dort und nicht am Ende.
+
+### Format, Emojis, Erwähnungen und Befehle
+
+Die Schaltflächen unter dem Textfeld nehmen Ihnen das alles ab. Oder Sie tippen die Zeichen selbst:
+
+| Sie möchten | Schaltfläche | Oder tippen |
+|---|---|---|
+| **Fett** | B | `**Text**`, oder Strg+B |
+| *Kursiv* | I | `*Text*`, oder Strg+I |
+| Überschrift, Zwischenüberschrift | großes H, kleines H | `# Text`, `## Text` |
+| Aufzählung | • | `- Text`. Umschalt+Enter beginnt den nächsten Eintrag, zweimal beendet die Liste |
+| Nummerierte Liste | 1. | `1. Text` |
+| Code | | `` `Text` ``, oder drei solche Zeichen um mehrere Zeilen |
+| Emoji | das Gesicht | `:` und den Anfang eines Wortes, zum Beispiel `:herz` |
+| Jemanden erwähnen | @ | `@` und den Anfang des Namens |
+| Hilfe | ? | `/help` |
+
+Auf einem Mac nehmen Sie ⌘ statt Strg. Die Tab-Taste übernimmt den ersten Vorschlag.
+
+* **Eine Erwähnung** wie `@anna` wirkt bei Mitgliedern der Unterhaltung. Anna sieht die Nachricht markiert und ein @ neben der Zahl der neuen Nachrichten.
+* **Reagieren** Sie auf eine Nachricht mit •••. Das **+** dort bietet alle Emojis an.
+* **Befehle** beginnen mit `/` am Anfang einer Nachricht. `/help` gibt es überall, und es wird nicht gesendet. Andere kommen von Erweiterungen, zum Beispiel `/poll` für Umfragen. Sie wirken nur in Postkarten, weil der Server Briefe nicht lesen kann. `/help` zeigt, welche Ihr Server hat.
+* **Bots** sind Mitglieder mit dem Zeichen *Bot*. Schreiben Sie ihnen wie einem Menschen: Erwähnen Sie sie, oder beginnen Sie eine Unterhaltung.
 
 Konnte eine Nachricht nicht gesendet werden, steht das dabei, mit einem Knopf zum Wiederholen. Lassen Sie Relay offen, bis alles gesendet ist.
 

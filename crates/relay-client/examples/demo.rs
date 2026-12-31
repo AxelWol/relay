@@ -70,9 +70,9 @@ async fn fill(s: &TestServer) -> Result<()> {
         }
     }
 
-    say(anna, news, "Welcome to Relay! This channel is a **postcard**: the server can read it and search it.").await?;
+    say(anna, news, "# Welcome to Relay\nThis channel is a **postcard**: the server can read it and search it.\n\n## First steps\n1. Write something. The buttons below the field make it *bold* or a list.\n2. Type `/help` for everything else.").await?;
     say(david, news, "Hello everybody. Is there a list of the next dates?").await?;
-    say(ben, news, "Saturday at 10, we build the raised beds.").await?;
+    say(ben, news, "Saturday at 10, we build the raised beds 🌱 Please bring:\n- gloves\n- a spade\n- something to eat").await?;
 
     let question = say(ben, plan, "Did you see the new plan for the garden?").await?;
     let picture = include_bytes!("../../../docs/images/preview.png").to_vec();

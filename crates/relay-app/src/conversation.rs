@@ -1,25 +1,47 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{details::Details, dom, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*};
+use crate::{details::Details, dom, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
 use dioxus::{html::FileData, prelude::*};
-use relay_client::{Error, format::{Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
+use relay_client::{Error, format::{Block, Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
 use relay_proto::*;
-use serde::Deserialize;
 
 const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
 
-#[component]
-pub fn Text(spans: Vec<Span>) -> Element {
+fn pieces(spans: Vec<Span>) -> Element {
     rsx! {
         for (i, s) in spans.into_iter().enumerate() {
-            match s.style {
-                Style::Bold => rsx! { strong { key: "{i}", "{s.text}" } },
-                Style::Italic => rsx! { em { key: "{i}", "{s.text}" } },
-                Style::Code => rsx! { code { key: "{i}", "{s.text}" } },
-                Style::CodeBlock => rsx! { pre { key: "{i}", tabindex: "0", code { "{s.text}" } } },
-                Style::Mention => rsx! { span { key: "{i}", class: "mention", "{s.text}" } },
-                Style::Link => rsx! { a { key: "{i}", href: "{s.text}", target: "_blank", rel: "noopener noreferrer nofollow", "{s.text}" } },
-                Style::Text => rsx! { span { key: "{i}", "{s.text}" } },
+            Piece { key: "{i}", s }
+        }
+    }
+}
+#[component]
+fn Piece(s: Span) -> Element {
+    let text = match s.style {
+        Style::Code => rsx! { code { "{s.text}" } },
+        Style::Mention => rsx! { span { class: "mention", "{s.text}" } },
+        Style::Link => rsx! { a { href: "{s.text}", target: "_blank", rel: "noopener noreferrer nofollow", "{s.text}" } },
+        Style::Text => rsx! { span { "{s.text}" } },
+    };
+    match (s.bold, s.italic) {
+        (true, true) => rsx! { strong { em { {text} } } },
+        (true, false) => rsx! { strong { {text} } },
+        (false, true) => rsx! { em { {text} } },
+        _ => text,
+    }
+}
+#[component]
+pub fn Text(blocks: Vec<Block>) -> Element {
+    rsx! {
+        for (i, b) in blocks.into_iter().enumerate() {
+            match b {
+                Block::Text { spans } => rsx! { Fragment { key: "{i}", {pieces(spans)} } },
+                Block::Code { text } => rsx! { pre { key: "{i}", tabindex: "0", code { "{text}" } } },
+                // Headings begin with h3: h1 is the conversation, h2 the day.
+                Block::Heading { size, depth: 1, spans } => rsx! { h3 { key: "{i}", class: "size{size}", {pieces(spans)} } },
+                Block::Heading { size, depth: 2, spans } => rsx! { h4 { key: "{i}", class: "size{size}", {pieces(spans)} } },
+                Block::Heading { size, spans, .. } => rsx! { h5 { key: "{i}", class: "size{size}", {pieces(spans)} } },
+                Block::List { start: None, items } => rsx! { ul { key: "{i}", for (n, x) in items.into_iter().enumerate() { li { key: "{n}", {pieces(x)} } } } },
+                Block::List { start: Some(first), items } => rsx! { ol { key: "{i}", start: "{first}", for (n, x) in items.into_iter().enumerate() { li { key: "{n}", {pieces(x)} } } } },
             }
         }
     }
@@ -69,6 +91,7 @@ struct Actions { reply: EventHandler<MessageView>, edit: Later<MessageView>, per
 fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(String, String)>, on: Actions) -> Element {
     let mut open = use_signal(|| false);
     let mut report = use_signal(|| false);
+    let mut more = use_signal(|| false);
     let task = use_task();
     let (id, channel) = (m.id, c.id);
     let by = m.sender_name.clone();
@@ -122,7 +145,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                 }
             }
             if let Some(s) = status { p { class: "quiet", em { {t(s)} } } }
-            else if !m.body.is_empty() { div { class: "body", Text { spans: m.spans.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
+            else if !m.body.is_empty() { div { class: "body", Text { blocks: m.blocks.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
             if readable && !m.attachments.is_empty() {
                 div { class: "file-row", for (i, a) in m.attachments.iter().cloned().enumerate() { File { key: "{a.blob}", channel, a, onopen: move |()| on.media.call(format!("{id}/{i}")) } } }
             }
@@ -143,6 +166,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                         div { class: "buttons", role: "group", aria_label: "{actions}",
                             if c.can.post {
                                 for e in QUICK { button { key: "{e}", aria_label: tv("msg.react", &[("emoji", &e)]), onclick: { let mine = has(e); move |_| react(e.into(), mine) }, "{e}" } }
+                                button { aria_label: t("emoji.more"), title: t("emoji.more"), onclick: move |_| more.set(true), "+" }
                                 button { onclick: { let m = m.clone(); move |_| { open.set(false); on.reply.call(m.clone()) } }, {t("msg.reply")} }
                                 if m.mine { button { onclick: { let m = m.clone(); move |_| { open.set(false); on.edit.call(m.clone()) } }, {t("msg.edit")} } }
                             }
@@ -155,6 +179,9 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                 }
             }
             Problem { text: (task.error)() }
+            if more() {
+                EmojiPicker { onclose: move |()| more.set(false), onpick: { let r = m.reactions.clone(); move |e: String| { more.set(false); let mine = r.iter().any(|r| r.emoji == e && r.mine); react(e, mine) } } }
+            }
             if report() { Report { channel, id, secret: c.info.level != SecurityLevel::Open, onclose: move |()| report.set(false) } }
         }
     }
@@ -335,14 +362,19 @@ fn Pending(p: Outgoing) -> Element {
     }
 }
 
-#[derive(Clone, PartialEq, Deserialize)]
-struct Command { name: String, help: String }
+/// What stands before the cursor, see `write.js`.
+static BEFORE: GlobalSignal<String> = Signal::global(String::new);
+#[component]
+fn Cursor() -> Element {
+    rsx! { input { r#type: "hidden", id: "write-before", oninput: move |e| *BEFORE.write() = e.value() } }
+}
 
-/// The last word if it starts a mention, or a command at the very beginning.
+/// The last word if it starts a mention or an emoji, or a command at the very beginning.
 fn token(text: &str) -> Option<(char, &str)> {
     let word = text.rsplit(char::is_whitespace).next()?;
     match word.chars().next()? {
         '@' => Some(('@', &word[1..])),
+        ':' if word[1..].starts_with(char::is_alphabetic) && word[1..].chars().count() > 1 && word[1..].chars().all(|c| c.is_alphanumeric() || c == '-') => Some((':', &word[1..])),
         '/' if word.len() == text.len() && !word[1..].contains('/') => Some(('/', &word[1..])),
         _ => None,
     }
@@ -356,12 +388,16 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
     let mut text = use_signal(|| DRAFTS.peek().get(&ch).cloned().unwrap_or_default());
     let mut files = use_signal(Vec::<(FileData, String)>::new);
     let mut task = use_task();
+    let mut emoji = use_signal(|| false);
+    let mut help = use_signal(|| false);
     let mut last_typing = use_signal(|| None::<chrono::DateTime<chrono::Utc>>);
     let is_open = c.info.level == SecurityLevel::Open;
-    let commands = use_resource(move || async move { if is_open { get::<Vec<Command>>("/v1/commands").await.unwrap_or_default() } else { vec![] } });
+    let commands = use_resource(move || async move { if is_open { get::<Vec<Command>>("/v1/commands").await.unwrap_or_default().into_iter().filter(|c| c.name != "help").collect() } else { vec![] } });
     // Large channels: this device does not know everybody, so ask.
     let large = c.info.is_partial();
-    let part = use_memo(use_reactive!(|(large,)| match token(&text.read()) { Some(('@', w)) if large => Some(w.to_lowercase()), _ => None }));
+    // After sending, the page has not said yet that the cursor moved.
+    let before = use_memo(move || { let b = BEFORE(); if text.read().starts_with(&b) { b } else { String::new() } });
+    let part = use_memo(use_reactive!(|(large,)| match token(&before.read()) { Some(('@', w)) if large => Some(w.to_lowercase()), _ => None }));
     let found = use_resource(move || async move {
         let Some(w) = part() else { return vec![] };
         platform::sleep(150).await;
@@ -376,24 +412,22 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
     });
     use_drop(move || { if target.peek().0.is_none() { DRAFTS.write().insert(ch, text.peek().clone()); } });
 
+    let mut field = use_typed(use_signal(|| "chat-text".into()), text);
+
     if c.info.archived { return rsx! { p { class: "composer quiet", {t("chat.archived")} } } }
     if !c.can.post { return rsx! { p { class: "composer quiet", {t("chat.read_only")} } } }
 
     let level = word(c.info.level);
     let label = tv("write.label", &[("name", &c.title)]);
     let known = if large { found.read().clone().unwrap_or_default() } else { c.info.members.clone() };
-    let options: Vec<(String, String)> = match token(&text.read()) {
+    let options: Vec<(String, String)> = match token(&before.read()) {
         Some(('@', w)) => { let w = w.to_lowercase(); known.iter().filter(|m| m.user.name().starts_with(&w) || m.display_name.to_lowercase().starts_with(&w)).take(6).map(|m| (short(&m.user), m.display_name.clone())).collect() }
-        Some(('/', w)) => commands.read().iter().flatten().filter(|x| x.name.starts_with(w)).take(6).map(|x| (format!("/{}", x.name), x.help.clone())).collect(),
+        Some((':', w)) => search(w).into_iter().take(8).map(|e| (e.0.clone(), e.name().to_owned())).collect(),
+        Some(('/', w)) => [("/help".to_owned(), t("write.help"))].into_iter().chain(commands.read().iter().flatten().map(|x| (format!("/{}", x.name), x.help.clone()))).filter(|(v, _)| v[1..].starts_with(w)).take(6).collect(),
         _ => vec![],
     };
-    let mut complete = move |v: &str| {
-        let old = text.peek().clone();
-        let at = old.len() - token(&old).map_or(0, |(_, w)| w.len() + 1);
-        text.set(format!("{}{v} ", &old[..at]));
-        dom::relay_focus("chat-text");
-    };
-    let first = options.first().map(|o| o.0.clone()).filter(|v| token(&text.read()).is_some_and(|(s, w)| !w.is_empty() && *v != format!("{s}{w}")));
+    let complete = |v: &str| dom::relay_complete("chat-text", v);
+    let first = options.first().map(|o| o.0.clone()).filter(|v| token(&before.read()).is_some_and(|(s, w)| !w.is_empty() && *v != format!("{s}{w}")));
     let members = c.info.members.clone();
     let editing = edit.clone();
     let answer = reply.as_ref().map(|r| r.id);
@@ -404,6 +438,7 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
         let body = text.peek().trim().to_owned();
         if body.is_empty() && files.peek().is_empty() { return }
         text.set(String::new());
+        if body == "/help" && editing.is_none() { return help.set(true) }
         task.error.set(None);
         dom::relay_focus("chat-text");
         ondone.call(());
@@ -452,9 +487,9 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                 }
             }
             label { class: "sr", r#for: "chat-text", "{label}" }
-            textarea { id: "chat-text", rows: "1", value: "{text}", placeholder: "{label}", aria_describedby: "chat-keys",
+            textarea { id: "chat-text", rows: "1", initial_value: "{field.first}", placeholder: "{label}", aria_describedby: "chat-keys",
                 oninput: move |e| {
-                    text.set(e.value());
+                    field.typed(e.value(), false);
                     let now = chrono::Utc::now();
                     if !e.value().is_empty() && last_typing.peek().is_none_or(|l| (now - l).num_seconds() >= 4) {
                         last_typing.set(Some(now));
@@ -467,6 +502,8 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                     _ => {}
                 },
             }
+            Cursor {}
+            Toolbar { field: "chat-text", onemoji: move |()| emoji.set(true), onhelp: move |()| help.set(true) }
             div { class: "bar",
                 span { class: "quiet small level-note {level}", {t(&format!("level.{level}"))} ": " {t(&format!("level.{level}_short"))} }
                 if edit.is_none() {
@@ -478,6 +515,8 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
             }
             p { id: "chat-keys", class: "sr", {t("write.keys")} }
         }
+        if emoji() { EmojiPicker { onclose: move |()| emoji.set(false), onpick: move |e: String| { emoji.set(false); dom::relay_write("chat-text", "insert", &e) } } }
+        if help() { Help { postcard: is_open, commands: commands.read().clone().unwrap_or_default(), onclose: move |()| help.set(false) } }
     }
 }
 #[component]
@@ -494,13 +533,17 @@ mod tests {
     fn suggestions_while_writing() {
         assert_eq!(token("Hallo @an"), Some(('@', "an")));
         assert_eq!(token("/umf"), Some(('/', "umf")));
+        assert_eq!(token("Gut :dau"), Some((':', "dau")));
+        assert_eq!(token("um 10:30"), None);
+        assert_eq!(token("also :d"), None);
+        assert_eq!(token(":-)"), None);
         assert_eq!(token("a /b"), None);
         assert_eq!(token("mail@an"), None);
         assert_eq!(token("é@"), None);
     }
     #[test]
     fn message_text_is_never_markup() {
-        let html = dioxus_ssr::render_element(rsx! { Text { spans: relay_client::format::spans("<img src=x onerror=alert(1)> **fett** https://a.org/\"><script>") } });
-        assert!(!html.contains("<img") && !html.contains("<script") && html.contains("<strong"), "{html}");
+        let html = dioxus_ssr::render_element(rsx! { Text { blocks: relay_client::format::blocks("# <b>\n- <i>\n```<u>```<img src=x onerror=alert(1)> **fett** https://a.org/\"><script>") } });
+        assert!(!html.contains("<img") && !html.contains("<script") && html.contains("<strong") && html.contains("<h3") && html.contains("<li") && !["<b>", "<i>", "<u>"].iter().any(|x| html.contains(x)), "{html}");
     }
 }
