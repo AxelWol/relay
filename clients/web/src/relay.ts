@@ -161,10 +161,13 @@ export const prefer = (c: Change) => act(core.change_prefs(c));
 
 let again = false;
 let busy = false;
-/** Reads the newest state. Calls during a run are combined into one more run. */
-export async function refresh() {
-  if (busy) { again = true; return; }
-  busy = true;
+let running = Promise.resolve();
+/** Reads the newest state. Calls during a run are combined into one more run, and wait for it. */
+export function refresh(): Promise<void> {
+  if (busy) again = true; else { busy = true; running = read(); }
+  return running;
+}
+async function read() {
   try {
     do {
       again = false;

@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 const MAX_CATEGORIES: usize = 50;
 /// More than anybody has groups. Teams that are gone leave their entry behind.
 const MAX_FOLDED: usize = 200;
-const TRIES: usize = 5;
+/// Each try that fails means that another device got through.
+const TRIES: usize = 20;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

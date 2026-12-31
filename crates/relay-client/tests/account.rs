@@ -315,6 +315,13 @@ async fn settings_follow_to_every_device() {
     assert_eq!(p.categories[0].name, "Vertrauliche Sachen");
     assert_eq!(p.folded, ["direct"]);
     for i in 1..5 { assert_eq!(prefs(i).await, p); }
+    // However many get in each other's way, every change reaches the server at once and does not
+    // wait for the next look. Here 16 others can be faster at most.
+    let four = async |i: usize| for n in 0..4 { devices[i].change_prefs(Change::Fold { group: format!("group {i} {n}"), on: true }).await.unwrap(); };
+    tokio::join!(four(0), four(1), four(2), four(3), four(4));
+    sync(&devices[0]).await;
+    assert_eq!(prefs(0).await.folded.len(), 21);
+    all().await;
     assert!(devices[0].change_prefs(Change::Category { id, name: " ".into() }).await.is_err());
 
     // The others hear of it at once, not at the end of a long wait.
