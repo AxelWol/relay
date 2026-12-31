@@ -1,8 +1,8 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{details::Details, dom, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
+use crate::{details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
 use dioxus::{html::FileData, prelude::*};
-use relay_client::{Error, format::{Block, Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
+use relay_client::{Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
 use relay_proto::*;
 
 const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
@@ -85,7 +85,9 @@ fn File(channel: ChannelId, a: Attachment, onopen: EventHandler<()>) -> Element 
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Actions { reply: EventHandler<MessageView>, edit: Later<MessageView>, person: EventHandler<Someone>, media: EventHandler<String> }
+struct Actions { reply: EventHandler<MessageView>, edit: Later<MessageView>, person: EventHandler<Someone>, media: EventHandler<String>,
+    /// Opens the thread of a message. Not given inside a thread.
+    thread: Option<EventHandler<EventId>> }
 
 #[component]
 fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(String, String)>, on: Actions) -> Element {
@@ -96,11 +98,13 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
     let (id, channel) = (m.id, c.id);
     let by = m.sender_name.clone();
     let iso = m.at.to_rfc3339();
+    // The same message can be on the screen twice.
+    let pre = if on.thread.is_some() { "m" } else { "t" };
     if let Some(s) = &m.system {
         if let System::Several { added, removed, group } = s {
             let by_group = group.is_some();
             let text = tv(if by_group { "sys.several_group" } else { "sys.several" }, &[("by", &by), ("group", &group.as_deref().unwrap_or_default()), ("added", added), ("removed", removed)]);
-            return rsx! { li { id: "m-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
+            return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
         }
         let (kind, user, role) = match s {
             System::Added { user } => ("added", user.clone(), String::new()), System::Joined => ("joined", String::new(), String::new()),
@@ -108,7 +112,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
             System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::NewKeys { user } => ("new_keys", user.clone(), String::new()), System::Settings { .. } | System::Several { .. } => ("settings", String::new(), String::new()),
         };
         let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
-        return rsx! { li { id: "m-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
+        return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
     }
     let mut react = move |emoji: String, remove: bool| { open.set(false); task.run(async move {
         client()?.send(channel, Content::Reaction { target: id, emoji, remove }).await?;
@@ -123,8 +127,9 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
     let class = format!("message{}{}{}", if m.mentions_me { " for-me" } else { "" }, if fresh { " fresh" } else { "" }, if head { " head" } else { "" });
     let has = |e: &str| m.reactions.iter().any(|r| r.emoji == e && r.mine);
     rsx! {
-        li { id: "m-{id}", class, tabindex: "-1",
+        li { id: "{pre}-{id}", class, tabindex: "-1",
             if head {
+                Face { user: m.via.clone().unwrap_or_else(|| m.sender.to_string()), name: m.via.clone().unwrap_or_else(|| by.clone()), avatar: if m.via.is_some() { None } else { m.sender_avatar.clone() } }
                 p { class: "by",
                     button { class: "name", title: "{m.sender}", onclick: { let w = who.clone(); move |_| on.person.call(w.clone()) }, {m.via.clone().unwrap_or_else(|| by.clone())} }
                     if m.via.is_some() { span { class: "tag", {tv("msg.via", &[("name", &if by == m.sender.to_string() { short(&m.sender) } else { by.clone() })])} } }
@@ -136,8 +141,8 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
             if m.state == MessageState::IdentityChanged {
                 p { class: "warning", {tv("msg.identity", &[("name", &by)])} " " button { onclick: move |_| on.person.call(who.clone()), {t("msg.check")} } }
             }
-            if let (Some(r), true) = (m.reply_to, readable) {
-                button { class: "quote", onclick: move |_| go(open_at(channel, r)),
+            if let (Some(r), true) = (m.reply_to, readable && (answer.is_some() || on.thread.is_some())) {
+                button { class: "quote", onclick: move |_| if on.thread.is_some() { go(open_at(channel, r)) } else { dom::relay_to(&format!("t-{r}")) },
                     match &answer {
                         Some((name, body)) => rsx! { strong { "{name}" } " " {if body.is_empty() { t("msg.file") } else { body.chars().take(120).collect() }} },
                         None => rsx! { {t("msg.reply_gone")} },
@@ -159,6 +164,9 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                     }
                 }
             }
+            if let (Some(show), true) = (on.thread, m.answers > 0) {
+                button { class: "link answers", onclick: move |_| show.call(id), {tn("msg.answers", m.answers, &[("time", &m.last_answer.map(when).unwrap_or_default())])} }
+            }
             if readable {
                 div { class: "actions",
                     button { class: "plain toggle", aria_expanded: "{open}", aria_label: "{actions}", onclick: move |_| open.toggle(), "•••" }
@@ -170,6 +178,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                                 button { onclick: { let m = m.clone(); move |_| { open.set(false); on.reply.call(m.clone()) } }, {t("msg.reply")} }
                                 if m.mine { button { onclick: { let m = m.clone(); move |_| { open.set(false); on.edit.call(m.clone()) } }, {t("msg.edit")} } }
                             }
+                            if let (Some(show), Some(first)) = (on.thread, m.thread) { button { onclick: move |_| { open.set(false); show.call(first) }, {t("msg.thread")} } }
                             if m.mine || c.can.moderate {
                                 button { onclick: move |_| ask(t("msg.delete_ask"), t("msg.delete"), move |()| task.run(async move { client()?.delete(channel, id).await?; refresh().await; Ok(()) })), {t("msg.delete")} }
                             }
@@ -213,6 +222,9 @@ pub fn Conversation() -> Element {
     let mut reply = use_signal(|| None::<(ChannelId, MessageView)>);
     let mut edit = use_signal(|| None::<(ChannelId, MessageView)>);
     let mut person = use_signal(|| None::<Someone>);
+    let mut thread = use_signal(|| None::<(ChannelId, EventId)>);
+    let mut adding = use_signal(|| false);
+    let added = use_later(move |()| adding.set(false));
     let leave = use_later(move |()| person.set(None));
     let mut large = use_signal(|| None::<(String, u64)>);
     let mut at_end = use_signal(|| true);
@@ -227,7 +239,7 @@ pub fn Conversation() -> Element {
     // Another conversation starts at its end, with an empty reply line.
     use_effect(move || {
         if shown().is_some() {
-            large.set(None); reply.set(None); edit.set(None); known.set(None); placed.set(None); at_end.set(true);
+            large.set(None); thread.set(None); adding.set(false); reply.set(None); edit.set(None); known.set(None); placed.set(None); at_end.set(true);
             dom::relay_focus("chat-title");
         }
     });
@@ -258,6 +270,7 @@ pub fn Conversation() -> Element {
         reply: use_callback(move |m| { edit.set(None); reply.set(CURRENT().map(|c| (c, m))); }), edit: use_later(move |m| { reply.set(None); edit.set(CURRENT().map(|c| (c, m))); }), person: use_callback(move |p| person.set(Some(p))),
         // The number makes a second click on the same picture count as a new wish.
         media: use_callback(move |key| large.set(Some((key, number())))),
+        thread: Some(use_callback(move |m| { details.set(false); thread.set(CURRENT().map(|c| (c, m))); })),
     };
     let Some(c) = id.and_then(channel) else {
         return rsx! { main { id: "main", class: "chat none", tabindex: "-1", h1 { {t("chat.pick")} } } };
@@ -265,6 +278,7 @@ pub fn Conversation() -> Element {
     let ch = c.id;
     let here = |m: Option<(ChannelId, MessageView)>| m.filter(|m| m.0 == ch).map(|m| m.1);
     let level = word(c.info.level);
+    let star = SNAPSHOT.read().as_ref().is_some_and(|s| s.prefs.favourites.contains(&ch));
     let timeline = TIMELINE.read();
     let messages = timeline.as_ref().map(|t| t.messages.as_slice()).unwrap_or_default();
     let pending: Vec<_> = PENDING.read().iter().filter(|p| p.channel == ch).cloned().collect();
@@ -298,7 +312,9 @@ pub fn Conversation() -> Element {
                     h1 { id: "chat-title", tabindex: "-1", "{c.title}" }
                     if !c.info.topic.is_empty() { p { class: "quiet small", "{c.info.topic}" } }
                 }
-                button { class: "lvl", aria_expanded: "{details}", onclick: move |_| details.toggle(),
+                if !c.info.archived { IconButton { icon: "star", pressed: star, label: tv(if star { "place.favourite_on" } else { "place.favourite_off" }, &[("name", &c.title)]), onclick: move |()| access.run(prefer(Change::Favourite { channel: ch, on: !star })) } }
+                if c.can.add { IconButton { icon: "add", label: t("add.title"), onclick: move |()| adding.set(true) } }
+                button { class: "lvl", aria_expanded: "{details}", onclick: move |_| { thread.set(None); details.toggle() },
                     LevelIcon { level: level.clone() } span { {t(&format!("level.{level}"))} } span { class: "sr", ", " {t("chat.details")} }
                 }
             }
@@ -332,11 +348,49 @@ pub fn Conversation() -> Element {
             }
             p { class: "typing quiet small", if !c.typing.is_empty() { {tn("chat.typing", c.typing.len(), &[("names", &c.typing.join(", "))])} } }
             // Keys only count in loops. Without one, text and files would move to the next conversation.
-            for ch in [ch] { Composer { key: "{ch}", c: c.clone(), reply: here(reply()), edit: here(edit()), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit } }
+            for ch in [ch] { Composer { key: "{ch}", c: c.clone(), field: "chat-text", reply: here(reply()), edit: here(edit()), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit } }
         }
         if details() { for ch in [ch] { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } } }
+        for (_, id) in thread().filter(|t| t.0 == ch) { Thread { key: "{id}", c: c.clone(), id, onclose: move |()| { thread.set(None); dom::relay_focus("chat-title"); }, main: on } }
+        if adding() { AddPeople { c: c.clone(), onclose: added } }
         if let Some(start) = start { Viewer { channel: ch, items: media, start, onclose: move |()| large.set(None) } }
         for who in person() { PersonDialog { key: "{who.user}", who, onclose: leave } }
+    }
+}
+
+/// A message with everything that was answered to it, also to the answers.
+#[component]
+fn Thread(c: ChannelView, id: EventId, onclose: EventHandler<()>, main: Actions) -> Element {
+    let ch = c.id;
+    let mut reply = use_signal(|| None::<MessageView>);
+    let mut edit = use_signal(|| None::<MessageView>);
+    let task = use_task();
+    // Earlier answers may not be on this device yet.
+    use_hook(move || task.run(async move { client()?.load_thread(ch, id).await?; refresh().await; Ok(()) }));
+    let on = Actions {
+        reply: use_callback(move |m| { edit.set(None); reply.set(Some(m)) }), edit: use_later(move |m| { reply.set(None); edit.set(Some(m)) }), thread: None, ..main
+    };
+    let last = use_memo(move || TIMELINE.read().as_ref().and_then(|t| t.messages.iter().rfind(|m| m.id == id || m.thread == Some(id)).map(|m| m.id)));
+    use_effect(move || if last().is_some() { dom::relay_end("thread-list") });
+    let timeline = TIMELINE.read();
+    let all: Vec<_> = timeline.iter().flat_map(|t| &t.messages).filter(|m| m.id == id || m.thread == Some(id)).cloned().collect();
+    let busy = (task.busy)();
+    let gone = timeline.is_some() && !busy && !all.iter().any(|m| m.id == id);
+    let answers: Vec<_> = all.iter().map(|m| m.reply_to.filter(|r| *r != id).and_then(|r| all.iter().find(|x| x.id == r)).map(|a| (a.sender_name.clone(), a.body.clone()))).collect();
+    rsx! {
+        aside { class: "details thread", aria_label: t("thread.title"), onkeydown: move |e| if e.key() == Key::Escape { onclose.call(()) },
+            header {
+                h2 { id: "thread-title", tabindex: "-1", class: "grow", onmounted: move |_| dom::relay_focus("thread-title"), {t("thread.title")} }
+                button { class: "plain", onclick: move |_| onclose.call(()), {t("common.close")} }
+            }
+            div { id: "thread-list", class: "scroll", role: "region", aria_label: t("thread.label"), tabindex: "0",
+                if busy { p { class: "hint", {t("common.working")} } }
+                if gone { p { class: "quiet", {t("thread.gone")} } }
+                ol { for (m, answer) in all.into_iter().zip(answers) { Row { key: "{m.id}", c: c.clone(), m, head: true, fresh: false, answer, on } } }
+                Problem { text: (task.error)() }
+            }
+            Composer { c, field: "thread-text", thread: id, reply: reply(), edit: edit(), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit }
+        }
     }
 }
 
@@ -362,13 +416,17 @@ fn Pending(p: Outgoing) -> Element {
     }
 }
 
-/// What stands before the cursor, see `write.js`.
-static BEFORE: GlobalSignal<String> = Signal::global(String::new);
+/// What stands before the cursor of a field, see `write.js`.
 #[component]
-fn Cursor() -> Element {
-    rsx! { input { r#type: "hidden", id: "write-before", oninput: move |e| *BEFORE.write() = e.value() } }
+fn Cursor(field: &'static str, mut before: Signal<String>) -> Element {
+    rsx! { input { r#type: "hidden", id: "{field}-before", oninput: move |e| before.set(e.value()) } }
 }
 
+/// Whether one of the names of somebody begins like this. `w` is in small letters.
+fn called(name: &str, w: &str) -> bool {
+    let name = name.to_lowercase();
+    name.match_indices(w).any(|(i, _)| !name[..i].ends_with(char::is_alphanumeric))
+}
 /// The last word if it starts a mention or an emoji, or a command at the very beginning.
 fn token(text: &str) -> Option<(char, &str)> {
     let word = text.rsplit(char::is_whitespace).next()?;
@@ -380,12 +438,15 @@ fn token(text: &str) -> Option<(char, &str)> {
     }
 }
 
-static DRAFTS: GlobalSignal<std::collections::HashMap<ChannelId, String>> = Signal::global(Default::default);
+/// By channel, or by the message that is answered in a thread.
+static DRAFTS: GlobalSignal<std::collections::HashMap<String, String>> = Signal::global(Default::default);
 
 #[component]
-fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView>, ondone: EventHandler<()>, onedit: Later<MessageView>) -> Element {
+fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Option<EventId>, reply: Option<MessageView>, edit: Option<MessageView>, ondone: EventHandler<()>, onedit: Later<MessageView>) -> Element {
     let ch = c.id;
-    let mut text = use_signal(|| DRAFTS.peek().get(&ch).cloned().unwrap_or_default());
+    let draft = use_hook(|| CopyValue::new(thread.map_or_else(|| ch.to_string(), |t| t.to_string())));
+    let mut text = use_signal(|| DRAFTS.peek().get(&*draft.peek()).cloned().unwrap_or_default());
+    let cursor = use_signal(String::new);
     let mut files = use_signal(Vec::<(FileData, String)>::new);
     let mut task = use_task();
     let mut emoji = use_signal(|| false);
@@ -396,7 +457,7 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
     // Large channels: this device does not know everybody, so ask.
     let large = c.info.is_partial();
     // After sending, the page has not said yet that the cursor moved.
-    let before = use_memo(move || { let b = BEFORE(); if text.read().starts_with(&b) { b } else { String::new() } });
+    let before = use_memo(move || { let b = cursor(); if text.read().starts_with(&b) { b } else { String::new() } });
     let part = use_memo(use_reactive!(|(large,)| match token(&before.read()) { Some(('@', w)) if large => Some(w.to_lowercase()), _ => None }));
     let found = use_resource(move || async move {
         let Some(w) = part() else { return vec![] };
@@ -408,29 +469,29 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
     use_effect(move || {
         let (e, r) = target();
         if let Some((_, body)) = &e { text.set(body.clone()); }
-        if e.is_some() || r.is_some() { dom::relay_focus("chat-text"); }
+        if e.is_some() || r.is_some() { dom::relay_focus(field); }
     });
-    use_drop(move || { if target.peek().0.is_none() { DRAFTS.write().insert(ch, text.peek().clone()); } });
+    use_drop(move || { if target.peek().0.is_none() { DRAFTS.write().insert(draft.peek().clone(), text.peek().clone()); } });
 
-    let mut field = use_typed(use_signal(|| "chat-text".into()), text);
+    let mut typed = use_typed(use_signal(|| field.into()), text);
 
     if c.info.archived { return rsx! { p { class: "composer quiet", {t("chat.archived")} } } }
     if !c.can.post { return rsx! { p { class: "composer quiet", {t("chat.read_only")} } } }
 
     let level = word(c.info.level);
-    let label = tv("write.label", &[("name", &c.title)]);
+    let label = if thread.is_some() { t("thread.write") } else { tv("write.label", &[("name", &c.title)]) };
     let known = if large { found.read().clone().unwrap_or_default() } else { c.info.members.clone() };
-    let options: Vec<(String, String)> = match token(&before.read()) {
-        Some(('@', w)) => { let w = w.to_lowercase(); known.iter().filter(|m| m.user.name().starts_with(&w) || m.display_name.to_lowercase().starts_with(&w)).take(6).map(|m| (short(&m.user), m.display_name.clone())).collect() }
-        Some((':', w)) => search(w).into_iter().take(8).map(|e| (e.0.clone(), e.name().to_owned())).collect(),
-        Some(('/', w)) => [("/help".to_owned(), t("write.help"))].into_iter().chain(commands.read().iter().flatten().map(|x| (format!("/{}", x.name), x.help.clone()))).filter(|(v, _)| v[1..].starts_with(w)).take(6).collect(),
+    let options: Vec<(String, String, Option<Member>)> = match token(&before.read()) {
+        Some(('@', w)) => { let w = w.to_lowercase(); known.iter().filter(|m| called(m.user.name(), &w) || called(&m.display_name, &w)).take(6).map(|m| (short(&m.user), m.display_name.clone(), Some(m.clone()))).collect() }
+        Some((':', w)) => search(w).into_iter().take(8).map(|e| (e.0.to_owned(), e.name().to_owned(), None)).collect(),
+        Some(('/', w)) => [("/help".to_owned(), t("write.help"))].into_iter().chain(commands.read().iter().flatten().map(|x| (format!("/{}", x.name), x.help.clone()))).filter(|(v, _)| v[1..].starts_with(w)).take(6).map(|(v, l)| (v, l, None)).collect(),
         _ => vec![],
     };
-    let complete = |v: &str| dom::relay_complete("chat-text", v);
+    let complete = move |v: &str| dom::relay_complete(field, v);
     let first = options.first().map(|o| o.0.clone()).filter(|v| token(&before.read()).is_some_and(|(s, w)| !w.is_empty() && *v != format!("{s}{w}")));
     let members = c.info.members.clone();
     let editing = edit.clone();
-    let answer = reply.as_ref().map(|r| r.id);
+    let answer = reply.as_ref().map(|r| r.id).or(thread);
     let mut cancel = { let e = edit.is_some(); move || { if e { text.set(String::new()) } ondone.call(()) } };
     let mut cancel_key = cancel;
     let send = move |e: FormEvent| {
@@ -440,7 +501,7 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
         text.set(String::new());
         if body == "/help" && editing.is_none() { return help.set(true) }
         task.error.set(None);
-        dom::relay_focus("chat-text");
+        dom::relay_focus(field);
         ondone.call(());
         let Some(m) = editing.clone() else {
             let own = SNAPSHOT.peek().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
@@ -483,13 +544,13 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
             }
             if !options.is_empty() {
                 ul { class: "suggest", aria_label: t("write.suggest"),
-                    for (v, l) in options { li { key: "{v}", button { r#type: "button", onclick: { let v = v.clone(); move |_| complete(&v) }, strong { "{v}" } " {l}" } } }
+                    for (v, l, who) in options { li { key: "{v}", button { r#type: "button", onclick: { let v = v.clone(); move |_| complete(&v) }, if let Some(m) = who { Face { user: m.user.to_string(), name: m.display_name, avatar: m.avatar, size: "small" } " " } strong { "{v}" } " {l}" } } }
                 }
             }
-            label { class: "sr", r#for: "chat-text", "{label}" }
-            textarea { id: "chat-text", rows: "1", initial_value: "{field.first}", placeholder: "{label}", aria_describedby: "chat-keys",
+            label { class: "sr", r#for: field, "{label}" }
+            textarea { id: field, rows: "1", initial_value: "{typed.first}", placeholder: "{label}", aria_describedby: "{field}-keys",
                 oninput: move |e| {
-                    field.typed(e.value(), false);
+                    typed.typed(e.value(), false);
                     let now = chrono::Utc::now();
                     if !e.value().is_empty() && last_typing.peek().is_none_or(|l| (now - l).num_seconds() >= 4) {
                         last_typing.set(Some(now));
@@ -502,8 +563,8 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                     _ => {}
                 },
             }
-            Cursor {}
-            Toolbar { field: "chat-text", onemoji: move |()| emoji.set(true), onhelp: move |()| help.set(true) }
+            Cursor { field, before: cursor }
+            Toolbar { field, onemoji: move |()| emoji.set(true), onhelp: move |()| help.set(true) }
             div { class: "bar",
                 span { class: "quiet small level-note {level}", {t(&format!("level.{level}"))} ": " {t(&format!("level.{level}_short"))} }
                 if edit.is_none() {
@@ -513,9 +574,9 @@ fn Composer(c: ChannelView, reply: Option<MessageView>, edit: Option<MessageView
                 }
                 button { class: "primary", if edit.is_some() { {t("common.save")} } else { {t("write.send")} } }
             }
-            p { id: "chat-keys", class: "sr", {t("write.keys")} }
+            p { id: "{field}-keys", class: "sr", {t("write.keys")} }
         }
-        if emoji() { EmojiPicker { onclose: move |()| emoji.set(false), onpick: move |e: String| { emoji.set(false); dom::relay_write("chat-text", "insert", &e) } } }
+        if emoji() { EmojiPicker { onclose: move |()| emoji.set(false), onpick: move |e: String| { emoji.set(false); dom::relay_write(field, "insert", &e) } } }
         if help() { Help { postcard: is_open, commands: commands.read().clone().unwrap_or_default(), onclose: move |()| help.set(false) } }
     }
 }
@@ -531,6 +592,8 @@ mod tests {
     use super::*;
     #[test]
     fn suggestions_while_writing() {
+        for w in ["", "a", "anna", "anna.h", "hub"] { assert!(called("anna.huber", w), "{w}") }
+        assert!(called("Anna Müller-Lüdenscheidt", "lüd") && called("Anna Huber", "hub") && !called("Anna Huber", "nna") && !called("Anna Huber", "b"));
         assert_eq!(token("Hallo @an"), Some(('@', "an")));
         assert_eq!(token("/umf"), Some(('/', "umf")));
         assert_eq!(token("Gut :dau"), Some((':', "dau")));

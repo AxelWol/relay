@@ -20,6 +20,17 @@ pub fn look(chosen: String) -> String {
     chosen
 }
 
+/// A small version of a picture: a square `face`, or a `logo` with its own shape. `None` if it is
+/// no picture.
+pub async fn shrink(data: &[u8], what: &str) -> Option<Vec<u8>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if data.len() > 30_000_000 { return None }
+    let small = crate::dom::relay_shrink(&STANDARD.encode(data), what).await;
+    #[cfg(target_arch = "wasm32")]
+    let small = small.as_string();
+    STANDARD.decode(small?).ok().filter(|b| !b.is_empty())
+}
+
 /// What became of a file for the person.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Saved {

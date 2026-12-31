@@ -62,11 +62,11 @@ impl Store {
         r.map(|r| parse(&r)).transpose()
     }
     pub async fn team_members(&self, team: TeamId, q: &str, offset: i64, limit: i64) -> Result<Page<Member>> {
-        let rows = sqlx::query("SELECT username,display_name,m.role AS team_role,u.role, count(*) OVER () AS total FROM team_members m JOIN users u ON u.id = m.user_id
+        let rows = sqlx::query("SELECT username,display_name,m.role AS team_role,u.role,avatar, count(*) OVER () AS total FROM team_members m JOIN users u ON u.id = m.user_id
              WHERE team_id = $1 AND (username ILIKE $2 OR display_name ILIKE $2) ORDER BY username OFFSET $3 LIMIT $4").bind(team.0).bind(like(q)).bind(offset.max(0)).bind(limit).fetch_all(&self.pool).await?;
         page(&rows, |r| {
             let s: &str = r.try_get("role")?;
-            Ok(Member { user: self.addr(r.try_get("username")?)?, display_name: r.try_get("display_name")?, role: parse(r.try_get("team_role")?)?, bot: s == "bot", guest: s == "guest" })
+            Ok(Member { user: self.addr(r.try_get("username")?)?, display_name: r.try_get("display_name")?, role: parse(r.try_get("team_role")?)?, bot: s == "bot", guest: s == "guest", avatar: avatar(r)? })
         })
     }
     /// Adds, changes or removes (`role: None`) somebody. Leaving a team also means leaving its

@@ -1,8 +1,9 @@
 //! Connection to other Relay servers.
 
-use crate::{App, Shared, blobs, error::{Answer, fail}, jobs};
+use crate::{App, Change, Shared, blobs, error::{Answer, fail}, jobs};
 use axum::{Json, body::Bytes, extract::State, http::{HeaderMap, Uri}, response::Response};
-use relay_federation::{Act, AskBlob, AskUser, FedError, HEADER_NONCE, HEADER_ORIGIN, HEADER_SIGNATURE, HEADER_TIME, Signed, What};
+use futures_util::StreamExt;
+use relay_federation::{Act, AskAvatar, AskBlob, AskJoin, AskUser, FedError, HEADER_NONCE, HEADER_ORIGIN, HEADER_SIGNATURE, HEADER_TIME, Signed, What};
 use relay_proto::*;
 use relay_store::{Actor, Peer, Push, PushAnswer};
 use serde::de::DeserializeOwned;
@@ -55,6 +56,68 @@ pub async fn profile(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: By
     let name = app.store.local(&q.user).ok_or_else(|| fail(ErrorCode::NotFound, "not found"))?;
     Ok(Json(app.store.user(name).await?.info))
 }
+pub async fn profile_news(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Json<()>> {
+    let (peer, u) = from_peer::<UserInfo>(&app, &h, &uri, &body).await?;
+    if u.user.server() != peer.server {
+        return Err(fail(ErrorCode::Forbidden, "not a person of your server"));
+    }
+    app.store.set_remote_profile(&u).await?;
+    Ok(Json(()))
+}
+pub async fn discover(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Json<Vec<ChannelInfo>>> {
+    let (_, q) = from_peer::<String>(&app, &h, &uri, &body).await?;
+    Ok(Json(app.store.discover_for_peers(&q).await?))
+}
+pub async fn join(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Json<()>> {
+    let (peer, q) = from_peer::<AskJoin>(&app, &h, &uri, &body).await?;
+    if q.user.server() != peer.server {
+        return Err(fail(ErrorCode::Forbidden, "a server can only speak for its own people"));
+    }
+    app.store.join_from_peer(q.channel, &q.user).await?;
+    learn_name(&app, &q.user).await;
+    Ok(Json(()))
+}
+
+/// Asks all connected servers at the same time. A slow one does not hold up the others for long.
+pub async fn find(app: &Shared, query: &str) -> Answer<FoundElsewhere> {
+    let peers: Vec<Peer> = app.store.peers().await?.into_iter().filter(|p| p.enabled).collect();
+    let answers = futures_util::future::join_all(peers.iter().map(|p| tokio::time::timeout(Duration::from_secs(4), app.fed.discover(p, query)))).await;
+    let mut out = FoundElsewhere::default();
+    for (p, a) in peers.iter().zip(answers) {
+        match a {
+            Ok(Ok(v)) => out.channels.extend(v.into_iter().filter(|c| c.hub == p.server && c.federated)),
+            _ => out.silent.push(p.server.clone()),
+        }
+    }
+    Ok(out)
+}
+/// Joins a public channel of another server and waits for the copy.
+pub async fn join_elsewhere(app: &Shared, a: &Actor, channel: ChannelId, hub: &str) -> Answer<()> {
+    let peer = app.store.peer(hub).await?;
+    app.fed.join(&peer, &AskJoin { user: a.addr.clone(), channel }).await?;
+    let end = Instant::now() + Duration::from_secs(20);
+    while app.store.access(channel, a).await.is_err() {
+        if Instant::now() > end {
+            return Err(fail(ErrorCode::PeerUnavailable, "the other server has not sent the channel yet"));
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    Ok(())
+}
+
+pub async fn deleted(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Json<()>> {
+    let (peer, id) = from_peer::<ChannelId>(&app, &h, &uri, &body).await?;
+    app.store.delete_copy(&peer.server, id).await?;
+    Ok(Json(()))
+}
+pub async fn avatar(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Vec<u8>> {
+    let (peer, q) = from_peer::<AskAvatar>(&app, &h, &uri, &body).await?;
+    let gone = || fail(ErrorCode::NotFound, "not found");
+    if app.store.local(&q.user).is_none() || !app.store.shares_channel(&peer.server, &q.user).await? {
+        return Err(gone());
+    }
+    app.store.avatar(&q.user, &q.hash).await?.ok_or_else(gone)
+}
 pub async fn blob(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Response> {
     let (peer, q) = from_peer::<AskBlob>(&app, &h, &uri, &body).await?;
     let b = app.store.blob(q.blob).await?;
@@ -66,12 +129,12 @@ pub async fn blob(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes
 
 /// Carries out something in a channel: here, or at the server that manages it.
 pub async fn dispatch(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Answer<Value> {
-    let hub = app.store.channel(channel).await?.hub;
+    let hub = app.store.hub(channel).await?;
     if hub == app.cfg.server {
         return perform(app, a, channel, what).await;
     }
     // Same answer as for a channel that does not exist.
-    app.store.channel_for(channel, a).await?;
+    app.store.access(channel, a).await?;
     let peer = app.store.peer(&hub).await?;
     let files = match &what {
         What::Send(SendEvent::Encrypted { id, blobs, .. }) => Some((*id, blobs.clone())),
@@ -95,16 +158,21 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
             }
             value(serde_json::to_value(e))
         }
+        What::Erase => {
+            let c = app.store.delete_archived(channel, a).await?;
+            app.store.audit(&a.addr.to_string(), "channel.deleted", &channel.to_string(), json!({ "name": c.name })).await?;
+            Ok(Value::Null)
+        }
         What::Commit(c) => {
             let epoch = app.store.commit(channel, &c, a).await?;
             for m in c.members.iter().filter(|m| m.role.is_some()) {
-                learn_name(app, channel, &m.user).await;
+                learn_name(app, &m.user).await;
             }
             Ok(json!({ "epoch": epoch }))
         }
         What::Member(m) => {
             let ch = app.store.change_member(channel, &m, a).await?;
-            learn_name(app, channel, &m.user).await;
+            learn_name(app, &m.user).await;
             value(serde_json::to_value(ch))
         }
         What::Update(u) => value(serde_json::to_value(app.store.update_channel(channel, &u, a).await?)),
@@ -115,7 +183,7 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
             value(serde_json::to_value(e))
         }
         What::GroupInfo => {
-            let ch = app.store.channel_for(channel, a).await?;
+            let ch = app.store.access(channel, a).await?;
             if ch.role_of(&a.addr).is_none() {
                 return Err(fail(ErrorCode::NotFound, "not found"));
             }
@@ -125,15 +193,15 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
 }
 
 /// Asks the other server for the name and labels of a new member. Without an answer, the address
-/// is shown.
-async fn learn_name(app: &Shared, channel: ChannelId, u: &UserAddr) {
+/// is shown, and `clean` asks again later.
+pub async fn learn_name(app: &App, u: &UserAddr) {
     if u.server() == app.cfg.server {
         return;
     }
     let r = async {
         let peer = app.store.peer(u.server()).await.map_err(|e| e.to_string())?;
         let p = app.fed.profile(&peer, u).await.map_err(|e| e.to_string())?;
-        app.store.set_remote_profile(channel, &p).await.map_err(|e| e.to_string())
+        app.store.set_remote_profile(&p).await.map_err(|e| e.to_string())
     };
     if let Err(e) = r.await {
         tracing::info!(error = %e, "no profile from the other server");
@@ -166,23 +234,40 @@ pub async fn deliver(app: Shared) {
             }
         }
         // Wake up for news or for the next attempt.
-        let _ = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await;
+        let next = async { while let Ok(Change::Person(_)) = changes.recv().await {} };
+        let _ = tokio::time::timeout(Duration::from_secs(5), next).await;
         while changes.try_recv().is_ok() {}
     }
 }
 
+async fn push_one(app: &App, p: &Peer, push: Push) -> Result<(), String> {
+    let r = tokio::time::timeout(Duration::from_secs(30), app.fed.push(p, &push)).await.map_err(|_| "no answer in time".to_owned())?.map_err(|e| e.to_string())?;
+    // Never trust the other side with more than it was sent.
+    let have = r.have_seq.clamp(0, push.channel.last_seq);
+    app.store.pushed(&p.server, &push, have).await.map_err(|e| e.to_string())
+}
+
 async fn deliver_to(app: &App, p: &Peer) -> Result<usize, String> {
     let mut n = 0;
+    for u in app.store.profile_news(&p.server).await.map_err(|e| e.to_string())? {
+        app.fed.tell_profile(p, &u.info).await.map_err(|e| e.to_string())?;
+        app.store.profile_told(&p.server, &u).await.map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    for id in app.store.deleted_channels(&p.server).await.map_err(|e| e.to_string())? {
+        app.fed.tell_deleted(p, id).await.map_err(|e| e.to_string())?;
+        app.store.deletion_told(&p.server, id).await.map_err(|e| e.to_string())?;
+        n += 1;
+    }
     loop {
         let pushes = app.store.pushes(&p.server).await.map_err(|e| e.to_string())?;
         if pushes.is_empty() {
             return Ok(n);
         }
-        for push in pushes {
-            let r = tokio::time::timeout(Duration::from_secs(30), app.fed.push(p, &push)).await.map_err(|_| "no answer in time".to_owned())?.map_err(|e| e.to_string())?;
-            // Never trust the other side with more than it was sent.
-            let have = r.have_seq.clamp(0, push.channel.last_seq);
-            app.store.pushed(&p.server, &push, have).await.map_err(|e| e.to_string())?;
+        // Several channels at the same time, but each one in order.
+        let mut done = futures_util::stream::iter(pushes.into_iter().map(|push| push_one(app, p, push)).collect::<Vec<_>>()).buffer_unordered(8);
+        while let Some(r) = done.next().await {
+            r?;
             n += 1;
         }
         if n > 1000 {

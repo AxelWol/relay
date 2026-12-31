@@ -41,20 +41,26 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Know what is new | A line before the first new message, a mark at each; notices on the computer or by e-mail, per conversation |
 | Start without instruction | Name, password, one code to write down |
 | Be sure who can read this | Three levels with plain names, always visible beside the title |
-| Everything on every device | Signing in opens the whole history |
+| Everything on every device | Signing in opens the whole history; read marks and personal settings stay the same everywhere |
+| Keep order | The latest unread at the top; favourites; categories of one's own; an archive that can be searched |
+| Follow an answer | Threads beside the conversation |
+| Recognise people | A photo, a drawn face or the initials |
+| Bring somebody in | One button above each conversation, with or without what was written before |
+| Keep a copy | A conversation as a file that opens without Relay |
 | Write to people elsewhere | Same dialog, address `@kim:chat.example.org` |
 | Find things again | One search for everything |
 | Files, pictures, videos, PDF | Thumbnails and a preview window; descriptions for blind people |
 | Not be locked out | Recovery code; key file; passkeys; new password by e-mail; optional recovery by the organisation |
-| Write clearly | Buttons for bold, italic, headings and lists; emojis with a search in German and English; mentions; `/help` |
+| Write clearly | Buttons for bold, italic, headings and lists; emojis with a search in every language; mentions; `/help` |
 | Undo mistakes | Edit, delete for everybody |
+| Read it in my language | Danish, Dutch, English, French, German, Italian, Polish, Portuguese and Spanish, also for e-mails, emojis, dates and plurals. Everybody chooses their own |
 
 **Members and leaders of teams**
 
 | Need | In Relay |
 |---|---|
 | Bring people together | Teams, channels for a team, groups that open teams and channels, invitation links that add to a team or group |
-| Work with other organisations | Shared channels; guests; the details show on which servers copies are kept |
+| Work with other organisations | Shared channels, which people on connected servers can find; guests; the details show on which servers copies are kept |
 | Roles | Reader, member, administrator, per channel and team |
 | People who leave | Removing changes the keys at once |
 | Automate | Commands from plugins, webhooks, bots |
@@ -67,6 +73,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Control over federation | Each server is connected by hand, with a fingerprint; can be cut off at once |
 | Thousands of accounts | Groups, changes for many at once, lists that load page by page |
 | Accounts | Invitations, sign-up with few rights, roles, blocking, ending sessions |
+| Look like the organisation | Name, logo and one main colour on all pages, in the apps and as the sender of e-mails. Relay makes the colour lighter or darker until text is readable (WCAG 4.5:1). The signs of the levels keep their colours, because they say who can read along |
 | Work without a command line | The same in the app under *Administration* |
 | Survive a broken disk | One encrypted backup file, checked after writing; a warning if it is old |
 | Proof | Audit log in which changes become visible |
@@ -93,20 +100,34 @@ Found by comparing Relay with the lists of features of Slack, [Mattermost](https
 | Feature | Size | Encryption |
 |---|---|---|
 | **Push notifications on phones** | L | Needs the services of Apple and Google. They may learn only *something is new*; the app then fetches it itself |
-| **Threads** as a view of their own | M | None, replies already carry the reference |
+| **All threads in one view**, from every conversation: those I follow, the unread ones first, with the name of the channel, faces and the number of answers | M | None on the server. Each device builds it from what it has; which threads somebody follows is sealed with the account key |
+| **Start and find channels at the top** of the list instead of below it, and a field that filters the list by name | S | None, the device filters |
+| **Sections that fold**, such as favourites or a category, the same on all devices | S | Sealed with the account key |
+| **Number of members** beside the title, which opens the list | S | None |
+| **Faces of those who answered** below a message with answers | S | None |
+| **Buttons for links, code, quotes and crossed-out text** | S | None |
+| **Reactions as soon as the mouse is over a message**, instead of after a click on "•••". With the keyboard and on phones the button stays | S | None |
+| **A menu "More" at each message** for what is needed less often: copy the text, copy a link to the message, mark as unread from here, forward, follow the thread. With keys for all of them | M | Forwarding encrypts the text and the files again for the other conversation. A link holds only numbers and opens only for members |
 | **Drafts** that stay when changing the conversation, on all devices | S | Sealed with the account key |
-| **Favourites, muted and sorted conversations** | S | None |
 | **Pinned messages** in a channel | S | Only the reference is stored |
-| **Saved messages** and reminders | S | Sealed with the account key |
+| **Saved messages** and reminders, also in the menu of a message | S | Sealed with the account key |
 | **Do not disturb** and working hours for notifications | S | None |
 | **Status** such as *on holiday* | S | Visible to the server. No automatic presence, see [data protection](privacy/gdpr.md#employees) |
 | **Announcement channels**, in which only some write | S | Works today with the role *reader*; a setting for everybody who joins is missing |
 | **Voice messages** | M | Like files |
 
+The rows from *All threads* to *A menu "More"* come from comparing the interface with the one of Mattermost. We leave out the dot that shows who is online on purpose, see [data protection](privacy/gdpr.md#employees).
+
 ### Then: what organisations need
 
 | Feature | Size | Encryption |
 |---|---|---|
+| **A notice above all conversations**, for example before maintenance, which people can close | S | The server can read it, and says so |
+| **Links to help and support** in the menu, set by the administrators | S | None |
+| **Terms of use that everybody has to accept**, again after a change | S | None |
+| **More for plugins**: react to events such as *somebody joined*; ask with a form; buttons below a message; an entry in the menu of a message | M | Only in *Postcard* channels, like today. No code of plugins inside the apps: it could read what is encrypted |
+| **Keys for scripts** that act for one person, with few rights and an end date | S | Without access to encrypted messages |
+| **Settings from device management** (MDM) for the phone apps, such as the address of the server | S | None |
 | **Single sign-on** (OpenID Connect, SAML) | L | The provider must never be able to open messages, so the key needs a second way |
 | **Accounts and groups from a directory** (LDAP, SCIM) | M | None. Groups are ready for it |
 | **Rules for sign-in**: second factor required for all or for administrators | S | None |
@@ -122,6 +143,11 @@ Found by comparing Relay with the lists of features of Slack, [Mattermost](https
 
 | Feature | Size | Encryption |
 |---|---|---|
+| **Several accounts at the same time** in one app, for people with more than one server | M | Each account keeps its own keys and storage |
+| **Automatic answer** when away | S | A device has to be on, or the server sends a fixed text that it can read |
+| **Coloured program code and formulas** in messages | S | On the device, without outside services |
+| **List of all shortcuts**, more of them, and commands such as `/invite`, `/leave` or `/mute` everywhere | S | Handled by the app, so they work in encrypted channels too |
+| **Preview of links** | M | Asking the other website tells it who reads. Only the sender's device may fetch it, and only on request |
 | **Voice and video calls, screen sharing** | L | Keys from the group (SFrame) and a relay for media |
 | **Scheduled messages** | M | [Elsewhere the server sends them](https://mattermost.com/blog/introducing-scheduled-messages/). Here a device has to be on, or the message is encrypted for a group that may have changed |
 | **Read receipts** | S | Sensitive at work, so off by default |
@@ -134,4 +160,8 @@ Found by comparing Relay with the lists of features of Slack, [Mattermost](https
 | **Bridges** to Matrix, Slack, e-mail | L | End the encryption at the bridge. Must be visible |
 | **Translation and summaries** | M | Only with a model on the device |
 
-**Our suggestion for the next version:** drafts, favourites and mute, pinned and saved messages, do not disturb, and a required second factor. They are small and help every day. After that push notifications and single sign-on, one at a time, because both touch the encryption.
+Beside the documentation we read the source code of [Mattermost's server](https://github.com/mattermosttest/mattermost-server), [web client](https://github.com/mattermosttest/mattermost-webapp) and [phone app](https://github.com/mattermosttest/mattermost-mobile) as of summer 2020: settings, commands, the interface for plugins and the parts of the clients. We took ideas only, no code and no translations, because the licence (AGPL) does not fit ours (MIT).
+
+What we leave out: plugins that change or see every message, code of plugins inside the clients, addresses under which anybody can fetch a file, pictures from outside services, and reports about the behaviour of people.
+
+**Our suggestion for the next version:** all threads in one view, channels at the top of the list, folding sections, the menu at each message, drafts, pinned and saved messages, do not disturb, and a required second factor. They are small and help every day. After that push notifications and single sign-on, one at a time, because both touch the encryption.

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { a11y, DEV, mailCode, PASSWORD, person, settings, startChat, test, write } from './help';
+import { a11y, DEV, entry, mailCode, PASSWORD, person, settings, startChat, test, write } from './help';
 
 test.skip(!DEV, 'needs the throw-away server');
 
@@ -77,7 +77,7 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await ben.page.keyboard.press('Escape');
   await startChat(anna.page, ben.user);
   await write(anna.page, 'vor dem Verlust');
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(ben.page, /^Anna/).click();
   await expect(ben.page.locator('.body', { hasText: 'vor dem Verlust' })).toBeVisible();
   await ben.page.getByRole('button', { name: 'New channel' }).click();
   await ben.page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Notizen');
@@ -107,12 +107,12 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await expect(anna.page.getByText(/Ben started with new keys, for example/)).toBeVisible();
   await a11y(anna.page, 'new keys');
   await anna.page.getByRole('button', { name: 'Let Ben in again' }).click();
-  await page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(page, /^Anna/).click();
   await write(anna.page, 'willkommen zurück');
   await expect(page.locator('.body', { hasText: 'willkommen zurück' })).toBeVisible();
   // New members of a letter may read what was written before, so somebody who comes back may, too.
   await expect(page.locator('.body', { hasText: 'vor dem Verlust' })).toBeVisible();
-  await page.getByRole('button', { name: /^Notizen/ }).click();
+  await entry(page, /^Notizen/).click();
   await expect(page.getByRole('heading', { name: 'Notizen' })).toBeVisible();
   await expect(page.locator('.body', { hasText: 'nur für mich' })).toHaveCount(0);
 

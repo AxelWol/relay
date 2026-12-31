@@ -157,7 +157,8 @@ async fn encrypted_channels() {
     let dm = CreateChannel { kind: ChannelKind::Direct, name: String::new(), members: vec![ben.info.user.clone()], ..channel(SecurityLevel::Protected, Visibility::Private) };
     let dm = s.create_channel(&dm, &actor(&anna)).await.unwrap();
     assert_eq!(dm.members.len(), 2);
-    assert!(s.change_member(dm.id, &add(&carl, Role::Member), &actor(&anna)).await.is_err(), "nobody can be added to a direct conversation");
+    assert!(s.change_member(dm.id, &add(&carl, Role::Member), &actor(&carl)).await.is_err(), "only those who are in it can let somebody in");
+    assert_eq!(s.change_member(dm.id, &add(&carl, Role::Member), &actor(&anna)).await.unwrap().members.len(), 3);
     db.close().await;
 }
 
@@ -272,6 +273,17 @@ async fn mirrored_channels() {
     assert_eq!(b.store.my_channels(&ben.info.user).await.unwrap()[0].id, ch.id);
     assert_eq!(b.store.search(&ben.info.user, "vorher", None, 5).await.unwrap().len(), 1);
     assert!(a.store.pushes("b.test").await.unwrap().is_empty(), "nothing is sent twice");
+    // A message is no reason to load settings and members again; new settings are.
+    let version = async || b.store.states(&ben.info.user).await.unwrap()[0].version;
+    let before = version().await;
+    a.store.send(ch.id, &message("nachher"), &actor(&anna)).await.unwrap();
+    sync().await;
+    assert_eq!(b.store.search(&ben.info.user, "nachher", None, 5).await.unwrap().len(), 1);
+    assert_eq!(version().await, before);
+    a.store.update_channel(ch.id, &UpdateChannel { topic: Some("Neues".into()), ..Default::default() }, &actor(&anna)).await.unwrap();
+    sync().await;
+    assert!(version().await > before);
+    assert_eq!(b.store.my_channels(&ben.info.user).await.unwrap()[0].topic, "Neues");
     // Writing goes through the hub.
     assert!(b.store.send(ch.id, &message("x"), &actor(&ben)).await.is_err());
 

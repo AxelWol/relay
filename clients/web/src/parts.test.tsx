@@ -4,7 +4,8 @@ import { expect, test, vi } from 'vitest';
 import headers from '../security-headers.json';
 
 vi.mock('./worker?worker&url', () => ({ default: '/worker.js' }));
-const { mentions, token } = await import('./Composer');
+const { initials, tone } = await import('./Avatar');
+const { called, mentions, token } = await import('./Composer');
 const { Text } = await import('./Message');
 const { address, short } = await import('./People');
 const { deviceName, set } = await import('./relay');
@@ -22,6 +23,9 @@ test('message text is shown as text, never as markup', () => {
   expect(a.textContent).toBe('https://a.org/?q="><script>');
 });
 test('suggestions while writing', () => {
+  for (const w of ['', 'a', 'anna', 'anna.h', 'hub']) expect(called('anna.huber', w)).toBe(true);
+  expect(['lüd', 'müller'].map((w) => called('Anna Müller-Lüdenscheidt', w))).toEqual([true, true]);
+  expect(['nna', 'b'].map((w) => called('Anna Huber', w))).toEqual([false, false]);
   expect(token('Hallo @an', 9)).toEqual({ sign: '@', word: 'an', from: 6 });
   expect(token('/umf', 4)).toEqual({ sign: '/', word: 'umf', from: 0 });
   expect(token('Gut :dau', 8)).toEqual({ sign: ':', word: 'dau', from: 4 });
@@ -50,4 +54,9 @@ test('the page may not load or run anything foreign', () => {
   expect(csp).not.toMatch(/unsafe-inline|'unsafe-eval'|https?:|\*/);
   expect(csp).toContain("default-src 'none'");
   expect(readFileSync('index.html', 'utf8')).not.toMatch(/<script(?![^>]*src=)|style=/);
+});
+test('initials are the same as in the other apps', () => {
+  // Same names as in crates/relay-client/src/avatar.rs.
+  expect(['Anna Berger', 'anna', 'Dr. Jörg von Öhm', '@kim.lee:b.org', '李 小龙', '…', ''].map(initials)).toEqual(['AB', 'A', 'DÖ', 'KO', '李小', '?', '?']);
+  expect(tone('@anna:a.test')).toBe(0);
 });

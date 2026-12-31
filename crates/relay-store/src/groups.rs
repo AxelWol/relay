@@ -146,7 +146,7 @@ impl Store {
              WHERE m.channel_id = $1 AND m.member = x.member AND m.role <> x.role").bind(id).bind(&self.server).execute(&mut *c).await?.rows_affected();
         let mut added: Vec<String> = vec![];
         if level == "open" {
-            added = sqlx::query_scalar("INSERT INTO channel_members (channel_id,member,server,display_name,role,bot,guest,read_seq) SELECT $1, '@' || u.username || ':' || $2, $2, u.display_name, rank_role(v.rank), u.role = 'bot', u.role = 'guest', (SELECT last_seq FROM channels WHERE id = $1)
+            added = sqlx::query_scalar("INSERT INTO channel_members (channel_id,member,server,display_name,role,bot,guest,avatar,read_seq) SELECT $1, '@' || u.username || ':' || $2, $2, u.display_name, rank_role(v.rank), u.role = 'bot', u.role = 'guest', u.avatar, (SELECT last_seq FROM channels WHERE id = $1)
                  FROM channel_group_roles v JOIN users u ON u.id = v.user_id WHERE v.channel_id = $1 AND NOT u.erased ON CONFLICT DO NOTHING RETURNING member").bind(id).bind(&self.server).fetch_all(&mut *c).await?;
         }
         let a = Actor { addr: by.clone(), role: ServerRole::Member, device: None };

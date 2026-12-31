@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useState } from 'react';
-import { errorText, size, t, time } from './i18n';
+import { Avatar } from './Avatar';
+import { errorText, size, t, time, when } from './i18n';
 import { blobUrl, kindOf, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
 import { type Attachment, type Block, type ChannelView, INLINE, type Message, type Span } from './types';
@@ -54,9 +55,13 @@ function File({ channel, a, onOpen }: { channel: string; a: Attachment; onOpen: 
 }
 
 const QUICK = ['👍', '❤️', '😄', '🎉', '👀', '✅'];
-export interface Row { c: ChannelView; m: Message; head: boolean; fresh: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void; onMedia: (key: string) => void }
+export interface Row { c: ChannelView; m: Message; head: boolean; fresh: boolean; answer?: Message | undefined; onReply: (m: Message) => void; onEdit: (m: Message) => void; onPerson: (user: string, name: string) => void; onJump: (id: string) => void; onMedia: (key: string) => void;
+  /** Opens the thread of a message. Not given inside a thread. */
+  onThread?: (id: string) => void }
 
-export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, onReply, onEdit, onPerson, onJump, onMedia }: Row) {
+export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, onReply, onEdit, onPerson, onJump, onMedia, onThread }: Row) {
+  // The same message can be on the screen twice.
+  const pre = onThread ? 'm' : 't';
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(false);
   const [more, setMore] = useState(false);
@@ -65,16 +70,17 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
   const by = m.sender_name;
   if (m.system) {
     const s = m.system;
-    if (s.kind === 'several' && s.group) return <li id={`m-${m.id}`} className="system">{t('sys.several_group', { group: s.group, added: s.added, removed: s.removed })} <time dateTime={m.at}>{time(m.at)}</time></li>;
+    if (s.kind === 'several' && s.group) return <li id={`${pre}-${m.id}`} className="system">{t('sys.several_group', { group: s.group, added: s.added, removed: s.removed })} <time dateTime={m.at}>{time(m.at)}</time></li>;
     const vars = { by, added: 'added' in s ? s.added : 0, removed: 'removed' in s ? s.removed : 0, user: 'user' in s ? s.user : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
-    return <li id={`m-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
+    return <li id={`${pre}-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
   }
   const readable = m.state === 'ok' || m.state === 'identity_changed';
   const react = (emoji: string, remove: boolean) => { setOpen(false); void task.run(() => act(core.send(c.id, { type: 'reaction', target: m.id, emoji, remove }))); };
   const names = (users: string[]) => users.map((u) => c.info.members.find((x) => x.user === u)?.display_name ?? short(u)).join(', ');
   const status = { deleted: 'msg.deleted', no_key: 'msg.no_key', forged: 'msg.forged' }[m.state as string];
   return (
-    <li id={`m-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${fresh ? ' fresh' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
+    <li id={`${pre}-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${fresh ? ' fresh' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
+      {head && <Avatar user={m.via ? m.via : m.sender} name={m.via ?? by} avatar={m.via ? null : m.sender_avatar} />}
       {head
         ? (
           <p className="by">
@@ -87,7 +93,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
         )
         : <span className="sr">{by}, {time(m.at)}{fresh && `, ${t('chat.new_mark')}`}</span>}
       {m.state === 'identity_changed' && <p className="warning">{t('msg.identity', { name: by })} <button onClick={() => onPerson(m.sender, by)}>{t('msg.check')}</button></p>}
-      {m.reply_to && readable && (
+      {m.reply_to && readable && (answer || onThread) && (
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>
       )}
       {status ? <p className="quiet"><em>{t(status)}</em></p> : m.body && <div className="body"><Text blocks={m.blocks} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
@@ -99,6 +105,9 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
           ))}
         </ul>
       )}
+      {onThread && m.answers > 0 && (
+        <button className="link answers" onClick={() => onThread(m.id)}>{t('msg.answers', { n: m.answers, time: m.last_answer ? when(m.last_answer) : '' })}</button>
+      )}
       {readable && (
         <div className="actions">
           <button className="plain toggle" aria-expanded={open} aria-label={t('msg.actions', { name: by })} onClick={() => setOpen(!open)}>•••</button>
@@ -107,6 +116,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
               {c.can.post && QUICK.map((e) => <button key={e} aria-label={t('msg.react', { emoji: e })} onClick={() => react(e, m.reactions.some((r) => r.emoji === e && r.mine))}>{e}</button>)}
               {c.can.post && <button aria-label={t('emoji.more')} title={t('emoji.more')} onClick={() => setMore(true)}>+</button>}
               {c.can.post && <button onClick={() => { setOpen(false); onReply(m); }}>{t('msg.reply')}</button>}
+              {onThread && m.thread && <button onClick={() => { setOpen(false); onThread(m.thread ?? m.id); }}>{t('msg.thread')}</button>}
               {m.mine && c.can.post && <button onClick={() => { setOpen(false); onEdit(m); }}>{t('msg.edit')}</button>}
               {(m.mine || c.can.moderate) && <button onClick={async () => { if (await ask(t('msg.delete_ask'), t('msg.delete'))) void task.run(() => act(core.delete(c.id, m.id))); }}>{t('msg.delete')}</button>}
               {!m.mine && <button onClick={() => setReport(true)}>{t('msg.report')}</button>}

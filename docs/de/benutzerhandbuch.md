@@ -21,6 +21,10 @@ Die installierte App kann sich Server und Benutzernamen merken und, wenn Sie mö
 
 Meist bleiben Sie angemeldet und sehen diese Seite selten.
 
+## Sprache und Farben
+
+Relay spricht Dänisch, Deutsch, Englisch, Französisch, Italienisch, Niederländisch, Polnisch, Portugiesisch und Spanisch. Es beginnt in der Sprache Ihres Geräts. Eine andere wählen Sie unter den Feldern zum Anmelden oder unter *Einstellungen → Darstellung*. Dort wählen Sie auch helle oder dunkle Farben. Ihre Wahl gilt auf allen Ihren Geräten und für E-Mails von Relay.
+
 ## Schreiben
 
 * **An eine Person:** Neue Nachricht wählen, Namen eingeben, Unterhaltung beginnen. Für Menschen auf anderen Servern geben Sie die ganze Adresse ein, zum Beispiel `@kim:chat.example.org`.
@@ -29,6 +33,17 @@ Meist bleiben Sie angemeldet und sehen diese Seite selten.
 * Jede Nachricht können Sie beantworten, mit einem Zeichen versehen und, wenn sie von Ihnen ist, ändern und löschen. Löschen gilt für alle.
 
 Öffnen Sie eine Unterhaltung, zeigt eine Linie mit **Neue Nachrichten**, bis wohin Sie gelesen haben, und jede neue Nachricht ist markiert. Relay beginnt dort und nicht am Ende.
+
+### Threads
+
+Hat jemand auf eine Nachricht geantwortet, steht darunter, wie viele Antworten es gibt. Ein Klick darauf zeigt die Nachricht mit allen Antworten neben der Unterhaltung, und Sie können dort weiter antworten. Bei einer Antwort führen *•••* und *Thread zeigen* an dieselbe Stelle.
+
+### Weitere Personen
+
+Die Schaltfläche mit der Person und dem Plus über einer Unterhaltung nimmt Personen auf. In einer privaten Unterhaltung wählen Sie:
+
+* **Neue Unterhaltung mit allen beginnen:** Die Neuen sehen nichts von dem, was bisher geschrieben wurde.
+* **In diese Unterhaltung aufnehmen:** Sie können alles lesen, was vorher geschrieben wurde. Das geht mit bis zu 10 Personen.
 
 ### Format, Emojis, Erwähnungen und Befehle
 
@@ -79,11 +94,30 @@ Bilder, Videos und PDF-Dateien erscheinen klein in der Nachricht. **Ein Klick ze
 
 Große Dateien werden erst geladen, wenn Sie sie öffnen.
 
+## Ihre Liste
+
+Wie Ihre Liste geordnet ist, sehen nur Sie, und sie ist auf allen Ihren Geräten gleich.
+
+* **Neueste ungelesene:** Was neu ist, steht ganz oben. *Liste ordnen* legt fest, wie viel davon: 5, 10 oder nichts.
+* **Favoriten:** der Stern über einer Unterhaltung.
+* **Eigene Kategorien** für Personen und Kanäle: in den Details einer Unterhaltung unter *In meiner Liste*. Mit *Liste ordnen* benennen und sortieren Sie sie. Ein Favorit mit Kategorie steht an beiden Stellen.
+* **Archiv:** *In mein Archiv legen* räumt eine Unterhaltung weg, nur für Sie. Eine private Unterhaltung kommt zurück, sobald jemand schreibt. Administratoren eines Kanals können ihn auch für alle schließen.
+
+*Archiv* in der Liste zeigt, was darin liegt. Sie können es öffnen, zurückholen, sichern oder **für immer löschen**. Löschen Sie eine private Unterhaltung, verlassen Sie sie; die anderen behalten ihren Teil. Löschen Sie einen Kanal, ist er für alle und auf allen Servern weg. Das können nur seine Administratoren.
+
+**Sicherung speichern** schreibt eine Unterhaltung in eine ZIP-Datei, auf Wunsch mit allen Bildern und Dateien. Sie lässt sich in jedem Browser ohne Relay öffnen. Die Datei ist nicht verschlüsselt; bewahren Sie sie sicher auf.
+
+## Ihr Bild
+
+Ohne Bild zeigt Relay Ihre Initialen. In den Einstellungen unter *Profil* verwenden Sie ein Foto oder wählen eines der gezeichneten Gesichter. Alle, mit denen Sie schreiben, sehen es. Es ist nicht Ende-zu-Ende-verschlüsselt.
+
 ## Kanäle und Teams
 
 Beim Anlegen eines Kanals wählen Sie, wie vertraulich er ist und wer ihn findet. Als Administrator eines Kanals nehmen Sie Personen auf, entfernen sie und legen fest, wie lange Nachrichten aufbewahrt werden. Wird jemand entfernt, wechseln die Schlüssel sofort.
 
 Dürfen Personen von verbundenen Servern teilnehmen, liegen Kopien der Nachrichten auch auf deren Servern. Die Details zeigen, auf welchen.
+
+**Kanäle anderer Server:** *Kanäle finden* sucht auch auf verbundenen Servern und nennt bei jedem Treffer den Server. Zu finden ist dort ein Kanal, wenn er eine Postkarte ist, alle beitreten dürfen und Personen von verbundenen Servern mitmachen dürfen. Das Letzte können Administratoren des Kanals auch später einschalten, in den Details unter *Name und Aufbewahrung*.
 
 **Gruppen:** Nutzt Ihre Organisation Gruppen, lassen Sie in den Details eines Kanals eine ganze Gruppe hinein. Wer später in die Gruppe kommt, ist auch dabei. In verschlüsselten Kanälen bittet Relay Sie zuerst um eine Bestätigung, damit niemand unbemerkt hineinkommt.
 
@@ -100,11 +134,11 @@ Auf Telefonen und Tablets kann die App noch nicht benachrichtigen. Nutzen Sie do
 
 ## Suche
 
-Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden auf Ihrem Gerät durchsucht; das erste Mal kann deshalb etwas dauern.
+Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden auf Ihrem Gerät durchsucht; das erste Mal kann deshalb etwas dauern. *Auch im Archiv suchen* bezieht ein, was archiviert ist.
 
 ## Ein weiteres Gerät
 
-Öffnen Sie Relay dort und melden Sie sich an. Unterhaltungen und Verlauf erscheinen von selbst. In den Einstellungen melden Sie ein verlorenes Gerät ab.
+Sie können Relay auf beliebig vielen Geräten gleichzeitig nutzen: Computer mit Windows, macOS und Linux, Telefone, Tablets und Browser. Öffnen Sie es dort und melden Sie sich an. Unterhaltungen und Verlauf erscheinen von selbst, und Ihre Geräte halten sich gegenseitig auf dem Stand: was gelesen ist, Favoriten, Kategorien, Archiv, Bild, Farben, Sprache und wessen Sicherheitsnummer Sie verglichen haben. In den Einstellungen melden Sie ein verlorenes Gerät ab.
 
 ## Den Zugang nie verlieren
 

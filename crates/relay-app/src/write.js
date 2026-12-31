@@ -169,8 +169,8 @@ export function relay_write_keys() {
   addEventListener('focusin', ({ target: e }) => { if (left?.e === e && left.text === e.value) e.setSelectionRange(...left.at); });
   // The Rust client learns here what stands before the cursor, to suggest something.
   const before = (e) => {
-    const to = document.getElementById('write-before');
-    if (!field(e) || !to) return;
+    const to = field(e) && document.getElementById(`${e.id}-before`);
+    if (!to) return;
     const text = e.value.slice(0, e.selectionStart);
     if (to.value === text) return;
     to.value = text;

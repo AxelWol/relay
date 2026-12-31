@@ -162,7 +162,7 @@ export function Dialog(p: { title: string; onClose: () => void; children: ReactN
 }
 
 /** Gives the person a file made on this device. */
-export function saveText(name: string, text: string, type = 'application/json') {
+export function saveText(name: string, text: BlobPart, type = 'application/json') {
   const u = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
   a.href = u;
@@ -198,6 +198,14 @@ export function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = async () => { await navigator.clipboard.writeText(text); setDone(true); announce(t('common.copied')); setTimeout(() => setDone(false), 3000); };
   return <button type="button" onClick={() => void copy()}>{done ? t('common.copied') : t('common.copy')}</button>;
+}
+
+const ICONS = {
+  star: 'm12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z',
+  add: 'M9.5 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4ZM2.5 20c.4-3.6 3.2-5.6 7-5.6 2 0 3.7.5 5 1.5M18.5 14v7M15 17.5h7',
+};
+export function IconButton(p: { icon: keyof typeof ICONS; label: string; onClick: () => void; pressed?: boolean }) {
+  return <button type="button" className="icon-button" aria-label={p.label} title={p.label} aria-pressed={p.pressed} onClick={p.onClick}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={ICONS[p.icon]} /></svg></button>;
 }
 
 /** Postcard, letter, sealed letter: the shape differs, not only the colour. */

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { encode } from 'uqr';
-import { dateTime, language, type Lang, setLanguage, t } from './i18n';
+import { dateTime, language, type Lang, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
-import { act, core, get, loadMe, set, signedOut, useRelay } from './relay';
+import { act, core, get, loadMe, prefer, set, signedOut, useRelay } from './relay';
 import { useSecret } from './Secret';
 import type { Device, EarlierKeys, MailSettings, Notify, SecretKind } from './types';
 import { Copy, Dialog, Field, Form, Problem, saveText, Select, useAsk, useChoices, useTask } from './ui';
 import { RecoveryCode } from './Auth';
+import { AvatarSettings } from './Avatar';
 import { GroupChoice } from './Lists';
 import { applyTheme, theme, type Theme } from './theme';
 
@@ -14,10 +15,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const { snapshot, me } = useRelay();
   const [name, setName] = useState(snapshot?.me.display_name ?? '');
   const [saved, setSaved] = useState(false);
-  const [look, setLook] = useState<Theme>(theme());
   const [mail, setMail] = useState<MailSettings>();
   const [, redraw] = useState(0);
   const profile = useTask();
+  const look = useTask();
   const out = useTask();
   const ask = useAsk();
   useEffect(() => { void loadMe(); core.api('GET', '/v1/me/mail', undefined).then((v) => setMail(v as MailSettings), () => {}); }, []);
@@ -27,6 +28,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       <section>
         <h3>{t('set.profile')}</h3>
         <p className="quiet">{snapshot.me.user}</p>
+        <AvatarSettings />
         <Form task={profile} submit={t('common.save')} onSubmit={async () => { setSaved(false); await core.api('PATCH', '/v1/me', { display_name: name }); set({ snapshot: { ...snapshot, me: { ...snapshot.me, display_name: name } } }); setSaved(true); }}>
           <Field label={t('auth.display_name')} value={name} onChange={setName} required autoComplete="name" />
           <p role="status">{saved && t('common.saved')}</p>
@@ -34,8 +36,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
       </section>
       <section>
         <h3>{t('set.look')}</h3>
-        <Select label={t('set.language')} value={language()} options={[['de', 'Deutsch'], ['en', 'English']]} onChange={(l) => { setLanguage(l as Lang); set({}); redraw((n) => n + 1); }} />
-        <Select label={t('set.theme')} value={look} options={[['auto', t('set.theme_auto')], ['light', t('set.theme_light')], ['dark', t('set.theme_dark')]]} onChange={(v) => { applyTheme(v as Theme); setLook(v as Theme); }} />
+        <Select label={t('set.language')} value={language()} options={Object.entries(LANGUAGES)} onChange={(l) => void look.run(async () => { await setLanguage(l as Lang); set({}); redraw((n) => n + 1); await prefer({ kind: 'language', language: l }); })} />
+        <Select label={t('set.theme')} value={theme()} options={[['auto', t('set.theme_auto')], ['light', t('set.theme_light')], ['dark', t('set.theme_dark')]]} onChange={(v) => { applyTheme(v as Theme); void look.run(() => prefer({ kind: 'theme', theme: v })); redraw((n) => n + 1); }} />
+        <Problem text={look.error} />
       </section>
       <Notices mail={mail} />
       <MailAddress mail={mail} setMail={setMail} />

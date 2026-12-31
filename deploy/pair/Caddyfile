@@ -1,0 +1,7 @@
+import /etc/caddy/Caddyfile
+
+# For apps and browsers on the same computer. Without TLS they accept only "localhost", and the
+# port is open only there, so nobody has to trust the test certificates.
+http://localhost, http://127.0.0.1 {
+	import relay
+}

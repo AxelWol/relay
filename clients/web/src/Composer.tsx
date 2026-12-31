@@ -1,15 +1,25 @@
 import { type ChangeEvent, type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { relay_complete, relay_write } from '../../../crates/relay-app/src/write.js';
+import { Avatar } from './Avatar';
 import { errorText, t } from './i18n';
 import { act, core, post } from './relay';
 import type { ChannelView, Member, Message, Page } from './types';
 import { Field, Problem } from './ui';
 import { address, short } from './People';
-import { EmojiPicker, Help, nameOf, search, Toolbar, useCommands, useEmojis } from './Write';
+import { EmojiPicker, Help, search, Toolbar, useCommands, useEmojis } from './Write';
 
 interface Added { file: File; alt: string }
 const drafts = new Map<string, string>();
 
+/** Whether one of the names of somebody begins like this. `word` is in small letters. */
+export function called(name: string, word: string): boolean {
+  const n = name.toLowerCase();
+  for (let i = n.indexOf(word); i >= 0; i = n.indexOf(word, i + 1)) {
+    if (!/[\p{L}\p{N}]$/u.test(n.slice(0, i))) return true;
+    if (!word) return false;
+  }
+  return false;
+}
 /** The word before the cursor if it starts a mention, an emoji or a command. */
 export function token(text: string, at: number): { sign: '@' | '/' | ':'; word: string; from: number } | undefined {
   const before = text.slice(0, at);
@@ -33,8 +43,10 @@ async function named(c: ChannelView, text: string): Promise<{ user: string }[]> 
   return core.api('GET', `/v1/channels/${c.id}/members?limit=200&users=${encodeURIComponent(users.slice(0, 50).join(','))}`, undefined).then((v) => (v as Page<Member>).items, () => []);
 }
 
-export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; reply?: Message | undefined; edit?: Message | undefined; onDone: () => void; onEdit: (m: Message) => void }) {
-  const [text, setText] = useState(() => drafts.get(c.id) ?? '');
+export function Composer({ c, thread, reply, edit, onDone, onEdit }: { c: ChannelView; /** Everything written here answers this message. */ thread?: string; reply?: Message | undefined; edit?: Message | undefined; onDone: () => void; onEdit: (m: Message) => void }) {
+  const draft = thread ?? c.id;
+  const label = thread ? t('thread.write') : t('write.label', { name: c.title });
+  const [text, setText] = useState(() => drafts.get(draft) ?? '');
   const [cursor, setCursor] = useState(0);
   const [files, setFiles] = useState<Added[]>([]);
   const [problem, setProblem] = useState<string>();
@@ -44,7 +56,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
   const id = useId();
   const commands = useCommands(c.info.level === 'open');
   useEffect(() => { if (edit) setText(edit.body); if (edit || reply) box.current?.focus(); }, [edit, reply]);
-  useEffect(() => { if (!edit) drafts.set(c.id, text); }, [c.id, text, edit]);
+  useEffect(() => { if (!edit) drafts.set(draft, text); }, [draft, text, edit]);
   useEffect(() => {
     // Grow with the text. field-sizing does this in some browsers already.
     const b = box.current;
@@ -71,9 +83,9 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     const timer = setTimeout(() => core.api('GET', `/v1/channels/${c.id}/members?q=${encodeURIComponent(word)}&limit=6`, undefined).then((v) => { if (!old) setFound((v as Page<Member>).items); }, () => {}), 150);
     return () => { old = true; clearTimeout(timer); };
   }, [word, c.id]);
-  const options = !tok ? [] : tok.sign === '@'
-    ? (large ? found : c.info.members).filter((m) => short(m.user).slice(1).startsWith(tok.word) || m.display_name.toLowerCase().startsWith(tok.word)).slice(0, 6).map((m) => ({ value: short(m.user), label: m.display_name }))
-    : tok.sign === ':' ? search(emojis, tok.word).slice(0, 8).map((e) => ({ value: e[0], label: nameOf(e) }))
+  const options: { value: string; label: string; who?: Member }[] = !tok ? [] : tok.sign === '@'
+    ? (large ? found : c.info.members).filter((m) => called(short(m.user).slice(1), tok.word) || called(m.display_name, tok.word)).slice(0, 6).map((m) => ({ value: short(m.user), label: m.display_name, who: m }))
+    : tok.sign === ':' ? search(emojis, tok.word).slice(0, 8).map((e) => ({ value: e[0], label: e[1] }))
     : [{ name: 'help', help: t('write.help') }, ...commands].filter((x) => x.name.startsWith(tok.word)).slice(0, 6).map((x) => ({ value: `/${x.name}`, label: x.help }));
   const complete = (value: string) => relay_complete(id, value);
 
@@ -86,7 +98,7 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
     setFiles([]);
     box.current?.focus();
     onDone();
-    if (!edit) return post({ channel: c.id, text: body, files, mentions: mentions(body, large ? await named(c, body) : c.info.members), reply_to: reply?.id });
+    if (!edit) return post({ channel: c.id, text: body, files, mentions: mentions(body, large ? await named(c, body) : c.info.members), reply_to: reply?.id ?? thread });
     try {
       await act(core.send(c.id, { type: 'edit', target: edit.id, body }));
     } catch (e) {
@@ -128,12 +140,12 @@ export function Composer({ c, reply, edit, onDone, onEdit }: { c: ChannelView; r
       )}
       {options.length > 0 && (
         <ul className="suggest" aria-label={t('write.suggest')}>
-          {options.map((o) => <li key={o.value}><button type="button" onClick={() => complete(o.value)}><strong>{o.value}</strong> {o.label}</button></li>)}
+          {options.map((o) => <li key={o.value}><button type="button" onClick={() => complete(o.value)}>{o.who && <><Avatar user={o.who.user} name={o.who.display_name} avatar={o.who.avatar} size="small" /> </>}<strong>{o.value}</strong> {o.label}</button></li>)}
         </ul>
       )}
-      <label className="sr" htmlFor={id}>{t('write.label', { name: c.title })}</label>
+      <label className="sr" htmlFor={id}>{label}</label>
       <textarea ref={box} id={id} rows={1} value={text} onChange={change} onKeyDown={keys} onPaste={paste} onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
-        placeholder={t('write.label', { name: c.title })} aria-describedby={`${id}h`} />
+        placeholder={label} aria-describedby={`${id}h`} />
       <Toolbar field={id} onEmoji={() => setExtra('emoji')} onHelp={() => setExtra('help')} />
       <div className="bar">
         <span className={`quiet small level-note ${c.info.level}`}>{t(`level.${c.info.level}`)}: {t(`level.${c.info.level}_short`)}</span>

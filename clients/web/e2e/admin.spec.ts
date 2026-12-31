@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { a11y, administrator, DEV, person, startChat, test, unique, write } from './help';
+import { a11y, administrator, DEV, entry, person, startChat, test, unique, write } from './help';
 
 test.skip(!DEV, 'needs the throw-away server');
 
@@ -83,7 +83,7 @@ test('groups give many people access at once', async ({ browser }) => {
   await expect(ben.page.getByRole('button', { name: new RegExp(secret) })).toHaveCount(0);
   await pane.getByRole('button', { name: 'Check and add' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Check and add' }).click();
-  await ben.page.getByRole('button', { name: new RegExp(secret) }).click();
+  await entry(ben.page, new RegExp(secret)).click();
   await write(page, 'Hallo Vorstand');
   await expect(ben.page.locator('.body', { hasText: 'Hallo Vorstand' })).toBeVisible();
 
@@ -137,7 +137,7 @@ test('new members see only what is open to them', async ({ browser }) => {
   d = await admin(page, 'Channels');
   await d.getByLabel('Find in this list').fill(inner);
   await d.getByRole('button', { name: new RegExp(`^${inner}`) }).click();
-  await d.getByRole('button', { name: /^Archive/ }).click();
+  await d.getByRole('button', { name: 'Close for everybody' }).click();
   await expect(d.getByRole('button', { name: new RegExp(`^${inner}.*archived`) })).toBeVisible();
   ada.check();
   neo.check();
@@ -166,6 +166,27 @@ test('settings, teams, log and a test e-mail', async ({ browser }) => {
   const start = await (await browser.newContext()).newPage();
   await start.goto('/');
   await expect(start.getByRole('link', { name: 'Imprint' })).toHaveAttribute('href', 'https://example.org/impressum');
+
+  // The look of the organisation: at once for everybody who is signed in, and before signing in.
+  const color = (p: Page) => p.evaluate(() => { const b = document.querySelector('.primary'); return b && getComputedStyle(b).backgroundColor; });
+  await d.getByLabel('Colour of your organisation').fill('#7a1fa2');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => color(page)).toBe('rgb(122, 31, 162)');
+  await d.getByLabel('Upload a logo').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"><rect width="90" height="30" fill="#7a1fa2"/></svg>') });
+  const mark = page.locator('.side > header img.logo');
+  await expect(mark).toBeVisible();
+  await expect.poll(() => mark.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(480);
+  await expect(page).toHaveTitle(/Relay Test$/);
+  await a11y(page, 'the look of an organisation');
+  await start.reload();
+  await expect(start.locator('.brand img.logo')).toBeVisible();
+  await expect(start.locator('.brand .name')).toHaveText('Relay Test');
+  await expect.poll(() => color(start)).toBe('rgb(122, 31, 162)');
+  await d.getByRole('button', { name: 'Remove logo' }).click();
+  await d.getByLabel('Colour of your organisation').fill('');
+  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(mark).toHaveCount(0);
+  await expect.poll(() => color(page)).not.toBe('rgb(122, 31, 162)');
   await start.context().close();
 
   d = await admin(page, 'Teams');
@@ -191,7 +212,7 @@ test('what is new is marked after coming back', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
   await startChat(anna.page, ben.user);
   await write(anna.page, 'gestern');
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(ben.page, /^Anna/).click();
   await expect(ben.page.locator('.body', { hasText: 'gestern' })).toBeVisible();
   await expect(ben.page.locator('.message.fresh')).toHaveCount(1);
   await write(ben.page, 'danke');
@@ -201,7 +222,7 @@ test('what is new is marked after coming back', async ({ browser }) => {
   await expect(ben.page.getByRole('heading', { name: 'Notizen' })).toBeVisible();
   await write(anna.page, 'heute eins');
   await write(anna.page, 'heute zwei');
-  await ben.page.getByRole('button', { name: /^Anna.*2 unread messages/ }).click();
+  await entry(ben.page, /^Anna.*2 unread messages/).click();
   await expect(ben.page.getByRole('heading', { name: 'New messages' })).toBeVisible();
   await expect(ben.page.locator('.message.fresh')).toHaveText([/heute eins/, /heute zwei/]);
   await a11y(ben.page, 'new messages');
@@ -210,8 +231,8 @@ test('what is new is marked after coming back', async ({ browser }) => {
   await expect(ben.page.locator('.body', { hasText: 'gerade eben' })).toBeVisible();
   await expect(ben.page.locator('.message.fresh')).toHaveCount(2);
   // Reading does not take the mark away at once; coming back later does.
-  await ben.page.getByRole('button', { name: /^Notizen/ }).click();
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(ben.page, /^Notizen/).click();
+  await entry(ben.page, /^Anna/).click();
   await expect(ben.page.locator('.body', { hasText: 'heute zwei' })).toBeVisible();
   await expect(ben.page.getByRole('heading', { name: 'New messages' })).toHaveCount(0);
   await expect(ben.page.locator('.message.fresh')).toHaveCount(0);

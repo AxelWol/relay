@@ -187,6 +187,39 @@ async fn sync_answers_immediately() {
 }
 
 #[tokio::test]
+async fn only_people_concerned_are_woken() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben, carl) = (Me::new(&s, "anna").await, Me::new(&s, "ben").await, Me::new(&s, "carl").await);
+    let ch = anna.channel(json!({})).await;
+    let member = format!("/v1/channels/{ch}/members");
+    anna.ok(Method::PUT, &member, json!({ "user": ben.addr, "role": "member" })).await;
+    let e = anna.ok(Method::POST, &format!("/v1/channels/{ch}/events"), message("hi")).await;
+    // Notices from before must not count.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mine = |p: &Me| p.addr.clone();
+    let (a, b, c) = (mine(&anna), mine(&ben), mine(&carl));
+    let id: ChannelId = ch.parse().unwrap();
+    let inside = std::collections::HashSet::from([id]);
+    let outside = std::collections::HashSet::new();
+    let mut changes = s.app.changes.subscribe();
+    // Whom does the next notice wake: Anna and Ben, who are in the channel, or Carl, who is not?
+    let mut next = async || {
+        let n = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await.unwrap().unwrap();
+        [n.concerns(&a, &inside), n.concerns(&b, &inside), n.concerns(&c, &outside)]
+    };
+    ben.ok(Method::PUT, &format!("/v1/channels/{ch}/read"), json!({ "seq": e["seq"] })).await;
+    assert_eq!(next().await, [false, true, false], "reading concerns only one's own devices");
+    ben.ok(Method::PUT, &format!("/v1/channels/{ch}/notify"), json!({ "app": "off", "mail": null })).await;
+    assert_eq!(next().await, [false, true, false]);
+    anna.ok(Method::PATCH, &format!("/v1/channels/{ch}"), json!({ "topic": "News" })).await;
+    assert_eq!(next().await, [true, true, false], "settings concern the members");
+    anna.ok(Method::PUT, &member, json!({ "user": carl.addr, "role": "member" })).await;
+    // Before it, there are notices for lines in the channel, which Carl does not know yet.
+    while !next().await[2] {}
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn webhooks_and_plugins() {
     let s = TestServer::start("a.test").await;
     let (anna, ben) = (Me::new(&s, "anna").await, Me::new(&s, "ben").await);
@@ -280,4 +313,120 @@ async fn the_crypto_profile_cannot_change_silently() {
     cfg.profile = CryptoProfile::BsiC1;
     assert!(relay_server::App::start(cfg).await.is_err());
     s.stop().await;
+}
+
+#[tokio::test]
+async fn names_and_pictures_reach_the_other_server() {
+    let (a, b) = tokio::join!(TestServer::start("a.test"), TestServer::start("b.test"));
+    let (anna, ben, carl) = (Me::new(&a, "anna").await, Me::new(&b, "ben").await, Me::new(&b, "carl").await);
+    a.connect(&b).await;
+    let ch = anna.channel(json!({ "federated": true })).await;
+    anna.ok(Method::PUT, &format!("/v1/channels/{ch}/members"), json!({ "user": ben.addr, "role": "member" })).await;
+    let member = async |who: &Me, of: &Me| -> Value {
+        let c = who.get(&format!("/v1/channels/{ch}")).await.1;
+        c["members"].as_array().and_then(|m| m.iter().find(|m| m["user"] == json!(of.addr)).cloned()).unwrap_or_default()
+    };
+    eventually("channel arrives", async || member(&ben, &anna).await["display_name"] == "anna").await;
+
+    // The channel is managed by a.test, so Ben's server has to tell it.
+    ben.ok(Method::PATCH, "/v1/me", json!({ "display_name": "Ben B." })).await;
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend([7; 500]);
+    let image = |d: &[u8]| json!({ "kind": "image", "data": relay_proto::B64(d.to_vec()) });
+    ben.ok(Method::PUT, "/v1/me/avatar", image(&png)).await;
+    eventually("name and picture arrive", async || { let m = member(&anna, &ben).await; m["display_name"] == "Ben B." && m["avatar"].is_string() }).await;
+    // The next news from there does not bring back the old name.
+    anna.ok(Method::POST, &format!("/v1/channels/{ch}/events"), message("Hallo")).await;
+    eventually("message arrives", async || ben.bodies(&ch).await == ["Hallo"]).await;
+    assert_eq!(member(&ben, &ben).await["display_name"], "Ben B.");
+
+    let hash = member(&anna, &ben).await["avatar"].as_str().unwrap().strip_prefix("image:").unwrap().to_owned();
+    let fetch = async |who: &Me, u: &UserAddr, h: &str| who.http.get(format!("{}/v1/avatars/{u}/{h}", who.url)).bearer_auth(&who.token).send().await.unwrap();
+    let r = fetch(&anna, &ben.addr, &hash).await;
+    assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap()), (200, "image/png"));
+    assert_eq!(r.bytes().await.unwrap(), png);
+    assert_eq!(fetch(&anna, &ben.addr, &"0".repeat(64)).await.status(), 404);
+    // Carl shares nothing with a.test, so it learns nothing about him.
+    carl.ok(Method::PUT, "/v1/me/avatar", image(&png)).await;
+    assert_eq!(fetch(&anna, &carl.addr, &hash).await.status(), 404);
+    assert_eq!(Client::new().get(format!("{}/v1/avatars/{}/{hash}", b.url, ben.addr)).send().await.unwrap().status(), 401);
+
+    for bad in [image(b"<svg onload=alert(1)>"), image(&[&png[..], &[0; 200_000]].concat()), json!({ "kind": "drawn", "seed": "a\" onload=\"x" }), json!({ "kind": "drawn", "seed": "" })] {
+        assert_eq!(ben.call(Method::PUT, "/v1/me/avatar", bad).await.0, 400);
+    }
+    assert_eq!(member(&ben, &ben).await["avatar"], format!("image:{hash}"), "a refused picture leaves the old one");
+    ben.ok(Method::PUT, "/v1/me/avatar", json!({ "kind": "drawn", "seed": "k7" })).await;
+    eventually("face arrives", async || member(&anna, &ben).await["avatar"] == "drawn:k7").await;
+    // Copies that nobody shows any more disappear.
+    a.app.store.cleanup(365).await.unwrap();
+    assert!(a.app.store.avatar(&ben.addr, &hash).await.unwrap().is_none());
+    ben.ok(Method::PUT, "/v1/me/avatar", json!({ "kind": "none" })).await;
+    eventually("initials again", async || member(&anna, &ben).await["avatar"].is_null()).await;
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn deleted_channels_disappear_everywhere() {
+    let (a, b) = tokio::join!(TestServer::start("a.test"), TestServer::start("b.test"));
+    let (anna, ben) = (Me::new(&a, "anna").await, Me::new(&b, "ben").await);
+    a.connect(&b).await;
+    let ch = anna.channel(json!({ "federated": true })).await;
+    let path = format!("/v1/channels/{ch}");
+    anna.ok(Method::PUT, &format!("{path}/members"), json!({ "user": ben.addr, "role": "member" })).await;
+    anna.ok(Method::POST, &format!("{path}/events"), message("Altes Projekt")).await;
+    eventually("copy arrives", async || ben.get(&path).await.0 == 200 && ben.bodies(&ch).await == ["Altes Projekt"]).await;
+
+    assert_eq!(anna.call(Method::DELETE, &path, json!({})).await.0, 409, "only from the archive");
+    anna.ok(Method::PATCH, &path, json!({ "archived": true })).await;
+    assert_eq!(ben.call(Method::DELETE, &path, json!({})).await.0, 403, "only administrators of the channel");
+    // Ben's client waits for news and hears of it at once.
+    eventually("archived there as well", async || ben.get(&path).await.1["archived"] == true).await;
+    let since = ben.get("/v1/sync").await.1["cursor"].as_str().unwrap().to_owned();
+    let t = Instant::now();
+    let url = format!("/v1/sync?since={since}&wait=20");
+    let (news, _) = tokio::join!(ben.get(&url), anna.ok(Method::DELETE, &path, json!({})));
+    assert!(t.elapsed() < Duration::from_secs(6) && news.1["channels"].as_array().unwrap().is_empty(), "{:?}", t.elapsed());
+    for me in [&anna, &ben] { assert_eq!(me.get(&path).await.0, 404); }
+    for s in [&a, &b] {
+        let left: i64 = relay_store::sqlx::query_scalar("SELECT count(*) FROM events").fetch_one(&s.app.store.pool).await.unwrap();
+        assert_eq!(left, 0);
+    }
+    eventually("nothing left to tell", async || a.app.store.deleted_channels("b.test").await.unwrap().is_empty()).await;
+    let log = a.app.store.audit_log(None, 5).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "channel.deleted" && e.actor == anna.addr.to_string()));
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn public_channels_of_connected_servers_can_be_found_and_joined() {
+    let (a, b) = tokio::join!(TestServer::start("a.test"), TestServer::start("b.test"));
+    let (anna, ben) = (Me::new(&a, "anna").await, Me::new(&b, "ben").await);
+    a.connect(&b).await;
+    let find = async |q: &str| ben.get(&format!("/v1/channels/discover/elsewhere?q={q}")).await.1;
+    let make = async |name: &str, more: Value| { let mut v = json!({ "name": name, "visibility": "public", "level": "open" }); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); anna.channel(v).await };
+    let ch = make("AxelTest", json!({})).await;
+    make("Axel intern", json!({ "visibility": "private", "federated": true })).await;
+    anna.ok(Method::POST, &format!("/v1/channels/{ch}/events"), message("Hallo")).await;
+    assert!(find("axel").await["channels"].as_array().unwrap().is_empty(), "not shared, or private");
+    let join = format!("/v1/channels/{ch}/join");
+    assert_eq!(ben.call(Method::POST, &join, json!({ "hub": "a.test" })).await.0, 404);
+
+    // The setting can be changed later on.
+    let path = format!("/v1/channels/{ch}");
+    anna.ok(Method::PATCH, &path, json!({ "federated": true })).await;
+    let f = find("axel").await;
+    assert_eq!((f["channels"].as_array().unwrap().len(), &f["channels"][0]["name"], &f["channels"][0]["hub"]), (1, &json!("AxelTest"), &json!("a.test")));
+    assert!(!f.to_string().contains("anna"), "names of people stay on their server");
+    ben.ok(Method::POST, &join, json!({ "hub": "a.test" })).await;
+    eventually("earlier messages arrive", async || ben.bodies(&ch).await == ["Hallo"]).await;
+    ben.ok(Method::POST, &format!("{path}/events"), message("Hallo Anna")).await;
+    assert_eq!(anna.bodies(&ch).await, ["Hallo", "Hallo Anna"]);
+    ben.ok(Method::POST, &join, json!({ "hub": "a.test" })).await; // twice does no harm
+    assert_eq!(anna.call(Method::PATCH, &path, json!({ "federated": false })).await.0, 409, "a copy cannot be taken back");
+
+    b.stop().await;
+    let t = Instant::now();
+    let f = anna.get("/v1/channels/discover/elsewhere?q=x").await.1;
+    assert!(f["silent"] == json!(["b.test"]) && t.elapsed() < Duration::from_secs(6));
+    a.stop().await;
 }

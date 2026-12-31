@@ -20,6 +20,37 @@ The Rust client: `dx serve --desktop -p relay-app` from the root of the reposito
 
 To look around without setting anything up, start `cargo run -p relay-client --example demo` instead of the throw-away server. It has example people and conversations on every security level; `anna` is the administrator, `ben`, `carla` and `david` are members. It prints their password, which is also in [demo.rs](../crates/relay-client/examples/demo.rs). In the app, enter `localhost:8080` as the address. To be two people at once, start the app a second time with `RELAY_DATA` set to another folder.
 
+### Two connected servers
+
+`deploy/pair.sh` starts two servers that know each other, *Relay North* and *Relay South*, each with its own database and its own Caddy, and a mail server for tests. It needs Docker, on Windows inside WSL.
+
+| Command | |
+|---|---|
+| `deploy/pair.sh up` | Builds and starts everything. Again after changes in the code; the data stays |
+| `deploy/pair.sh fill` | 1000 accounts and 100 channels on each server, some of them shared |
+| `deploy/pair.sh load steady=45,20` | Load test: here 45 seconds with 20 messages per second. See [load.rs](../crates/relay-client/examples/load.rs) for the other steps |
+| `deploy/pair.sh admin north user list` | The command line of one server |
+| `deploy/pair.sh stop`, `start` | Stops, and starts again without building, for example after a restart of the computer |
+| `deploy/pair.sh remove` | Deletes everything |
+
+Apps connect to `localhost:18081` (north) and `localhost:18082` (south); browsers open <http://localhost:18081> and <http://localhost:18082>. E-mails appear at <http://localhost:18025>. All accounts have the same password, which is in `load.rs`, so never let others reach these servers.
+
+#### Results
+
+31 December 2026, one PC with 8 logical processors (3.3 GHz) for *everything*: both servers, both databases, both Caddys and the 2000 simulated people. On a server of its own, more is possible. Half of all cases are quicker than the first number, 95 % quicker than the second.
+
+| 2000 people connected | Send | Arrives, same server | Arrives, other server |
+|---|---|---|---|
+| 20 messages per second, channels almost empty | 0.3 s / 2.0 s | 0.3 s / 2.1 s | 0.7 s / 3.8 s |
+| 10 messages per second, channels full | 0.2 s / 3.1 s | 0.1 s / 3.6 s | 0.4 s / 9.8 s |
+| 20 messages per second, channels full | 1 to 7 s / 5 to 22 s | 1 to 8 s / 5 to 24 s | 3 to 15 s / 15 to 53 s |
+| The same, one server restarts in between | 1.2 s / 7.8 s | 1.3 s / 8.7 s | 3.0 s / 15.3 s |
+
+* In none of these runs was a confirmed message lost or received twice, and none could not be decrypted.
+* The last two rows show the limit of this PC: all processors are busy, 3 of them with the simulated people. Each of them decrypts a full page of messages when they write for the first time.
+* 200 files of 2 MB, 20 at a time: 29 MB per second. 1000 searches, 50 at a time: 21 ms / 35 ms.
+* A server takes less than 170 MB of memory with 1000 people, its database less than 300 MB.
+
 ## Test
 
 | What | Command |
@@ -50,13 +81,18 @@ iOS 27 ends apps that were built with Xcode 27 and do not use scenes. The window
 
 `.github/workflows/apps.yml` builds all of them, starts all except the one for Windows, and checks a picture of the first page. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
 
-## New emojis
+## Languages and emojis
 
-`locales/emoji.json` is made by `clients/web/scripts/emoji.mjs`; the first lines there say how.
+`locales/en.json` is the original; every other language has the same keys in the same order. Tests in both clients and in the server compare the keys and the gaps such as `{name}`.
+
+* **Plurals:** texts with a number end in `_one` and `_other`. Polish also has `_few` for 2 to 4.
+* **One more language:** add `locales/xx.json`, make the names of the emojis (below), and add a line to `LANGUAGES` in `clients/web/src/i18n.ts`, to `languages!` in `crates/relay-app/src/texts.rs` and to the list in `crates/relay-server/src/mail.rs`. Languages that are written from right to left, or have more plural forms, need more than that.
+* **Emojis:** `clients/web/scripts/emoji.mjs` makes `locales/emoji.json` and the names in `locales/emoji/`; the first lines there say how.
+* Only English and German were written by hand. The others were translated by machine and need a reader who speaks them. Corrections are very welcome.
 
 ## Rules
 
 * Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.
-* No text in code. Add each text to `locales/en.json` and `locales/de.json`; a test compares them.
+* No text in code. Add each text to all files in `locales/`; a test compares them.
 * No `unsafe`, except in `relay-android` and in one function of `relay-plugin-sdk`.
 * No request to other servers, no fonts or scripts from outside.

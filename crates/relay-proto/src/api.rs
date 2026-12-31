@@ -37,6 +37,16 @@ pub struct ServerInfo {
     /// Storage period that new channels start with.
     #[serde(default)]
     pub retention_days: Option<u32>,
+    /// The colour of the organisation, already readable.
+    #[serde(default)]
+    pub colors: Option<Colors>,
+    /// Fingerprint of the logo, see `/v1/logo/{hash}`.
+    #[serde(default)]
+    pub logo: Option<String>,
+}
+impl ServerInfo {
+    /// The organisation shows itself with its own look, so its name stands where "Relay" would.
+    pub fn title(&self) -> &str { if self.colors.is_some() || self.logo.is_some() { &self.display_name } else { "Relay" } }
 }
 
 /// What administrators can change while the server runs. `None` means: as in the environment of the
@@ -45,6 +55,8 @@ pub struct ServerInfo {
 #[serde(default, deny_unknown_fields)]
 pub struct ServerSettings {
     pub display_name: Option<String>,
+    /// Main colour, such as `#0b5c6b`.
+    pub brand_color: Option<String>,
     pub registration: Option<Registration>,
     /// Newcomers become members after this many days. `None`: an administrator decides.
     pub newcomer_days: Option<u32>,
@@ -72,6 +84,9 @@ impl ServerSettings {
         let url = |u: &Option<String>| u.as_ref().is_none_or(|u| u.len() <= 500 && (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace));
         if self.display_name.as_ref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 80) {
             return Err("the name has 1 to 80 characters");
+        }
+        if self.brand_color.as_ref().is_some_and(|c| Colors::from(c).is_none()) {
+            return Err("a colour looks like #0b5c6b");
         }
         if !within(self.newcomer_days, 1, 3650) || !within(self.retention_days, 1, 36500) {
             return Err("the number of days is out of range");
@@ -357,9 +372,25 @@ pub struct UpdateChannel {
     pub archived: Option<bool>,
     #[serde(default)]
     pub newcomers: Option<bool>,
+    /// Whether people of connected servers may take part.
+    #[serde(default)]
+    pub federated: Option<bool>,
     /// `Some(None)` keeps messages forever.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     pub retention_days: Option<Option<u32>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinChannel {
+    /// The server that manages the channel, as given when it was found.
+    pub hub: String,
+}
+/// Public channels of connected servers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FoundElsewhere {
+    pub channels: Vec<ChannelInfo>,
+    /// Servers that did not answer in time.
+    pub silent: Vec<String>,
 }
 
 mod double_option {
@@ -431,6 +462,22 @@ pub struct VaultEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SetAvatar {
+    None,
+    Drawn { seed: String },
+    Image { data: B64 },
+}
+
+/// Personal settings, sealed with the account key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedPreferences {
+    /// Grows by one with every change. Whoever stores a version must have seen the one before.
+    pub version: i64,
+    pub sealed: Option<B64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncResponse {
     /// Pass back as `since`. The server answers as soon as anything differs.
     pub cursor: String,
@@ -441,6 +488,9 @@ pub struct SyncResponse {
     pub channels: Vec<ChannelState>,
     #[serde(default)]
     pub notify: DefaultNotify,
+    /// Version of the personal settings.
+    #[serde(default)]
+    pub preferences: i64,
     pub typing: Vec<Typing>,
     /// Changes when the server was restored from a backup and may know less than its clients.
     #[serde(default)]

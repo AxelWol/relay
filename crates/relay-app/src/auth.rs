@@ -1,6 +1,6 @@
 //! Signing in, registering, recovery code.
 
-use crate::{dom, platform, secret::*, store::*, texts::{LANG, Lang, t, tv}, ui::*};
+use crate::{dom, face::Logo, platform, secret::*, store::*, texts::{LANG, Lang, t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{Client, Login, Register, Reset, Secret, client};
 use relay_proto::{CredentialKind, ServerInfo};
@@ -22,18 +22,19 @@ pub fn Auth() -> Element {
     let connect = move || {
         let at = base(&address.peek());
         task.run(async move {
-            server.set(Some(client::server_info(&at).await?));
+            let s = client::server_info(&at).await?;
+            apply_brand(&s);
+            server.set(Some(s));
             Ok(())
         });
     };
     use_hook(move || if !address.peek().is_empty() { connect() });
-    let other = if LANG() == Lang::De { Lang::En } else { Lang::De };
     let s = server();
     rsx! {
         main { class: "start",
             div { class: "brand",
-                img { src: crate::ICON, alt: "", width: "56", height: "56" }
-                p { class: "name", "Relay" }
+                Logo { server: s.clone(), base: base(&address()), size: "56" }
+                p { class: "name", {s.as_ref().map_or("Relay", |s| s.title())} }
                 p { {t("app.tagline")} }
             }
             div { class: "sheet",
@@ -56,7 +57,9 @@ pub fn Auth() -> Element {
                 }
             }
             footer {
-                button { class: "link", lang: other.code(), onclick: move |_| set_language(other), if other == Lang::De { "Deutsch" } else { "English" } }
+                select { class: "language", aria_label: t("set.language"), onchange: move |e| set_language(Lang::from(&e.value())),
+                    for l in Lang::ALL { option { key: "{l.code()}", value: l.code(), lang: l.code(), selected: l == LANG(), {l.name()} } }
+                }
                 if let Some(u) = s.as_ref().and_then(|s| s.imprint_url.clone()) { a { href: "{u}", rel: "noreferrer", {t("auth.imprint")} } }
                 if let Some(u) = s.as_ref().and_then(|s| s.privacy_url.clone()) { a { href: "{u}", rel: "noreferrer", {t("auth.privacy")} } }
             }
@@ -69,6 +72,13 @@ pub fn set_language(l: Lang) {
     apply_look();
 }
 pub fn apply_look() { dom::relay_look(LANG.peek().code(), &platform::look(platform::setting("theme").unwrap_or_else(|| "auto".into()))); }
+
+/// Colour and, in browsers, the icon of the organisation.
+pub fn apply_brand(s: &ServerInfo) {
+    let (light, dark) = s.colors.as_ref().map_or(("", ""), |c| (&c.light, &c.dark));
+    let icon = s.logo.as_ref().filter(|_| platform::WEB).map(|h| format!("/v1/logo/{h}")).unwrap_or_default();
+    dom::relay_brand(light, dark, &icon);
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way { Secret(CredentialKind), Mail }

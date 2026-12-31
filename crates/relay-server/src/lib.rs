@@ -17,16 +17,34 @@ pub mod testing;
 use relay_federation::{Client, Guard, ServerKey};
 use relay_proto::*;
 use relay_store::{Config, Store};
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::Instant};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Instant};
 use tokio::sync::{broadcast, watch};
 
 pub use routes::router;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Change {
-    pub channel: ChannelId,
-    /// Settings or members changed, so people who are not members yet may be concerned too.
-    pub access: bool,
+/// Something is different now. Says as exactly as possible for whom, because every client that
+/// wakes up asks the database.
+#[derive(Debug, Clone)]
+pub enum Change {
+    /// Something new in a channel.
+    News(ChannelId),
+    /// Settings or members of a channel changed. The people are the members from now on: some of
+    /// them may not know the channel yet.
+    Access(ChannelId, Arc<HashSet<UserAddr>>),
+    /// Something that only this person sees, on all their devices.
+    Person(UserAddr),
+    All,
+}
+impl Change {
+    /// `channels` are those the person was in when they last looked.
+    pub fn concerns(&self, person: &UserAddr, channels: &HashSet<ChannelId>) -> bool {
+        match self {
+            Self::News(c) => channels.contains(c),
+            Self::Access(c, now) => channels.contains(c) || now.contains(person),
+            Self::Person(p) => p == person,
+            Self::All => true,
+        }
+    }
 }
 
 pub struct App {
@@ -68,9 +86,9 @@ impl App {
         Ok(app)
     }
 
-    pub async fn info(&self) -> error::Answer<ServerInfo> {
+    pub fn info(&self) -> ServerInfo {
         let e = self.effective();
-        Ok(ServerInfo {
+        ServerInfo {
             server: self.cfg.server.clone(),
             display_name: e.display_name.unwrap_or_default(),
             protocol: PROTOCOL_VERSION,
@@ -83,10 +101,12 @@ impl App {
             teams_by_admins: e.teams_by_admins == Some(true),
             channels_by_admins: e.channels_by_admins == Some(true),
             retention_days: e.retention_days,
+            colors: e.brand_color.as_deref().and_then(Colors::from),
+            logo: self.store.logo().map(|l| l.hash.clone()),
             max_upload_bytes: self.max_upload(),
             imprint_url: e.imprint_url,
             privacy_url: e.privacy_url,
-            org_recovery: self.store.setting("org_recovery").await?,
-        })
+            org_recovery: self.store.org_recovery(),
+        }
     }
 }

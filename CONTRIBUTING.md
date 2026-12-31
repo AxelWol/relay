@@ -61,7 +61,7 @@ npm run e2e && RELAY_CLIENT=rust npm run e2e
 
 * Cryptography only in `relay-crypto`, rights only in `relay-proto::policy`. `unsafe` only in `relay-android` and in one function of `relay-plugin-sdk`.
 * A change visible in one client belongs into the other too, with the same labels. The browser tests are shared.
-* Each text goes into `locales/en.json` **and** `locales/de.json`, in short and plain words. If you do not speak one of the languages, write a draft and say so.
+* Each text goes into **every** language file in `locales/`, in short and plain words. If you do not speak one of the languages, write a draft and say so. Do you speak Danish, Dutch, French, Italian, Polish, Portuguese or Spanish? Please read our texts; they were translated by machine.
 * No requests to other servers, and no fonts, scripts or statistics from outside.
 * New dependencies need a reason, and a licence that is compatible with MIT.
 * Match the style around you. Comments say why, not what. The Rust code is not formatted with `rustfmt`; please do not reformat files.

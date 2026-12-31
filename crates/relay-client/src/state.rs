@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, Result, prefs::{Change, Synced}};
 use chrono::{DateTime, Utc};
 use relay_crypto::{Key, group::Device, identity::Account, suite::Suite, vault};
 use relay_proto::*;
@@ -24,6 +24,8 @@ pub(crate) struct Saved {
     pub notified: Notified,
     #[serde(default)]
     pub restored: Option<String>,
+    #[serde(default)]
+    pub prefs: Synced,
 }
 
 /// What this device has already told its owner about.
@@ -93,8 +95,8 @@ pub(crate) struct Chan {
     pub invited: BTreeSet<UserAddr>,
     pub sending: Vec<(EventId, Content)>,
     pub notify: ChannelNotify,
-    /// People who write here but are not in the shortened list of a large channel. `None`: asked
-    /// for, but not a member any more.
+    /// People who wrote here but are not in the list: it is shortened in large channels, and some
+    /// have left. `None`: asked for, but unknown.
     pub people: BTreeMap<UserAddr, Option<Member>>,
 }
 
@@ -118,6 +120,7 @@ pub(crate) struct State {
     pub notified: Notified,
     /// Which backup the server was last restored from, if any. The outer `None`: not known yet.
     pub restored: Option<Option<String>>,
+    pub prefs: Synced,
 }
 
 impl State {
@@ -125,7 +128,7 @@ impl State {
         let sealed_identity = account.sealed_identity();
         let mut pins = BTreeMap::new();
         pins.insert(account.user.clone(), Pin::new(account.identity.public.clone().into(), true));
-        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: Notified::default(), restored: None }
+        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: Notified::default(), restored: None, prefs: Synced::default() }
     }
     pub fn export(&self) -> Result<Vec<u8>> {
         let s = Saved {
@@ -133,7 +136,7 @@ impl State {
             account_key: self.account.key.as_bytes().as_slice().into(), identity_key: self.account.identity.public.clone().into(), sealed_identity: self.sealed_identity.clone(),
             device: self.device.export()?.as_slice().into(),
             keys: self.keys.iter().flat_map(|(c, m)| m.iter().map(|(e, k)| (*c, *e, k.as_bytes().as_slice().into()))).collect(),
-            crypto_seq: self.crypto_seq.clone(), pins: self.pins.clone(), notified: self.notified.clone(), restored: self.restored.clone().flatten(),
+            crypto_seq: self.crypto_seq.clone(), pins: self.pins.clone(), notified: self.notified.clone(), restored: self.restored.clone().flatten(), prefs: self.prefs.clone(),
         };
         serde_json::to_vec(&s).map_err(|e| Error::Storage(e.to_string()))
     }
@@ -145,7 +148,7 @@ impl State {
         for (c, e, k) in s.keys {
             keys.entry(c).or_default().insert(e, Key::from_slice(&k.0)?);
         }
-        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored) })
+        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored), prefs: s.prefs })
     }
 
     pub fn me(&self) -> &UserAddr {
@@ -170,6 +173,10 @@ impl State {
         self.chans.clear();
         self.crypto_seq.clear();
         self.notified = Notified::default();
+        // The same for settings: this device brings back what it knows.
+        if self.prefs.version.take().is_some() {
+            self.prefs.waiting = vec![Change::Everything { prefs: Box::new(self.prefs.now.clone()) }];
+        }
         // Where the server does not say, its archive has what is still valid.
         let last: HashMap<ChannelId, u64> = channels.iter().filter_map(|c| Some((c.id, c.restored_epoch?))).collect();
         self.keys.retain(|c, k| last.get(c).is_some_and(|last| { k.retain(|e, _| e <= last); true }));

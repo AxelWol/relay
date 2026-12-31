@@ -5,6 +5,7 @@ use relay_crypto::{Key, attachment, group::Change, message};
 use relay_proto::{policy::{Action, allowed}, *};
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const PAGE: i64 = 100;
 /// A device that missed more than this joins anew instead of replaying everything.
@@ -22,7 +23,7 @@ impl Client {
         if ch.info.is_some() && ch.version == s.version && newest >= s.last_seq && !ch.waiting {
             return Ok(());
         }
-        self.catch_up(st, id).await?;
+        self.load_news(st, id).await?;
         if let Some(ch) = st.chans.get_mut(&id) {
             ch.version = s.version;
         }
@@ -36,12 +37,21 @@ impl Client {
         if ch.info.as_ref().is_some_and(|i| i.level != info.level || i.hub != info.hub) {
             return Err(Error::Invalid("level_changed", "the server tried to change the security level of a channel"));
         }
-        ch.info = Some(info.clone());
+        // Who leaves keeps the name and the picture next to what they wrote.
+        for m in ch.info.replace(info.clone()).into_iter().flat_map(|old| old.members) {
+            if info.role_of(&m.user).is_none() { ch.people.insert(m.user.clone(), Some(m)); }
+        }
         Ok(info)
     }
 
-    /// Loads new events, follows changes of the encryption group and repairs what it can.
-    async fn catch_up(&self, st: &mut State, id: ChannelId) -> Result<()> {
+    pub(crate) async fn catch_up(&self, st: &mut State, id: ChannelId) -> Result<()> {
+        self.load_news(st, id).await?;
+        self.save(st).await
+    }
+    /// Loads new events, follows changes of the encryption group and repairs what it can. The
+    /// caller saves: with many channels, the state has several megabytes, too much to write it
+    /// for each of them. Whatever must not get lost is saved before it is sent.
+    async fn load_news(&self, st: &mut State, id: ChannelId) -> Result<()> {
         let info = self.info(st, id).await?;
         let e2ee = info.level.is_e2ee();
         let ch = st.chans.entry(id).or_default();
@@ -135,7 +145,7 @@ impl Client {
         if e2ee && st.device.epoch(id).is_some() {
             self.tidy(st, id).await?;
         }
-        self.save(st).await
+        Ok(())
     }
 
     /// Fetches the names of people who write in a large channel, whose list is shortened.
@@ -228,8 +238,15 @@ impl Client {
     async fn set_up(&self, st: &mut State, id: ChannelId) -> Result<()> {
         let c = st.device.create_group(id)?;
         self.save(st).await?;
-        self.post_commit(id, &Self::post(&c, None, None, vec![])).await?;
-        st.learn_current(id)
+        match self.post_commit(id, &Self::post(&c, None, None, vec![])).await {
+            Ok(()) => st.learn_current(id),
+            // Another device of the same person was faster.
+            Err(e) if e.is(ErrorCode::StaleEpoch) => {
+                st.device.forget(id)?;
+                self.join_alone(st, id).await
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Joins with the help of another device of the same person that is already in the group.
@@ -313,6 +330,10 @@ impl Client {
             return Ok(());
         }
         let Ok(group) = st.device.members(id) else { return Ok(()) };
+        // A device of ours that this one does not know may just as well be new as removed.
+        if !st.my_devices.is_empty() && group.iter().any(|c| &c.user == st.me() && !st.my_devices.contains(&c.device)) {
+            self.know_devices(st).await?;
+        }
         let members: Vec<UserAddr> = info.members.iter().map(|m| m.user.clone()).collect();
         let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
         let mut add = vec![];
@@ -344,7 +365,24 @@ impl Client {
         let st = &mut *self.st.lock().await;
         self.older(st, id, PAGE).await.map(|_| ())
     }
-    async fn older(&self, st: &mut State, id: ChannelId, limit: i64) -> Result<bool> {
+    /// Loads as much as needed to show everything that belongs to a message and its answers.
+    pub async fn load_thread(&self, id: ChannelId, message: EventId) -> Result<()> {
+        loop {
+            // Others get a turn between the pages.
+            let st = &mut *self.st.lock().await;
+            let Some(ch) = st.chans.get(&id) else { return Ok(()) };
+            let by_id: HashMap<EventId, Option<EventId>> = ch.items.values().map(|i| (i.event.id, match &i.content { Some(Content::Text { reply_to, .. }) => *reply_to, _ => None })).collect();
+            let mut at = message;
+            // Not longer than there are messages: a circle must not keep us here.
+            for _ in 0..by_id.len() {
+                match by_id.get(&at) { Some(Some(up)) => at = *up, _ => break }
+            }
+            if by_id.contains_key(&at) || !self.older(st, id, PAGE).await? {
+                return Ok(());
+            }
+        }
+    }
+    pub(crate) async fn older(&self, st: &mut State, id: ChannelId, limit: i64) -> Result<bool> {
         let from = st.chans.get(&id).map_or(1, |c| c.from);
         if from <= 1 {
             return Ok(false);
@@ -373,21 +411,23 @@ impl Client {
     }
 
     /// Searches everywhere: the server searches open channels, this device the encrypted ones.
-    pub async fn search(&self, q: &str) -> Result<Vec<SearchResult>> {
+    /// Conversations in the archive only count with `archive`.
+    pub async fn search(&self, q: &str, archive: bool) -> Result<Vec<SearchResult>> {
         let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
             return Ok(vec![]);
         }
         let hits: Vec<SearchHit> = self.http.get(&format!("/v1/search?q={}", escape(q))).await?;
         let st = &mut *self.st.lock().await;
+        let away: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| channel(st, **id, c).is_some_and(|c| c.archived)).map(|(id, _)| *id).collect();
         let mut out: Vec<SearchResult> = vec![];
-        for h in hits {
+        for h in hits.into_iter().filter(|h| archive || !away.contains(&h.event.channel)) {
             let info = st.chans.get(&h.event.channel);
             if let Some(Content::Text { body, .. }) = st_content(&h.event) {
-                out.push(SearchResult { channel: h.event.channel, channel_title: h.channel_name, id: h.event.id, at: h.event.at, sender_name: name(info, &h.event.sender), body });
+                out.push(SearchResult { channel: h.event.channel, channel_title: h.channel_name, archived: away.contains(&h.event.channel), id: h.event.id, at: h.event.at, sender_name: name(info, &h.event.sender), body });
             }
         }
-        let secret: Vec<ChannelId> = st.chans.iter().filter(|(_, c)| c.info.as_ref().is_some_and(|i| i.level.is_e2ee())).map(|(id, _)| *id).collect();
+        let secret: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| (archive || !away.contains(id)) && c.info.as_ref().is_some_and(|i| i.level.is_e2ee())).map(|(id, _)| *id).collect();
         for id in secret {
             while self.older(st, id, 500).await? {}
             let (Some(ch), me) = (st.chans.get(&id), st.me()) else { continue };
@@ -395,7 +435,7 @@ impl Client {
             for m in timeline(st, ch).messages {
                 let text = format!("{} {}", m.body, m.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
                 if m.system.is_none() && words.iter().all(|w| text.contains(w.as_str())) {
-                    out.push(SearchResult { channel: id, channel_title: channel_title.clone(), id: m.id, at: m.at, sender_name: m.sender_name, body: m.body });
+                    out.push(SearchResult { channel: id, channel_title: channel_title.clone(), archived: away.contains(&id), id: m.id, at: m.at, sender_name: m.sender_name, body: m.body });
                 }
             }
         }
@@ -478,7 +518,7 @@ impl Client {
         Ok(Attachment { blob, server, name: name.into(), mime: mime.into(), size, key: key.map(|k| k.as_bytes().as_slice().into()), alt: alt.filter(|a| !a.trim().is_empty()) })
     }
     pub async fn download(&self, id: ChannelId, a: &Attachment) -> Result<Vec<u8>> {
-        let b = self.http.bytes(&format!("/v1/files/{}?channel={id}&server={}", a.blob, escape(&a.server))).await?;
+        let b = self.http.bytes(&format!("/v1/files/{}?channel={id}&server={}", a.blob, escape(&a.server)), a.size as usize).await?;
         Ok(match &a.key {
             Some(k) => attachment::open_file(&Key::from_slice(&k.0)?, &b)?,
             None => b,
@@ -526,6 +566,13 @@ impl Client {
 
     pub async fn add_member(&self, id: ChannelId, user: &UserAddr, role: Role) -> Result<()> {
         self.add_members(id, std::slice::from_ref(user), role).await
+    }
+    /// Joins a public channel, here or on a connected server, and waits until it can be read.
+    pub async fn join(&self, id: ChannelId, hub: &str) -> Result<()> {
+        self.http.call::<_, Value>(Method::POST, &format!("/v1/channels/{id}/join"), &JoinChannel { hub: hub.into() }).await?;
+        let st = &mut *self.st.lock().await;
+        self.info(st, id).await?;
+        self.catch_up(st, id).await
     }
     /// Adds people. In encrypted channels, many at once cost no more than one.
     pub async fn add_members(&self, id: ChannelId, users: &[UserAddr], role: Role) -> Result<()> {
@@ -600,6 +647,18 @@ impl Client {
             return self.save(st).await;
         }
         self.catch_up(st, id).await
+    }
+    /// Deletes an archived channel with all messages and files, for everybody and for good. Of a
+    /// private conversation, only the own part goes: the others keep theirs.
+    pub async fn delete_channel(&self, id: ChannelId) -> Result<()> {
+        let direct = self.st.lock().await.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.kind == ChannelKind::Direct);
+        let me = self.me().await;
+        if direct { return self.remove_member(id, &me).await; }
+        self.http.call::<_, Value>(Method::DELETE, &format!("/v1/channels/{id}"), &Value::Null).await?;
+        let st = &mut *self.st.lock().await;
+        st.chans.remove(&id);
+        st.device.forget(id)?;
+        self.save(st).await
     }
     pub async fn set_role(&self, id: ChannelId, user: &UserAddr, role: Role) -> Result<()> {
         self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &MemberChange { user: user.clone(), role: Some(role) }).await?;

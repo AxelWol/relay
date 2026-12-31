@@ -176,21 +176,41 @@ async fn follow(c: Arc<Client>) {
 /// Reads the newest state of the client and changes only what is different.
 pub async fn refresh() {
     let Ok(c) = client() else { return };
-    let s = c.snapshot().await;
-    let current = CURRENT.peek().filter(|id| s.channels.iter().any(|c| c.id == *id));
-    let t = match current { Some(id) => Some(c.timeline(id).await), None => None };
-    // Somebody may have opened another conversation or signed out in the meantime.
-    if client().is_err() { return }
+    let (s, current, t) = loop {
+        let asked = *CURRENT.peek();
+        let s = c.snapshot().await;
+        let current = asked.filter(|id| s.channels.iter().any(|c| c.id == *id));
+        let t = match current { Some(id) => Some(c.timeline(id).await), None => None };
+        if client().is_err() { return } // signed out meanwhile
+        // What was opened meanwhile may be too new for this snapshot. That does not mean it is gone.
+        if *CURRENT.peek() == asked { break (s, current, t) }
+    };
+    look_of(&s.prefs);
+    if SNAPSHOT.peek().as_ref().is_none_or(|o| (&o.server.colors, &o.server.logo) != (&s.server.colors, &s.server.logo)) { crate::auth::apply_brand(&s.server); }
     if SNAPSHOT.peek().as_ref() != Some(&s) { *SNAPSHOT.write() = Some(s); }
-    if *CURRENT.peek() == current || current.is_none() {
-        let before = MARK.peek().as_ref().map(|m| m.channel);
-        if before != current {
-            let mark = SNAPSHOT.peek().iter().flat_map(|s| &s.channels).find(|c| Some(c.id) == current).map(|c| Mark::new(c.id, c.read_seq));
-            *MARK.write() = mark;
-        }
-        if *CURRENT.peek() != current { *CURRENT.write() = current; }
-        if *TIMELINE.peek() != t { *TIMELINE.write() = t; }
+    let before = MARK.peek().as_ref().map(|m| m.channel);
+    if before != current {
+        let mark = SNAPSHOT.peek().iter().flat_map(|s| &s.channels).find(|c| Some(c.id) == current).map(|c| Mark::new(c.id, c.read_seq));
+        *MARK.write() = mark;
     }
+    if *CURRENT.peek() != current { *CURRENT.write() = current; }
+    if *TIMELINE.peek() != t { *TIMELINE.write() = t; }
+}
+/// Colours and language chosen on another device.
+fn look_of(p: &relay_client::prefs::Prefs) {
+    let mut new = false;
+    if let Some(x) = p.theme.as_deref().filter(|x| ["auto", "light", "dark"].contains(x)) && platform::setting("theme").unwrap_or_else(|| "auto".into()) != x {
+        platform::set_setting("theme", x);
+        new = true;
+    }
+    if let Some(l) = p.language.as_deref().and_then(texts::Lang::known) && *texts::LANG.peek() != l { crate::auth::set_language(l); }
+    if new { crate::auth::apply_look(); }
+}
+/// Changes a personal setting, which all devices of this person share.
+pub async fn prefer(c: relay_client::prefs::Change) -> Result<()> {
+    let r = client()?.change_prefs(c).await;
+    refresh().await;
+    r
 }
 /// Notices of the operating system: where there is something new and how much, never the text.
 async fn notices() {

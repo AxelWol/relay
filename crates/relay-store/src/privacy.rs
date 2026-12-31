@@ -30,7 +30,8 @@ impl Store {
         };
         Ok(json!({
             "format": "relay-export-1",
-            "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL) FROM users WHERE id = $1", false).await?,
+            "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL,'preferences',encode(preferences,'base64'),'avatar',avatar) FROM users WHERE id = $1", false).await?,
+            "profile_picture": sqlx::query_scalar::<_, String>("SELECT encode(data,'base64') FROM avatars WHERE member = $1").bind(&addr).fetch_optional(&self.pool).await?,
             "sign_in_methods": list("SELECT jsonb_build_object('kind',kind,'created_at',created_at) FROM credentials WHERE user_id = $1", false).await?,
             "email": self.mail_settings(u.id).await?,
             "groups": list("SELECT jsonb_build_object('group',g.name) FROM group_members m JOIN groups g ON g.id = m.group_id WHERE user_id = $1", false).await?,
@@ -81,7 +82,9 @@ impl Store {
         for c in ch {
             bump(&mut tx, ChannelId(c)).await?;
         }
-        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, totp_secret = NULL, email = NULL, email_since = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM avatars WHERE member = $1").bind(&addr).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM profile_news WHERE user_id = $1").bind(u.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, preferences = NULL, avatar = NULL, totp_secret = NULL, email = NULL, email_since = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -96,6 +99,7 @@ impl Store {
         let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
         sqlx::query("DELETE FROM email_codes WHERE expires_at < now()").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
+        Self::drop_old_avatars(&mut tx, &self.server).await?;
         sqlx::query("SET LOCAL relay.audit_retention = 'on'").execute(&mut *tx).await?;
         let audit_entries = sqlx::query("DELETE FROM audit WHERE at < now() - make_interval(days => $1)").bind(audit_days).execute(&mut *tx).await?.rows_affected();
         tx.commit().await?;

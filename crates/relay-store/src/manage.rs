@@ -26,7 +26,7 @@ impl Store {
     pub async fn accounts(&self, f: &Filter) -> Result<Page<AccountInfo>> {
         let sql = format!("SELECT u.*, (SELECT max(last_seen) FROM devices d WHERE d.user_id = u.id) AS seen,
                  ARRAY(SELECT name FROM group_members m JOIN groups g ON g.id = m.group_id WHERE m.user_id = u.id ORDER BY lower(name)) AS groups
-             FROM (SELECT u.id,username,display_name,role,deactivated,created_at,totp_secret IS NOT NULL AS totp, count(*) OVER () AS total FROM users u WHERE {FOUND} ORDER BY username OFFSET $5 LIMIT $6) u ORDER BY username");
+             FROM (SELECT u.id,username,display_name,role,deactivated,avatar,created_at,totp_secret IS NOT NULL AS totp, count(*) OVER () AS total FROM users u WHERE {FOUND} ORDER BY username OFFSET $5 LIMIT $6) u ORDER BY username");
         let rows = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), f).bind(f.offset.max(0)).bind(f.limit.unwrap_or(50).clamp(1, 500)).fetch_all(&self.pool).await?;
         page(&rows, |r| Ok(AccountInfo { info: self.user_row(r)?.info, created_at: r.try_get("created_at")?, last_seen: r.try_get("seen")?, totp: r.try_get("totp")?, groups: r.try_get("groups")? }))
     }
@@ -149,20 +149,15 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
-    /// Deletes a channel with all messages and files. This cannot be undone.
+    /// Deletes a channel with all messages and files, here and on connected servers. This cannot be
+    /// undone.
     pub async fn delete_channel(&self, id: ChannelId) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let r = sqlx::query("SELECT kind, hub FROM channels WHERE id = $1 FOR UPDATE").bind(id.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         if r.try_get::<&str, _>("kind")? != "channel" || r.try_get::<&str, _>("hub")? != self.server {
             return Err(StoreError::Forbidden("only channels of this server can be managed"));
         }
-        let others: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel_id = $1 AND server <> $2)").bind(id.0).bind(&self.server).fetch_one(&mut *tx).await?;
-        if others {
-            return Err(StoreError::Conflict("people from other servers are in this channel, and their servers keep a copy; remove them first".into()));
-        }
-        sqlx::query("DELETE FROM vault WHERE channel_id = $1").bind(id.0).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM channels WHERE id = $1").bind(id.0).execute(&mut *tx).await?;
-        sqlx::query("SELECT pg_notify($1, $2)").bind(NOTIFY).bind(format!("*{id}")).execute(&mut *tx).await?;
+        erase_channel(&mut tx, id).await?;
         tx.commit().await?;
         Ok(())
     }

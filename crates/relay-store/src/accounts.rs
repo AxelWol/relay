@@ -37,6 +37,10 @@ pub enum LoginOutcome {
 pub fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
+pub(crate) fn avatar(r: &PgRow) -> Result<Option<Avatar>> {
+    Ok(r.try_get::<Option<&str>, _>("avatar")?.and_then(|a| a.parse().ok()))
+}
+
 pub fn new_token() -> String {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     URL_SAFE_NO_PAD.encode(random(32))
@@ -58,6 +62,7 @@ impl Store {
                 display_name: r.try_get("display_name")?,
                 role: parse(r.try_get("role")?)?,
                 deactivated: r.try_get("deactivated")?,
+                avatar: avatar(r)?,
             },
         })
     }
@@ -117,18 +122,18 @@ impl Store {
             self.join_default_groups(&mut tx, &[id]).await?;
         }
         tx.commit().await?;
-        Ok(User { id, info: UserInfo { user: addr, display_name: name, role, deactivated: false } })
+        Ok(User { id, info: UserInfo { user: addr, display_name: name, role, deactivated: false, avatar: None } })
     }
 
     pub async fn user(&self, username: &str) -> Result<User> {
-        let r = sqlx::query("SELECT id,username,display_name,role,deactivated FROM users WHERE username = $1 AND NOT erased")
+        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar FROM users WHERE username = $1 AND NOT erased")
             .bind(username).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         self.user_row(&r)
     }
 
     pub async fn users(&self, query: &str, limit: i64) -> Result<Vec<User>> {
         let like = format!("%{}%", query.replace(['\\', '%', '_'], ""));
-        sqlx::query("SELECT id,username,display_name,role,deactivated FROM users WHERE NOT erased AND (username ILIKE $1 OR display_name ILIKE $1) ORDER BY username LIMIT $2")
+        sqlx::query("SELECT id,username,display_name,role,deactivated,avatar FROM users WHERE NOT erased AND (username ILIKE $1 OR display_name ILIKE $1) ORDER BY username LIMIT $2")
             .bind(like).bind(limit).fetch_all(&self.pool).await?.iter().map(|r| self.user_row(r)).collect()
     }
 
@@ -292,7 +297,7 @@ impl Store {
     pub async fn session(&self, token: &str) -> Result<Session> {
         let h = token_hash(token);
         // Sliding expiry, written at most once an hour.
-        let r = sqlx::query("SELECT u.id,username,display_name,role,deactivated,s.device_id, s.last_used < now() - interval '1 hour' AS stale
+        let r = sqlx::query("SELECT u.id,username,display_name,role,deactivated,avatar,s.device_id, s.last_used < now() - interval '1 hour' AS stale
              FROM sessions s JOIN users u ON u.id = s.user_id WHERE token_hash = $1 AND expires_at > now() AND NOT deactivated AND NOT erased")
             .bind(&h).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         let device: Option<Uuid> = r.try_get("device_id")?;
@@ -381,18 +386,6 @@ impl Store {
         Ok(ClaimedKeys { user: self.addr(username)?, identity_key, devices })
     }
 
-    pub async fn set_display_name(&self, user: &User, name: &str) -> Result<()> {
-        let name = clean_name(name).ok_or_else(|| StoreError::invalid("the name is empty or too long"))?;
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE users SET display_name = $2 WHERE id = $1").bind(user.id).bind(&name).execute(&mut *tx).await?;
-        let ch: Vec<Uuid> = sqlx::query_scalar("UPDATE channel_members SET display_name = $2 WHERE member = $1 RETURNING channel_id").bind(user.info.user.to_string()).bind(&name).fetch_all(&mut *tx).await?;
-        for c in ch {
-            bump(&mut tx, ChannelId(c)).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
     pub async fn put_vault(&self, user: Uuid, entries: &[VaultEntry]) -> Result<()> {
         if entries.len() > 1000 || entries.iter().any(|e| e.sealed.0.len() > 256) {
             return Err(StoreError::invalid("invalid key archive"));
@@ -403,6 +396,23 @@ impl Store {
             sqlx::query("INSERT INTO vault (user_id,channel_id,epoch,sealed) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING")
                 .bind(user).bind(e.channel.0).bind(e.epoch as i64).bind(&e.sealed.0).execute(&mut *tx).await?;
         }
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn preferences(&self, user: Uuid) -> Result<SealedPreferences> {
+        let r = sqlx::query("SELECT preferences, preferences_version FROM users WHERE id = $1").bind(user).fetch_one(&self.pool).await?;
+        Ok(SealedPreferences { version: r.try_get("preferences_version")?, sealed: r.try_get::<Option<Vec<u8>>, _>("preferences")?.map(Into::into) })
+    }
+    /// Stores the next version. Of two devices that change the same version, the second has to
+    /// fetch the change of the first.
+    pub async fn set_preferences(&self, u: &User, p: &SealedPreferences) -> Result<()> {
+        let Some(sealed) = p.sealed.as_ref().filter(|s| s.0.len() <= 512 * 1024) else { return Err(StoreError::invalid("missing or too many settings")) };
+        let mut tx = self.pool.begin().await?;
+        let n = sqlx::query("UPDATE users SET preferences = $2, preferences_version = $3 WHERE id = $1 AND preferences_version = $3 - 1").bind(u.id).bind(&sealed.0).bind(p.version).execute(&mut *tx).await?.rows_affected();
+        if n == 0 {
+            return Err(StoreError::Conflict("another device changed the settings".into()));
+        }
+        notify_person(&mut tx, &u.info.user).await?;
         tx.commit().await?;
         Ok(())
     }

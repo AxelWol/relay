@@ -1,14 +1,15 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { day, t } from './i18n';
 import { look, type Mark } from './mark';
-import { act, core, discard, open, openAt, post, useRelay } from './relay';
+import { act, core, discard, open, openAt, post, prefer, useRelay } from './relay';
 import type { Message } from './types';
-import { announce, LevelIcon, Problem, useTask } from './ui';
+import { announce, IconButton, LevelIcon, Problem, useTask } from './ui';
 import { Composer } from './Composer';
 import { Details } from './Details';
 import { gather, Viewer } from './Media';
 import { MessageRow } from './Message';
-import { PersonDialog } from './People';
+import { AddPeople, PersonDialog } from './People';
+import { Thread } from './Thread';
 
 const GROUP = 5 * 60_000;
 
@@ -16,6 +17,8 @@ export function Conversation() {
   const { snapshot, current, timeline, pending } = useRelay();
   const c = snapshot?.channels.find((x) => x.id === current);
   const [details, setDetails] = useState(false);
+  const [thread, setThread] = useState<string>();
+  const [adding, setAdding] = useState(false);
   const [reply, setReply] = useState<Message>();
   const [edit, setEdit] = useState<Message>();
   const [person, setPerson] = useState<{ user: string; name: string }>();
@@ -44,7 +47,7 @@ export function Conversation() {
     if (!id) placed.current = undefined;
     if (!l || !timeline || placed.current === id) return;
     placed.current = id;
-    const top = (news.current?.offsetTop ?? Infinity) - l.offsetTop - 8;
+    const top = (news.current?.offsetTop ?? Infinity) - 8;
     if (top < l.scrollHeight - l.clientHeight - 60) { l.scrollTop = top; setAtEnd(false); }
   }, [timeline, id]);
   const lastSeq = last?.seq;
@@ -54,7 +57,7 @@ export function Conversation() {
     document.addEventListener('visibilitychange', away);
     return () => document.removeEventListener('visibilitychange', away);
   }, [id, lastSeq]);
-  useEffect(() => { setShown(undefined); setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
+  useEffect(() => { setShown(undefined); setThread(undefined); setAdding(false); setReply(undefined); setEdit(undefined); known.current = undefined; setAtEnd(true); if (id) heading.current?.focus({ preventScroll: true }); }, [id]);
   // Stay at the newest message, unless the person scrolled up to read.
   useLayoutEffect(() => { const l = list.current; if (l && atEnd) l.scrollTop = l.scrollHeight; }, [timeline, pending, atEnd, id]);
   useEffect(() => {
@@ -78,6 +81,7 @@ export function Conversation() {
   const media = useMemo(() => gather(timeline?.messages ?? []), [timeline]);
   const done = useCallback(() => { setReply(undefined); setEdit(undefined); }, []);
   const onReply = useCallback((m: Message) => { setEdit(undefined); setReply(m); }, []);
+  const onThread = useCallback((m: string) => { setDetails(false); setThread(m); }, []);
   const onEdit = useCallback((m: Message) => { setReply(undefined); setEdit(m); }, []);
 
   if (!c) return <main id="main" className="chat none" tabIndex={-1}><h1>{t('chat.pick')}</h1></main>;
@@ -89,6 +93,7 @@ export function Conversation() {
     await act(core.load_older(c.id));
     requestAnimationFrame(() => { if (l) l.scrollTop = l.scrollHeight - before; });
   });
+  const star = !!snapshot?.prefs.favourites.includes(c.id);
   const byId = new Map(messages.map((m) => [m.id, m]));
   return (
     <>
@@ -99,7 +104,9 @@ export function Conversation() {
             <h1 ref={heading} tabIndex={-1}>{c.title}</h1>
             {c.info.topic && <p className="quiet small">{c.info.topic}</p>}
           </div>
-          <button className="lvl" aria-expanded={details} onClick={() => setDetails(!details)}>
+          {!c.info.archived && <IconButton icon="star" pressed={star} label={t(star ? 'place.favourite_on' : 'place.favourite_off', { name: c.title })} onClick={() => void access.run(() => prefer({ kind: 'favourite', channel: c.id, on: !star }))} />}
+          {c.can.add && <IconButton icon="add" label={t('add.title')} onClick={() => setAdding(true)} />}
+          <button className="lvl" aria-expanded={details} onClick={() => { setThread(undefined); setDetails(!details); }}>
             <LevelIcon level={c.info.level} /><span>{t(`level.${c.info.level}`)}</span><span className="sr">, {t('chat.details')}</span>
           </button>
         </header>
@@ -116,7 +123,7 @@ export function Conversation() {
                 <Fragment key={m.id}>
                   {newDay && <li className="day"><h2>{day(m.at)}</h2></li>}
                   {m.id === firstNew && <li ref={news} className="new-mark"><h2>{t('chat.new')}</h2></li>}
-                  <MessageRow c={c} m={m} head={head || m.id === firstNew} fresh={isNew(m)} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} onMedia={onMedia} />
+                  <MessageRow c={c} m={m} head={head || m.id === firstNew} fresh={isNew(m)} answer={m.reply_to ? byId.get(m.reply_to) : undefined} onReply={onReply} onEdit={onEdit} onPerson={onPerson} onJump={jump} onMedia={onMedia} onThread={onThread} />
                 </Fragment>
               );
             })}
@@ -144,6 +151,8 @@ export function Conversation() {
         <Composer key={c.id} c={c} reply={reply} edit={edit} onDone={done} onEdit={onEdit} />
       </main>
       {details && <Details key={c.id} c={c} onClose={() => { setDetails(false); heading.current?.focus(); }} onPerson={onPerson} />}
+      {thread && <Thread key={thread} c={c} id={thread} onClose={() => { setThread(undefined); heading.current?.focus(); }} onPerson={onPerson} onMedia={onMedia} />}
+      {adding && <AddPeople c={c} onClose={() => setAdding(false)} />}
       {shown && media.some((x) => x.key === shown.key) && <Viewer channel={c.id} items={media} start={shown} onClose={() => setShown(undefined)} />}
       {person && <PersonDialog {...person} onClose={() => setPerson(undefined)} />}
     </>

@@ -1,5 +1,6 @@
 //! What user interfaces show. Plain data without keys.
 
+use crate::prefs::Prefs;
 use crate::state::{Chan, Item, Pin, Problem, State};
 use chrono::{DateTime, Utc};
 use relay_proto::{policy::{self, Action}, *};
@@ -12,6 +13,9 @@ pub struct Snapshot {
     pub server: ServerInfo,
     pub channels: Vec<ChannelView>,
     pub notify: DefaultNotify,
+    pub prefs: Prefs,
+    /// Conversations with unread messages for the top of the list, latest first.
+    pub newest: Vec<ChannelId>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChannelView {
@@ -23,6 +27,8 @@ pub struct ChannelView {
     pub mentions: usize,
     /// Something was posted that is not loaded yet, or not counted.
     pub has_news: bool,
+    /// When the newest unread message was written.
+    pub news_at: Option<DateTime<Utc>>,
     /// Everything after this position is new to the reader. Remember it when somebody opens the
     /// conversation: reading moves it on.
     pub read_seq: i64,
@@ -35,6 +41,8 @@ pub struct ChannelView {
     /// Addresses in the encryption group. Everybody else on the member list cannot read yet.
     pub can_read: Vec<UserAddr>,
     pub can: Can,
+    /// Belongs in the archive: closed for everybody, or put away by this person.
+    pub archived: bool,
     /// Servers other than our own that receive this channel.
     pub other_servers: Vec<String>,
 }
@@ -61,6 +69,7 @@ pub struct MessageView {
     pub at: DateTime<Utc>,
     pub sender: UserAddr,
     pub sender_name: String,
+    pub sender_avatar: Option<Avatar>,
     /// Name of the plugin or webhook that wrote this.
     pub via: Option<String>,
     pub bot: bool,
@@ -70,6 +79,12 @@ pub struct MessageView {
     pub blocks: Vec<crate::format::Block>,
     pub edited: bool,
     pub reply_to: Option<EventId>,
+    /// First message of the thread this one belongs to, if there are answers. All messages with the
+    /// same value, and that message itself, are the thread.
+    pub thread: Option<EventId>,
+    /// At the first message of a thread: how many answers there are, also to answers.
+    pub answers: usize,
+    pub last_answer: Option<DateTime<Utc>>,
     pub mentions_me: bool,
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
@@ -115,6 +130,7 @@ pub struct Notice {
 pub struct SearchResult {
     pub channel: ChannelId,
     pub channel_title: String,
+    pub archived: bool,
     pub id: EventId,
     pub at: DateTime<Utc>,
     pub sender_name: String,
@@ -141,6 +157,18 @@ pub(crate) fn title(info: &ChannelInfo, me: &UserAddr) -> String {
     }
     let v: Vec<_> = info.members.iter().filter(|m| &m.user != me).map(|m| m.display_name.as_str()).collect();
     if v.is_empty() { me.to_string() } else { v.join(", ") }
+}
+
+/// Like [`title`]. If everybody else has left, those who wrote give the conversation its name.
+fn full_title(st: &State, ch: &Chan, info: &ChannelInfo) -> String {
+    let me = st.me();
+    if info.kind == ChannelKind::Channel || info.members.iter().any(|m| &m.user != me) { return title(info, me); }
+    let mut v: Vec<String> = vec![];
+    for i in ch.items.values().filter(|i| &i.event.sender != me) {
+        let n = name(Some(ch), &i.event.sender);
+        if !v.contains(&n) { v.push(n) }
+    }
+    if v.is_empty() { title(info, me) } else { v.join(", ") }
 }
 
 /// What somebody has not read yet. Changes of the channel and own messages do not count.
@@ -170,6 +198,8 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     let info = ch.info.clone()?;
     let me = st.me();
     let news = news(st, ch);
+    let mentions = news.iter().filter(|m| m.mentions_me).count();
+    let calls = mentions > 0 || (info.kind == ChannelKind::Direct && !news.is_empty());
     let mut other: Vec<_> = info.members.iter().map(|m| m.user.server().to_owned()).filter(|s| *s != st.server.server).collect();
     other.sort();
     other.dedup();
@@ -177,8 +207,9 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember) };
     Some(ChannelView {
         can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
-        id, title: title(&info, me), my_role: info.role_of(me), unread: news.len(), mentions: news.iter().filter(|m| m.mentions_me).count(),
-        has_news: !news.is_empty(), waiting: ch.waiting, other_servers: other,
+        id, title: full_title(st, ch, &info), my_role: info.role_of(me), unread: news.len(), mentions,
+        archived: info.archived || (st.prefs.now.archived.contains(&id) && !calls),
+        has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, other_servers: other,
         typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(ch), &t.user)).collect(),
         can_read: if info.level.is_e2ee() { st.device.people(id).unwrap_or_default() } else { info.members.iter().map(|m| m.user.clone()).collect() },
         info,
@@ -194,10 +225,10 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
     let mut reactions: HashMap<EventId, BTreeMap<String, Vec<UserAddr>>> = HashMap::new();
     let mut edits: Vec<(EventId, UserAddr, String)> = vec![];
     let blank = |i: &Item| MessageView {
-        id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender),
+        id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender), sender_avatar: member(ch, &i.event.sender).and_then(|m| m.avatar.clone()),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
         bot: member(ch, &i.event.sender).is_some_and(|m| m.bot), mine: &i.event.sender == me,
-        body: String::new(), blocks: vec![], edited: false, reply_to: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
+        body: String::new(), blocks: vec![], edited: false, reply_to: None, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
     };
     for i in ch.items.values() {
         let mut m = blank(i);
@@ -271,15 +302,37 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         if let Content::Text { body, reply_to, attachments, .. } = c {
             seq += 1;
             out.push(MessageView {
-                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), via: None, bot: false, mine: true, body: body.clone(), blocks: vec![], edited: false,
-                reply_to: *reply_to, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, system: None,
+                id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), sender_avatar: st.user.avatar.clone(), via: None, bot: false, mine: true, body: body.clone(), blocks: vec![], edited: false,
+                reply_to: *reply_to, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, system: None,
             });
         }
     }
+    threads(&mut out);
     for m in &mut out {
         m.blocks = crate::format::blocks(&m.body);
     }
     Timeline { messages: out, has_older: ch.from > 1 }
+}
+
+/// Finds out which messages belong together, however deep people answered each other.
+fn threads(all: &mut [MessageView]) {
+    let mut root: HashMap<EventId, usize> = HashMap::new();
+    for i in 0..all.len() {
+        let r = all[i].reply_to.and_then(|p| root.get(&p).copied()).unwrap_or(i);
+        root.insert(all[i].id, r);
+        if r != i {
+            let (at, first) = (all[i].at, all[r].id);
+            if all[i].state != MessageState::Deleted {
+                all[r].answers += 1;
+                all[r].last_answer = Some(at);
+            }
+            all[r].thread = Some(first);
+            all[i].thread = Some(first);
+        } else if all[i].reply_to.is_some() {
+            // The question is further back than what is loaded.
+            all[i].thread = Some(all[i].id);
+        }
+    }
 }
 
 pub(crate) fn person(st: &State, u: &UserAddr) -> PersonView {

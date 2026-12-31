@@ -51,11 +51,23 @@ pub enum What {
     Update(UpdateChannel),
     Delete(EventId),
     GroupInfo,
+    /// Deletes the whole channel.
+    Erase,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskUser {
     pub user: UserAddr,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AskJoin {
+    pub user: UserAddr,
+    pub channel: ChannelId,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AskAvatar {
+    pub user: UserAddr,
+    pub hash: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskBlob {
@@ -183,6 +195,23 @@ impl Client {
     pub async fn profile(&self, p: &Peer, user: &UserAddr) -> Result<UserInfo, FedError> {
         let u: UserInfo = self.ask(p, "/fed/v1/profile", &AskUser { user: user.clone() }).await?;
         if &u.user == user { Ok(u) } else { Err(FedError::Signature) }
+    }
+    /// Tells the server that manages channels of one of our people about their new name or picture.
+    pub async fn tell_profile(&self, p: &Peer, u: &UserInfo) -> Result<(), FedError> {
+        self.ask(p, "/fed/v1/profile-news", u).await
+    }
+    pub async fn tell_deleted(&self, p: &Peer, channel: ChannelId) -> Result<(), FedError> {
+        self.ask(p, "/fed/v1/deleted", &channel).await
+    }
+    /// Public channels of another server. It only learns what was searched for, not by whom.
+    pub async fn discover(&self, p: &Peer, query: &str) -> Result<Vec<ChannelInfo>, FedError> {
+        self.ask(p, "/fed/v1/discover", &query).await
+    }
+    pub async fn join(&self, p: &Peer, q: &AskJoin) -> Result<(), FedError> {
+        self.ask(p, "/fed/v1/join", q).await
+    }
+    pub async fn avatar(&self, p: &Peer, q: &AskAvatar) -> Result<Vec<u8>, FedError> {
+        limited(self.post(p, "/fed/v1/avatar", serde_json::to_vec(q).unwrap_or_default()).await?).await.map_err(|e| FedError::Unavailable(p.server.clone(), e))
     }
     pub async fn blob(&self, p: &Peer, q: &AskBlob) -> Result<reqwest::Response, FedError> {
         self.post(p, "/fed/v1/blob", serde_json::to_vec(q).unwrap_or_default()).await

@@ -1,12 +1,14 @@
 // What administrators of the server do. Nothing here gives access to messages. All lists are
 // searched and paged by the server, so they also work with many thousand accounts.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { shrinkLogo } from './Avatar';
 import { dateTime, language, size, t } from './i18n';
 import { GroupChoice, GroupPicker, More, usePages } from './Lists';
 import { PersonPicker, short } from './People';
 import { core, useRelay } from './relay';
 import { Invite } from './Settings';
 import { TeamMembers } from './Sidebar';
+import { logo } from './theme';
 import type { Account, AuditEntry, ChannelRow, GroupInfo, Overview, ServerRole, Settings, TeamRow } from './types';
 import { Check, Choice, Dialog, Field, Form, Problem, Select, useAsk, useTask } from './ui';
 
@@ -92,7 +94,7 @@ function SettingsArea() {
   const { settings: s, effective: e } = now;
   const v = <K extends keyof Settings>(k: K) => s[k] ?? e[k];
   const put = (c: Partial<Settings>) => { setSaved(false); setNow({ ...now, settings: { ...s, ...c } }); };
-  const text = (k: 'display_name' | 'imprint_url' | 'privacy_url') => (x: string) => put({ [k]: x || null });
+  const text = (k: 'display_name' | 'brand_color' | 'imprint_url' | 'privacy_url') => (x: string) => put({ [k]: x || null });
   const number = (k: 'newcomer_days' | 'retention_days' | 'max_upload_mb' | 'session_days') => (x: string) => put({ [k]: x ? Number(x) : null });
   const yes = (k: 'teams_by_admins' | 'channels_by_admins' | 'email_notices' | 'email_reset') => (x: boolean) => put({ [k]: x });
   const save = async () => {
@@ -106,6 +108,12 @@ function SettingsArea() {
         <Field label={t('admin.s_name')} value={String(s.display_name ?? e.display_name ?? '')} onChange={text('display_name')} required />
         <Field label={t('admin.s_imprint')} type="url" value={v('imprint_url') ?? ''} onChange={text('imprint_url')} optional />
         <Field label={t('admin.s_privacy')} type="url" value={v('privacy_url') ?? ''} onChange={text('privacy_url')} optional />
+      </fieldset>
+      <fieldset>
+        <legend>{t('admin.s_look')}</legend>
+        <Field label={t('admin.s_color')} hint={t('admin.s_color_hint')} value={s.brand_color ?? ''} onChange={text('brand_color')} pattern="#[0-9a-fA-F]{6}" optional />
+        <input className="color" type="color" aria-label={t('admin.s_color_pick')} value={/^#[0-9a-f]{6}$/i.test(s.brand_color ?? '') ? s.brand_color ?? '' : '#0b5c6b'} onChange={(x) => put({ brand_color: x.target.value })} />
+        <LogoField />
       </fieldset>
       <fieldset>
         <legend>{t('admin.s_joining')}</legend>
@@ -136,6 +144,34 @@ function SettingsArea() {
       </fieldset>
       <p role="status">{saved && t('common.saved')}</p>
     </Form>
+  );
+}
+
+/** Saved at once, like a profile picture. */
+function LogoField() {
+  const { snapshot } = useRelay();
+  const [done, setDone] = useState(false);
+  const task = useTask();
+  if (!snapshot) return null;
+  const save = (f?: File) => void task.run(async () => {
+    setDone(false);
+    const data = f && btoa([...await shrinkLogo(f)].map((b) => String.fromCodePoint(b)).join(''));
+    await core.api('PUT', '/v1/admin/logo', { data: data ?? null });
+    setDone(true);
+  });
+  return (
+    <div className="field">
+      <p className="hint">{t('admin.s_logo_hint')}</p>
+      <div className="with-face">
+        {snapshot.server.logo && <img className="logo" src={logo(snapshot.server)} alt="" />}
+        <div className="buttons">
+          <label className="button">{t('admin.s_logo_upload')}<input className="sr" type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) save(f); }} /></label>
+          {snapshot.server.logo && <button type="button" onClick={() => save()}>{t('admin.s_logo_remove')}</button>}
+        </div>
+      </div>
+      <p role="status">{done && t('common.saved')}</p>
+      <Problem text={task.error} />
+    </div>
   );
 }
 

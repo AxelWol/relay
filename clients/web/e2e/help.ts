@@ -111,3 +111,25 @@ export async function video(page: Page): Promise<Buffer> {
   }), 'base64');
 }
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
+/** A conversation in the list. New ones are there twice: at the top and at their usual place. */
+export const entry = (page: Page, name: string | RegExp) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('button', { name }).last();
+/** The same account on one more device. */
+export async function device(browser: Browser, user: string) {
+  const context = await browser.newContext();
+  windows.push(context);
+  const page = await context.newPage();
+  const check = strict(page);
+  await page.goto(START);
+  await page.getByLabel('User name').fill(user);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+  return { page, check };
+}
+export async function newChannel(page: Page, name: string, level: 'Postcard' | 'Letter' = 'Letter') {
+  await page.getByRole('button', { name: 'New channel' }).click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill(name);
+  await page.getByRole('radio', { name: new RegExp(`^${level}`) }).check();
+  await page.getByRole('button', { name: 'Create channel' }).click();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+}

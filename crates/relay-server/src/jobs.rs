@@ -1,7 +1,6 @@
-use crate::{Change, Shared};
-use relay_proto::ChannelId;
+use crate::{App, Change, Shared};
 use relay_store::{NOTIFY, StoreError, sqlx::postgres::PgListener};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Starts everything that runs in the background.
 pub async fn spawn(app: &Shared) -> Result<(), StoreError> {
@@ -11,26 +10,33 @@ pub async fn spawn(app: &Shared) -> Result<(), StoreError> {
     let a = app.clone();
     until_stop(app, async move {
         loop {
-            match listener.recv().await {
-                Ok(n) if n.payload() == "plugins" => {
+            match listener.try_recv().await {
+                // The connection was lost and is back. What happened meanwhile is unknown.
+                Ok(None) => {
+                    tracing::warn!("connection for change notices was lost");
+                    if let Err(e) = a.store.reload_settings().await {
+                        tracing::error!(error = %e, "settings not reloaded");
+                    }
+                    if let Err(e) = a.plugins.reload(&a.store).await {
+                        tracing::error!(error = %e, "plugins not reloaded");
+                    }
+                    let _ = a.changes.send(Change::All);
+                }
+                Ok(Some(n)) if n.payload() == "plugins" => {
                     if let Err(e) = a.plugins.reload(&a.store).await {
                         tracing::error!(error = %e, "plugins not reloaded");
                     }
                 }
-                Ok(n) if n.payload() == "settings" => {
+                Ok(Some(n)) if n.payload() == "settings" => {
                     if let Err(e) = a.store.reload_settings().await {
                         tracing::error!(error = %e, "settings not reloaded");
                     }
-                    let _ = a.changes.send(Change { channel: ChannelId(uuid::Uuid::nil()), access: true });
+                    let _ = a.changes.send(Change::All);
                 }
-                Ok(n) if n.payload() == "people" => { let _ = a.changes.send(Change { channel: ChannelId(uuid::Uuid::nil()), access: true }); }
-                Ok(n) => {
-                    let (access, id) = n.payload().strip_prefix('*').map_or((false, n.payload()), |id| (true, id));
-                    if let Ok(channel) = id.parse() {
-                        // Nobody listening is fine.
-                        let _ = a.changes.send(Change { channel, access });
-                    }
-                }
+                Ok(Some(n)) => if let Some(c) = change(&a, n.payload()).await {
+                    // Nobody listening is fine.
+                    let _ = a.changes.send(c);
+                },
                 // The listener reconnects by itself on the next call.
                 Err(e) => {
                     tracing::warn!(error = %e, "lost the connection for change notices");
@@ -57,6 +63,19 @@ pub async fn spawn(app: &Shared) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// What a notice from the database means.
+async fn change(app: &App, notice: &str) -> Option<Change> {
+    if notice == "people" {
+        return Some(Change::All);
+    }
+    if notice.starts_with('@') {
+        return notice.parse().ok().map(Change::Person);
+    }
+    let Some(id) = notice.strip_prefix('*') else { return notice.parse().ok().map(Change::News) };
+    let channel = id.parse().ok()?;
+    Some(app.store.local_members(channel).await.map_or(Change::All, |m| Change::Access(channel, Arc::new(m.into_iter().collect()))))
+}
+
 /// Runs a job until the server stops, so that it gives back its database connection.
 fn until_stop(app: &Shared, job: impl Future<Output = ()> + Send + 'static) {
     let mut stopping = app.stopping.subscribe();
@@ -75,6 +94,10 @@ pub async fn clean(app: &Shared) {
     match app.store.cleanup(app.cfg.audit_days).await {
         Ok(c) => tracing::debug!(?c, "cleanup"),
         Err(e) => tracing::error!(error = %e, "cleanup failed"),
+    }
+    match app.store.nameless().await {
+        Ok(v) => for u in v { crate::federation::learn_name(app, &u).await },
+        Err(e) => tracing::error!(error = %e, "missing names not found"),
     }
     match app.store.blob_trash().await {
         Ok(ids) => for id in ids {

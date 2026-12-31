@@ -26,6 +26,7 @@ macro_rules! id {
 id!(
     /// A channel or direct conversation. Unique across all servers.
     ChannelId,
+    CategoryId,
     TeamId,
     /// People who are given access together.
     GroupId,

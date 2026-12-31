@@ -1,11 +1,11 @@
 //! Key files, forgotten passwords, new starts, notices, groups and long lists with real clients.
 
-use relay_client::{client::*, view::*, *};
+use relay_client::{client::*, prefs::Change, view::*, *};
 use relay_proto::*;
 use relay_server::testing::{Mailbox, TestServer};
 use relay_store::sqlx;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 const PW: &str = "korrekt pferd batterie";
 const NEW: &str = "neues langes passwort 7";
@@ -282,5 +282,74 @@ async fn devices_get_along_with_a_restored_server() {
     assert_eq!(texts(&carl, ch).await.len(), 3);
     let phone = login(&s, "ben", pw()).await.unwrap();
     assert_eq!(texts(&phone, ch).await.len(), 3);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn settings_follow_to_every_device() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben) = (new(&s, "anna").await, new(&s, "ben").await);
+    let ch = anna.create_channel(direct(&ben.me().await)).await.unwrap();
+    let plans = anna.create_channel(channel("Geheime Pläne", SecurityLevel::Confidential)).await.unwrap();
+    // The same account on five devices at the same time.
+    let mut devices = vec![anna];
+    for _ in 0..4 { devices.push(login(&s, "anna", pw()).await.unwrap()); }
+    let all = async || { for d in &devices { sync(d).await; } };
+    all().await;
+    let prefs = async |i: usize| devices[i].snapshot().await.prefs;
+
+    // All change something at the same moment, each from the same old state.
+    let id = CategoryId::new();
+    let (r0, r1, r2, r3, r4) = tokio::join!(
+        devices[0].change_prefs(Change::Favourite { channel: ch, on: true }),
+        devices[1].change_prefs(Change::Category { id, name: "  Vertrauliche   Sachen ".into() }),
+        devices[2].change_prefs(Change::Theme { theme: "dark".into() }),
+        devices[3].change_prefs(Change::Language { language: "de".into() }),
+        devices[4].change_prefs(Change::Newest { count: 10 }),
+    );
+    for r in [r0, r1, r2, r3, r4] { r.unwrap(); }
+    all().await;
+    let p = prefs(0).await;
+    assert_eq!((p.favourites.as_slice(), p.theme.as_deref(), p.language.as_deref(), p.newest), ([ch].as_slice(), Some("dark"), Some("de"), Some(10)));
+    assert_eq!(p.categories[0].name, "Vertrauliche Sachen");
+    for i in 1..5 { assert_eq!(prefs(i).await, p); }
+    assert!(devices[0].change_prefs(Change::Category { id, name: " ".into() }).await.is_err());
+
+    // The others hear of it at once, not at the end of a long wait.
+    sync(&devices[1]).await;
+    let t = std::time::Instant::now();
+    let (_, r) = tokio::join!(devices[1].poll(25), async { tokio::time::sleep(Duration::from_millis(300)).await; devices[0].change_prefs(Change::Sort { channel: plans, category: Some(id) }).await });
+    r.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    assert_eq!(prefs(1).await.category_of(plans), Some(id));
+
+    // A comparison by phone counts everywhere, also on a device that comes later.
+    let ben = ben.me().await;
+    devices[0].person(&ben).await.unwrap();
+    devices[0].mark_verified(&ben, true).await.unwrap();
+    all().await;
+    let late = login(&s, "anna", pw()).await.unwrap();
+    for d in devices.iter().chain([&late]) { assert!(d.person(&ben).await.unwrap().verified); }
+    late.mark_verified(&ben, false).await.unwrap();
+    all().await;
+    for d in &devices { assert!(!d.person(&ben).await.unwrap().verified); }
+    assert_eq!(late.snapshot().await.prefs.favourites, [ch]);
+
+    // The server cannot read any of it.
+    let stored: Vec<u8> = relay_store::sqlx::query_scalar("SELECT preferences FROM users WHERE username = 'anna'").fetch_one(&s.app.store.pool).await.unwrap();
+    let stored = String::from_utf8_lossy(&stored).into_owned();
+    for x in ["Vertrauliche", "dark", &ch.to_string()] { assert!(!stored.contains(x)); }
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn settings_changed_without_a_connection_arrive_later() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let ch = anna.create_channel(channel("Plan", SecurityLevel::Protected)).await.unwrap();
+    let phone = login(&s, "anna", pw()).await.unwrap();
+    s.pause().await;
+    phone.change_prefs(Change::Favourite { channel: ch, on: true }).await.unwrap();
+    assert_eq!(phone.snapshot().await.prefs.favourites, [ch], "at once on this device");
     s.stop().await;
 }

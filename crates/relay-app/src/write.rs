@@ -4,21 +4,27 @@
 use crate::{dom, texts::{LANG, Lang, t, tn}, ui::*};
 use dioxus::prelude::*;
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
-/// The emoji, its name in English and German, and more words to search for in both.
-#[derive(Clone, PartialEq, Deserialize)]
-pub struct Emoji(pub String, String, String, String, String);
+/// The emoji, its name in the language of the person, and more words to search for.
+#[derive(Clone, PartialEq)]
+pub struct Emoji(pub &'static str, String, String);
 impl Emoji {
-    fn name_in(&self, l: Lang) -> &str { if l == Lang::De { &self.2 } else { &self.1 } }
-    pub fn name(&self) -> &str { self.name_in(LANG()) }
+    pub fn name(&self) -> &str { &self.1 }
 }
-#[derive(Deserialize)]
-struct Group { en: String, de: String, list: Vec<Emoji> }
-impl Group {
-    fn name(&self) -> &str { if LANG() == Lang::De { &self.de } else { &self.en } }
+struct Group { name: String, list: Vec<Emoji> }
+fn load(l: Lang) -> Vec<Group> {
+    #[derive(Deserialize)]
+    struct Names { groups: Vec<String>, names: Vec<(String, String)> }
+    let all: Vec<Vec<&'static str>> = serde_json::from_str(include_str!("../../../locales/emoji.json")).expect("emojis are checked by a test");
+    let own: Names = serde_json::from_str(l.emojis()).expect("emojis are checked by a test");
+    let mut names = own.names.into_iter();
+    all.into_iter().zip(own.groups).map(|(g, name)| Group { name, list: g.into_iter().zip(names.by_ref()).map(|(e, (n, w))| Emoji(e, n, w)).collect() }).collect()
 }
-static ALL: LazyLock<Vec<Group>> = LazyLock::new(|| serde_json::from_str(include_str!("../../../locales/emoji.json")).expect("emojis are checked by a test"));
+fn all(l: Lang) -> &'static [Group] {
+    static ALL: [OnceLock<Vec<Group>>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
+    ALL[l as usize].get_or_init(|| load(l))
+}
 
 /// The best ones first: the word in the name, then in the other words, then somewhere inside.
 pub fn search(text: &str) -> Vec<&'static Emoji> { search_in(LANG(), text) }
@@ -26,14 +32,14 @@ fn search_in(l: Lang, text: &str) -> Vec<&'static Emoji> {
     let words: Vec<String> = text.to_lowercase().split_whitespace().map(Into::into).collect();
     if words.is_empty() { return vec![] }
     let rank = |e: &Emoji| {
-        let name = format!(" {} ", e.name_in(l).to_lowercase());
-        let more = format!(" {} ", if l == Lang::De { &e.4 } else { &e.3 });
+        let name = format!(" {} ", e.1.to_lowercase());
+        let more = format!(" {} ", e.2);
         words.iter().map(|w| {
             let (whole, start) = (format!(" {w} "), format!(" {w}"));
             [name.contains(&whole), more.contains(&whole), name.contains(&start), more.contains(&start), name.contains(w)].iter().position(|x| *x)
         }).try_fold(0, |a, r| r.map(|r| a.max(r)))
     };
-    let mut found: Vec<_> = ALL.iter().flat_map(|g| &g.list).filter_map(|e| Some((rank(e)?, e))).collect();
+    let mut found: Vec<_> = all(l).iter().flat_map(|g| &g.list).filter_map(|e| Some((rank(e)?, e))).collect();
     found.sort_by_key(|x| x.0);
     found.into_iter().map(|x| x.1).collect()
 }
@@ -44,25 +50,26 @@ pub fn EmojiPicker(onpick: EventHandler<String>, onclose: EventHandler<()>) -> E
     let mut at = use_signal(|| 0);
     let word = text().trim().to_owned();
     let found = use_memo(move || search(&text.read()));
-    let group = &ALL[at()];
+    let groups = all(LANG());
+    let group = &groups[at()];
     let list: Vec<&'static Emoji> = if word.is_empty() { group.list.iter().collect() } else { found() };
-    let label = if word.is_empty() { group.name().to_owned() } else { t("emoji.title") };
+    let label = if word.is_empty() { group.name.clone() } else { t("emoji.title") };
     rsx! {
         Dialog { title: t("emoji.title"), onclose,
-            form { onsubmit: move |e| { e.prevent_default(); let first = found.peek().first().map(|e| e.0.clone()); if let Some(x) = first { onpick.call(x) } },
+            form { onsubmit: move |e| { e.prevent_default(); let first = found.peek().first().map(|e| e.0.to_owned()); if let Some(x) = first { onpick.call(x) } },
                 Field { label: t("emoji.search"), value: text, focus: true }
             }
             p { role: "status", class: "hint", if !word.is_empty() { {tn("emoji.found", list.len(), &[])} } }
             if word.is_empty() {
                 nav { class: "areas", aria_label: t("emoji.title"),
-                    for (i, g) in ALL.iter().enumerate() {
-                        button { key: "{g.en}", r#type: "button", title: g.name(), aria_label: g.name(), aria_current: if i == at() { "true" }, onclick: move |_| at.set(i), {g.list.first().map(|e| e.0.as_str())} }
+                    for (i, g) in groups.iter().enumerate() {
+                        button { key: "{g.name}", r#type: "button", title: "{g.name}", aria_label: "{g.name}", aria_current: if i == at() { "true" }, onclick: move |_| at.set(i), {g.list.first().map(|e| e.0)} }
                     }
                 }
             }
             div { class: "emojis", role: "group", aria_label: "{label}", "data-arrows": "",
                 for (i, e) in list.into_iter().enumerate() {
-                    button { key: "{e.0}", r#type: "button", tabindex: if i == 0 { "0" } else { "-1" }, title: e.name(), aria_label: e.name(), onclick: move |_| onpick.call(e.0.clone()), "{e.0}" }
+                    button { key: "{e.0}", r#type: "button", tabindex: if i == 0 { "0" } else { "-1" }, title: e.name(), aria_label: e.name(), onclick: move |_| onpick.call(e.0.to_owned()), "{e.0}" }
                 }
             }
         }
@@ -151,10 +158,16 @@ mod tests {
     use super::*;
     #[test]
     fn emojis_are_found_by_name() {
-        let first = |l, w| search_in(l, w).into_iter().take(12).map(|e| e.0.as_str()).collect::<Vec<_>>();
+        let first = |l, w| search_in(l, w).into_iter().take(12).map(|e| e.0).collect::<Vec<_>>();
         assert!(first(Lang::De, "herz").contains(&"❤️"));
         assert!(first(Lang::De, "Daumen hoch")[0].starts_with('👍'));
         assert!(first(Lang::En, "thumbs up")[0].starts_with('👍'));
         assert!(first(Lang::En, "nothing like this").is_empty());
+        assert!(first(Lang::Pl, "serce").contains(&"❤️"));
+        for l in Lang::ALL {
+            // One name for each emoji: with one too few, the last ones would be missing.
+            assert_eq!((all(l).len(), all(l).iter().map(|g| g.list.len()).sum::<usize>()), (9, 1790), "{l:?}");
+            assert_eq!(all(l)[8].list.last().unwrap().0, "🏴󠁧󠁢󠁷󠁬󠁳󠁿");
+        }
     }
 }

@@ -5,7 +5,7 @@ use clap::{Args, Subcommand};
 use relay_proto::*;
 use relay_store::{Config, Effective, Letter, ManageChannel, Store, TeamRow, backup::{self, Summary}};
 use serde_json::{Value, json};
-use std::{io::IsTerminal, path::{Path, PathBuf}};
+use std::{io::{IsTerminal, Read}, path::{Path, PathBuf}};
 
 /// For lists that people read in a terminal or scripts read completely.
 pub const ALL: i64 = 1_000_000;
@@ -75,6 +75,9 @@ pub enum SettingsCmd {
     Set { key: String, value: String },
     /// Back to the value from the environment, or the default.
     Reset { key: String },
+    /// Show this picture (PNG, JPEG or WebP, at most 128 KB) as the logo; "-" reads it from the
+    /// standard input. Without a file: remove the logo.
+    Logo { file: Option<PathBuf> },
 }
 #[derive(Subcommand)]
 pub enum MailCmd {
@@ -223,7 +226,7 @@ async fn value(c: &Ctx, key: &str, text: &str) -> Res<Value> {
             }
             json!(ids)
         }
-        "display_name" | "registration" | "imprint_url" | "privacy_url" => text.into(),
+        "display_name" | "brand_color" | "registration" | "imprint_url" | "privacy_url" => text.into(),
         _ => serde_json::from_str(match text { "yes" | "on" => "true", "no" | "off" => "false", t => t }).unwrap_or(Value::String(text.into())),
     })
 }
@@ -232,6 +235,19 @@ pub async fn settings(c: &Ctx, cmd: SettingsCmd) -> Res {
     let now = serde_json::to_value(&*c.s.settings())?;
     let keys: Vec<String> = now.as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
     let (key, new) = match cmd {
+        SettingsCmd::Logo { file } => {
+            let read = |f: PathBuf| {
+                let mut data = Vec::new();
+                // One byte more than allowed is enough to see that it is too large.
+                let from: Box<dyn Read> = if f.as_os_str() == "-" { Box::new(std::io::stdin()) } else { Box::new(std::fs::File::open(&f).map_err(|e| format!("{}: {e}", f.display()))?) };
+                from.take(128 * 1024 + 1).read_to_end(&mut data).map_err(|e| format!("{}: {e}", f.display()))?;
+                Ok::<_, String>(data)
+            };
+            let data = file.map(read).transpose()?;
+            c.s.set_logo(data).await?;
+            c.log("settings.changed", "server", json!({ "logo": c.s.logo().map(|l| l.hash.clone()) })).await?;
+            return c.out.done("Saved. It applies at once.");
+        }
         SettingsCmd::Show => {
             let effective = serde_json::to_value(c.s.settings().with(&c.cfg))?;
             let mut names = std::collections::HashMap::new();
@@ -266,7 +282,7 @@ pub async fn settings(c: &Ctx, cmd: SettingsCmd) -> Res {
 pub async fn mail(c: &Ctx, cmd: MailCmd) -> Res {
     let MailCmd::Test { address, language } = cmd;
     let m = relay_server::mail::Mailer::new(&c.cfg)?.ok_or("no mail server is set up; set RELAY_SMTP_URL and RELAY_MAIL_FROM")?;
-    m.test(&Letter { address, language, name: "Admin".into() }).await.map_err(|e| format!("not sent: {e}"))?;
+    m.test(&c.s.settings().with(&c.cfg).display_name.unwrap_or_default(), &Letter { address, language, name: "Admin".into() }).await.map_err(|e| format!("not sent: {e}"))?;
     c.out.done("The mail server accepted the message. Look whether it arrives.")
 }
 

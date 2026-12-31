@@ -1,23 +1,29 @@
 //! List of conversations, new channels, teams, search.
 
-use crate::{admin::Admin, lists::*, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
+use crate::{admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::view::{ChannelView, SearchResult};
 use relay_proto::*;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Open { Message, Channel, Discover, Teams, Search, Settings, Admin }
+enum Open { Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Admin }
 
 #[component]
-fn Entry(c: ChannelView, current: bool) -> Element {
+fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
     let level = word(c.info.level);
     let channel = c.info.kind == ChannelKind::Channel;
+    // One person: their picture. Several: letters of the names.
+    let own = me();
+    let others: Vec<_> = c.info.members.iter().filter(|m| own.as_ref() != Some(&m.user)).collect();
+    let (user, avatar) = match others.as_slice() { [m] => (m.user.to_string(), m.avatar.clone()), _ => (c.id.to_string(), None) };
     rsx! {
         li {
             button { class: "entry", aria_current: if current { "page" }, onclick: move |_| go(open(Some(c.id))),
-                if channel { LevelIcon { level: level.clone() } }
+                if channel { LevelIcon { level: level.clone() } } else { Face { user, name: c.title.clone(), avatar, size: "small" } }
                 span { class: "grow", "{c.title}"
+                    if twin { span { class: "quiet small", " " {tv("side.on_server", &[("server", &c.info.hub)])} } }
                     if channel { span { class: "sr", ", " {t(&format!("level.{level}"))} } }
                     if !c.typing.is_empty() { span { class: "quiet small", " …" } }
                 }
@@ -42,8 +48,19 @@ pub fn Sidebar() -> Element {
     let list = teams.read().clone().unwrap_or_default();
     let Some(s) = SNAPSHOT() else { return rsx! {} };
     let current = CURRENT();
-    let (direct, channels): (Vec<_>, Vec<_>) = s.channels.iter().cloned().partition(|c| c.info.kind == ChannelKind::Direct);
-    let mut groups: Vec<(String, Vec<ChannelView>)> = list.iter().map(|x| (x.name.clone(), channels.iter().filter(|c| c.info.team == Some(x.id)).cloned().collect())).collect();
+    let all: Vec<_> = s.channels.iter().filter(|c| !c.archived).cloned().collect();
+    let find = |ids: &[ChannelId]| -> Vec<ChannelView> { ids.iter().filter_map(|id| all.iter().find(|c| c.id == *id)).cloned().collect() };
+    let by_name = |mut l: Vec<ChannelView>| { l.sort_by_key(|c| c.title.to_lowercase()); l };
+    let p = &s.prefs;
+    let sorted: HashSet<_> = p.favourites.iter().chain(p.categories.iter().flat_map(|c| &c.channels)).copied().collect();
+    let (direct, channels): (Vec<_>, Vec<_>) = all.iter().filter(|c| !sorted.contains(&c.id)).cloned().partition(|c| c.info.kind == ChannelKind::Direct);
+    let mut groups: Vec<(String, Vec<ChannelView>)> = vec![(t("side.newest"), find(&s.newest)), (t("side.favourites"), by_name(find(&p.favourites)))];
+    groups.extend(p.categories.iter().map(|x| (x.name.clone(), by_name(find(&x.channels)))));
+    // Two servers may each have a channel called "News".
+    let mut names: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for c in all.iter().filter(|c| c.info.kind == ChannelKind::Channel) { names.entry(&c.title).or_default().insert(&c.info.hub); }
+    let twin = |c: &ChannelView| names.get(c.title.as_str()).is_some_and(|n| n.len() > 1);
+    groups.extend(list.iter().map(|x| (x.name.clone(), channels.iter().filter(|c| c.info.team == Some(x.id)).cloned().collect())));
     groups.push((t("side.channels"), channels.into_iter().filter(|c| !list.iter().any(|x| Some(x.id) == c.info.team)).collect()));
     groups.push((t("side.direct"), direct));
     groups.retain(|g| !g.1.is_empty());
@@ -54,7 +71,7 @@ pub fn Sidebar() -> Element {
     rsx! {
         nav { class: "side", aria_label: t("side.label"),
             header {
-                img { src: crate::ICON, alt: "", width: "28", height: "28" }
+                Logo { server: s.server.clone(), size: "28" }
                 span { class: "grow", strong { "{s.server.display_name}" } }
                 button { class: "plain", "aria-keyshortcuts": "Control+K", onclick: move |_| dialog.set(Some(Open::Search)), {t("side.search")} }
             }
@@ -62,27 +79,32 @@ pub fn Sidebar() -> Element {
             div { class: "lists",
                 if newcomer { p { class: "hint", {t("side.newcomer")} } }
                 else if s.channels.is_empty() { p { {t("side.empty")} } }
-                for (name, list) in groups {
-                    section { key: "{name}",
+                for (i, (name, list)) in groups.into_iter().enumerate() {
+                    section { key: "{i} {name}", aria_label: "{name}",
                         h2 { "{name}" }
-                        ul { for c in list { Entry { key: "{c.id}", current: Some(c.id) == current, c } } }
+                        ul { for c in list { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twin(&c), c } } }
                     }
                 }
-                if may || newcomer {
-                    ul { class: "more",
+                {
+                    rsx! { ul { class: "more",
+                        if !s.channels.is_empty() { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Arrange)), {t("side.arrange")} } } }
+                        if s.channels.iter().any(|c| c.archived) { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Archive)), {t("side.archive")} } } }
                         if may && (admin || !s.server.channels_by_admins) { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Channel)), {t("side.new_channel")} } } }
-                        li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Discover)), {t("side.discover")} } }
+                        if may || newcomer { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Discover)), {t("side.discover")} } } }
                         if may { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Teams)), {t("side.teams")} } } }
                         if admin { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Admin)), {t("side.admin")} } } }
-                    }
+                    } }
                 }
             }
             footer {
+                Face { user: s.me.user.to_string(), name: s.me.display_name.clone(), avatar: s.me.avatar.clone() }
                 span { class: "grow", "{s.me.display_name}" br {} span { class: "quiet small", {short(&s.me.user)} } }
                 button { class: "plain", onclick: move |_| dialog.set(Some(Open::Settings)), {t("side.settings")} }
                 if recoverable { button { class: "link small full", onclick: move |_| dialog.set(Some(Open::Settings)), {t("side.recoverable")} } }
             }
             match dialog() {
+                Some(Open::Archive) => rsx! { ArchiveDialog { onclose: close } },
+                Some(Open::Arrange) => rsx! { ArrangeDialog { onclose: close } },
                 Some(Open::Message) => rsx! { NewMessage { onclose: close } },
                 Some(Open::Channel) => rsx! { NewChannel { teams: list, onclose: close } },
                 Some(Open::Discover) => rsx! { Discover { onclose: close } },
@@ -137,8 +159,9 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
                 Choice { label: t("channel.level"), value: level(), onchange: move |v| level.set(v), options: levels.to_vec() }
                 p { class: "hint", {t("channel.level_fixed")} }
                 if level() == SecurityLevel::Open { Choice { label: t("channel.who"), value: visibility, onchange: move |v| vis.set(v), options: who } }
-                if visibility == Visibility::Public { Check { label: t("channel.newcomers"), hint: t("channel.newcomers_hint"), checked: fresh(), onchange: move |v| fresh.set(v) } }
                 if can_fed { Check { label: t("channel.federated"), hint: t("channel.federated_hint"), checked: fed(), onchange: move |v| fed.set(v) } }
+                // Last: what appears only now must not push another box away from under the pointer.
+                if visibility == Visibility::Public { Check { label: t("channel.newcomers"), hint: t("channel.newcomers_hint"), checked: fresh(), onchange: move |v| fresh.set(v) } }
             }
         }
     }
@@ -153,37 +176,49 @@ fn Discover(onclose: Later) -> Element {
         platform::sleep(200).await;
         get::<Vec<ChannelInfo>>(&format!("/v1/channels/discover?q={}", relay_client::http::escape(&q))).await
     });
-    let join = move |id: ChannelId| task.run(async move {
-        let c = client()?;
-        c.add_member(id, &c.me().await, Role::Member).await?;
-        c.poll(0).await?;
+    // Other servers may take longer; what is here appears at once.
+    let away = use_resource(move || async move {
+        let q = q();
+        platform::sleep(400).await;
+        get::<FoundElsewhere>(&format!("/v1/channels/discover/elsewhere?q={}", relay_client::http::escape(&q))).await.unwrap_or_default()
+    });
+    let join = move |id: ChannelId, hub: String| task.run(async move {
+        client()?.join(id, &hub).await?;
+        refresh().await;
         onclose.call(());
         open(Some(id)).await;
         Ok(())
     });
     let found = list.read();
     let error = match &*found { Some(Err(e)) => Some(crate::texts::error(e)), _ => (task.error)() };
-    let found: Vec<ChannelInfo> = match &*found { Some(Ok(v)) => v.clone(), _ => vec![] };
-    let none = matches!(&*list.read(), Some(Ok(v)) if v.is_empty());
+    let mut found: Vec<ChannelInfo> = match &*found { Some(Ok(v)) => v.clone(), _ => vec![] };
+    let others = away.read().clone();
+    let silent = others.as_ref().map(|a| a.silent.join(", ")).unwrap_or_default();
+    let ready = others.is_some() && matches!(&*list.read(), Some(Ok(_)));
+    for c in others.unwrap_or_default().channels { if !found.iter().any(|x| x.id == c.id) { found.push(c) } }
+    let none = ready && found.is_empty();
+    let own = SNAPSHOT.read().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
+    let about = |c: &ChannelInfo| [tn("discover.people", c.member_count as usize, &[]), c.topic.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
     let mine: Vec<ChannelId> = SNAPSHOT.read().iter().flat_map(|s| s.channels.iter().map(|c| c.info.id)).collect();
     rsx! {
         Dialog { title: t("discover.title"), onclose,
             Field { label: t("discover.label"), value: q, focus: true }
             Problem { text: error }
-            p { role: "status", class: "hint", if none { {t("discover.none")} } }
+            p { role: "status", class: "hint", if none { {t("discover.none")} } if (task.busy)() { {t("common.working")} } }
             ul { class: "plain-list",
                 for c in found {
                     li { key: "{c.id}", class: "row",
                         LevelIcon { level: word(c.level) }
-                        span { class: "grow", strong { "{c.name}" } br {} span { class: "quiet", "{c.topic}" } }
+                        span { class: "grow", strong { "{c.name}" } if c.hub != own { " " span { class: "tag", {tv("side.on_server", &[("server", &c.hub)])} } } br {} span { class: "quiet", {about(&c)} } }
                         if mine.contains(&c.id) {
                             button { onclick: move |_| { onclose.call(()); go(open(Some(c.id))) }, {tv("discover.open", &[("name", &c.name)])} }
                         } else {
-                            button { onclick: move |_| join(c.id), {tv("discover.join", &[("name", &c.name)])} }
+                            button { onclick: { let hub = c.hub.clone(); move |_| join(c.id, hub.clone()) }, {tv("discover.join", &[("name", &c.name)])} }
                         }
                     }
                 }
             }
+            if !silent.is_empty() { p { class: "hint", {tv("discover.silent", &[("servers", &silent)])} } }
         }
     }
 }
@@ -260,19 +295,21 @@ pub fn TeamMembers(id: TeamId, name: String, admin: bool, leave: bool, reload: L
 #[component]
 fn Search(onclose: EventHandler<()>) -> Element {
     let q = use_signal(String::new);
+    let mut archive = use_signal(|| false);
     let mut list = use_signal(|| None::<Vec<SearchResult>>);
     let task = use_task();
     rsx! {
         Dialog { title: t("search.title"), onclose, wide: true,
-            Form { task, submit: t("search.title"), onsubmit: move |()| task.run(async move { list.set(Some(client()?.search(&val(q)).await?)); Ok(()) }),
+            Form { task, submit: t("search.title"), onsubmit: move |()| task.run(async move { list.set(Some(client()?.search(&val(q), val(archive)).await?)); Ok(()) }),
                 Field { label: t("search.label"), hint: t("search.hint"), value: q, required: true, focus: true }
+                Check { label: t("search.archive"), checked: archive(), onchange: move |v| archive.set(v) }
             }
             p { role: "status", if let Some(l) = list.read().as_ref() { {tn("search.count", l.len(), &[])} } }
             ul { class: "plain-list",
                 for r in list().unwrap_or_default() {
                     li { key: "{r.id}",
                         button { class: "row result", onclick: move |_| { onclose.call(()); go(open_at(r.channel, r.id)); },
-                            span { class: "quiet", "{r.channel_title}, " {date_time(r.at)} }
+                            span { class: "quiet", "{r.channel_title}" if r.archived { " (" {t("search.in_archive")} ")" } ", " {date_time(r.at)} }
                             span { strong { "{r.sender_name}" } " " {r.body.chars().take(200).collect::<String>()} }
                         }
                     }

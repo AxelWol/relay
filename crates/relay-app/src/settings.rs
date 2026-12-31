@@ -1,8 +1,8 @@
 //! Profile, display, security, devices, data.
 
-use crate::{auth::{RecoveryCode, apply_look, set_language}, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
+use crate::{auth::{RecoveryCode, apply_look, set_language}, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
 use dioxus::prelude::*;
-use relay_client::{EarlierKeys, Secret};
+use relay_client::{EarlierKeys, Secret, prefs::Change};
 use relay_proto::{CredentialKind, DefaultNotify, DeviceInfo, GroupId, Notify, OrgRecoveryInfo};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 pub fn Settings(onclose: EventHandler<()>) -> Element {
     let name = use_signal(|| SNAPSHOT.peek().as_ref().map(|s| s.me.display_name.clone()).unwrap_or_default());
     let mut saved = use_signal(|| false);
-    let mut theme = use_signal(|| platform::setting("theme").unwrap_or_else(|| "auto".into()));
+    // The snapshot below changes with every choice, also with one made on another device.
+    let theme = platform::setting("theme").unwrap_or_else(|| "auto".into());
+    let look = use_task();
     let profile = use_task();
     let out = use_task();
     let mut mail = use_signal(|| None::<MailSettings>);
@@ -33,12 +35,14 @@ pub fn Settings(onclose: EventHandler<()>) -> Element {
                     Field { label: t("auth.display_name"), value: name, required: true, autocomplete: "name" }
                     p { role: "status", if saved() { {t("common.saved")} } }
                 }
+                FaceSettings {}
             }
             section {
                 h3 { {t("set.look")} }
-                Select { label: t("set.language"), value: LANG().code().to_owned(), options: vec![("de".into(), "Deutsch".into()), ("en".into(), "English".into())], onchange: move |l: String| set_language(Lang::from(&l)) }
-                Select { label: t("set.theme"), value: theme(), options: vec![("auto".into(), t("set.theme_auto")), ("light".into(), t("set.theme_light")), ("dark".into(), t("set.theme_dark"))],
-                    onchange: move |v: String| { platform::set_setting("theme", &v); theme.set(v); apply_look(); } }
+                Select { label: t("set.language"), value: LANG().code().to_owned(), options: Lang::ALL.map(|l| (l.code().into(), l.name().into())).to_vec(), onchange: move |l: String| { set_language(Lang::from(&l)); look.after(prefer(Change::Language { language: l })) } }
+                Select { label: t("set.theme"), value: theme, options: vec![("auto".into(), t("set.theme_auto")), ("light".into(), t("set.theme_light")), ("dark".into(), t("set.theme_dark"))],
+                    onchange: move |v: String| { platform::set_setting("theme", &v); apply_look(); look.after(prefer(Change::Theme { theme: v })) } }
+                Problem { text: (look.error)() }
             }
             Notices { mail }
             MailAddress { mail }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { t } from './i18n';
 import { act, core, get, open } from './relay';
-import type { Person, UserInfo } from './types';
-import { Dialog, Field, Problem, useTask } from './ui';
+import { Avatar } from './Avatar';
+import type { ChannelView, Person, UserInfo } from './types';
+import { Choice, Dialog, Field, Problem, useTask } from './ui';
 
 /** Address as people type it: short for the own server. */
 export const short = (user: string) => { const s = `:${get().snapshot?.server.server ?? ''}`; return user.endsWith(s) ? user.slice(0, -s.length) : user; };
@@ -36,7 +37,7 @@ export function PersonPicker({ onPick, exclude = NOBODY, label, hint }: { onPick
       <p role="status" className="hint">{q.trim() && !list.length && !typed ? t('common.none') : ''}</p>
       <ul className="plain-list">
         {list.map((u) => (
-          <li key={u.user}><button type="button" className="row" onClick={() => pick(u)}><strong>{u.display_name}</strong> <span className="quiet">{short(u.user)}</span>{u.role === 'bot' && <span className="tag">{t('role.bot')}</span>}</button></li>
+          <li key={u.user}><button type="button" className="row" onClick={() => pick(u)}><Avatar user={u.user} name={u.display_name} avatar={u.avatar} size="small" /><strong>{u.display_name}</strong> <span className="quiet">{short(u.user)}</span>{u.role === 'bot' && <span className="tag">{t('role.bot')}</span>}</button></li>
         ))}
         {typed && !list.some((u) => u.user === typed) && <li><button type="button" className="row" onClick={() => pick({ user: typed, display_name: typed })}>{typed}</button></li>}
       </ul>
@@ -54,21 +55,56 @@ export async function writeTo(users: string[], ready: () => void) {
   await open(id);
 }
 
+type Someone = { user: string; display_name: string };
+function Chosen({ list, onChange }: { list: Someone[]; onChange: (l: Someone[]) => void }) {
+  if (!list.length) return null;
+  return (
+    <>
+      <h3>{t('new.chosen')}</h3>
+      <ul className="plain-list chosen">
+        {list.map((c) => <li key={c.user}>{c.display_name} <button className="plain" aria-label={`${t('common.remove')}: ${c.display_name}`} onClick={() => onChange(list.filter((x) => x !== c))}>{t('common.remove')}</button></li>)}
+      </ul>
+    </>
+  );
+}
+
+const MAX_DIRECT = 10;
+export function AddPeople({ c, onClose }: { c: ChannelView; onClose: () => void }) {
+  const [chosen, setChosen] = useState<Someone[]>([]);
+  const [how, setHow] = useState<'new' | 'here'>('new');
+  const task = useTask();
+  const direct = c.info.kind === 'direct';
+  const me = get().snapshot;
+  const have = c.info.members.map((m) => m.user);
+  const fits = have.length + chosen.length <= MAX_DIRECT && (c.info.federated || chosen.every((u) => u.user.endsWith(`:${me?.server.server}`)));
+  const fresh = direct && (how === 'new' || !fits);
+  const go = () => void task.run(async () => {
+    if (fresh) return writeTo([...have.filter((u) => u !== me?.me.user), ...chosen.map((u) => u.user)], onClose);
+    await act(core.add_members(c.id, chosen.map((u) => u.user), 'member'));
+    onClose();
+  });
+  return (
+    <Dialog title={t('add.title')} onClose={onClose}>
+      <PersonPicker label={t('add.who')} {...((direct || c.info.federated) && { hint: t('new.hint') })} exclude={[...have, ...chosen.map((u) => u.user)]} onPick={(u) => setChosen([...chosen, u])} />
+      <Chosen list={chosen} onChange={setChosen} />
+      {direct && fits && <Choice label={t('add.how')} value={how} onChange={setHow} options={[{ value: 'new', label: t('add.new'), text: t('add.new_text') }, { value: 'here', label: t('add.here'), text: t(c.info.level === 'confidential' ? 'add.after' : 'add.here_text') }]} />}
+      {direct && !fits && <p>{t('add.not_here')}</p>}
+      {!direct && <p className="hint">{t(c.info.level === 'confidential' ? 'add.after' : 'add.before')}</p>}
+      <Problem text={task.error} />
+      <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
+      <div className="buttons"><button className="primary" disabled={!chosen.length} aria-disabled={task.busy} onClick={() => { if (!task.busy) go(); }}>{fresh ? t('new.start') : t('add.submit', { n: chosen.length })}</button></div>
+    </Dialog>
+  );
+}
+
 export function NewMessage({ onClose }: { onClose: () => void }) {
-  const [chosen, setChosen] = useState<{ user: string; display_name: string }[]>([]);
+  const [chosen, setChosen] = useState<Someone[]>([]);
   const task = useTask();
   const start = () => void task.run(async () => { await writeTo(chosen.map((c) => c.user), onClose); });
   return (
     <Dialog title={t('new.title')} onClose={onClose}>
       <PersonPicker label={t('new.who')} hint={t('new.hint')} exclude={[get().snapshot?.me.user ?? '', ...chosen.map((c) => c.user)]} onPick={(u) => setChosen([...chosen, u])} />
-      {chosen.length > 0 && (
-        <>
-          <h3>{t('new.chosen')}</h3>
-          <ul className="plain-list chosen">
-            {chosen.map((c) => <li key={c.user}>{c.display_name} <button className="plain" aria-label={`${t('common.remove')}: ${c.display_name}`} onClick={() => setChosen(chosen.filter((x) => x !== c))}>{t('common.remove')}</button></li>)}
-          </ul>
-        </>
-      )}
+      <Chosen list={chosen} onChange={setChosen} />
       <Problem text={task.error} />
       <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
       <div className="buttons"><button className="primary" disabled={!chosen.length} aria-disabled={task.busy} onClick={start}>{t('new.start')}</button></div>
@@ -88,10 +124,11 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
       setChanged(!!get().timeline?.messages.some((m) => m.sender === user && m.state === 'identity_changed'));
     });
   }, [user, run]);
+  const avatar = get().snapshot?.channels.flatMap((c) => c.info.members).find((m) => m.user === user)?.avatar;
   const change = (f: () => Promise<unknown>) => void run(async () => { await act(f()); setP(await core.person(user)); setChanged(false); });
   return (
     <Dialog title={name} onClose={onClose}>
-      <p className="quiet">{user}</p>
+      <p className="with-face quiet"><Avatar user={user} name={name} avatar={avatar} size="large" /> {user}</p>
       <Problem text={task.error} />
       {changed && (
         <div className="warning">

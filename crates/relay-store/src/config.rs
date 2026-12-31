@@ -81,6 +81,7 @@ impl Effective for relay_proto::ServerSettings {
         let mail = c.mail.is_some();
         Self {
             display_name: Some(self.display_name.clone().unwrap_or_else(|| c.display_name.clone())),
+            brand_color: self.brand_color.clone(),
             registration: Some(self.registration.unwrap_or(c.registration)),
             newcomer_days: self.newcomer_days,
             default_groups: self.default_groups.clone(),

@@ -157,6 +157,38 @@ pub struct UserInfo {
     pub role: ServerRole,
     #[serde(default)]
     pub deactivated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
+}
+
+/// What is shown next to a name. Without one, the apps show the initials.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Avatar {
+    /// A face that every app draws the same way from this seed.
+    Drawn(String),
+    /// SHA-256 of a picture that the server keeps.
+    Image(String),
+}
+impl std::fmt::Display for Avatar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self { Self::Drawn(s) => write!(f, "drawn:{s}"), Self::Image(h) => write!(f, "image:{h}") }
+    }
+}
+impl std::str::FromStr for Avatar {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.split_once(':') {
+            Some(("drawn", s)) if (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()) => Ok(Self::Drawn(s.into())),
+            Some(("image", h)) if h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Ok(Self::Image(h.into())),
+            _ => Err("invalid profile picture"),
+        }
+    }
+}
+impl Serialize for Avatar {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_str(self) }
+}
+impl<'de> Deserialize<'de> for Avatar {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> { String::deserialize(d)?.parse().map_err(serde::de::Error::custom) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +239,8 @@ pub struct Member {
     pub bot: bool,
     #[serde(default)]
     pub guest: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

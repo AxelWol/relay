@@ -10,7 +10,8 @@ use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
 static TEXTS: LazyLock<HashMap<&str, HashMap<String, String>>> = LazyLock::new(|| {
     let read = |s: &str| serde_json::from_str(s).expect("checked by a test");
-    [("en", read(include_str!("../../../locales/en.json"))), ("de", read(include_str!("../../../locales/de.json")))].into()
+    macro_rules! all { ($($l:literal)*) => { [$(($l, read(include_str!(concat!("../../../locales/", $l, ".json"))))),*].into() } }
+    all!("da" "de" "en" "es" "fr" "it" "nl" "pl" "pt")
 });
 
 /// Text in the person's language, or in English.
@@ -54,10 +55,12 @@ impl Mailer {
         Ok(Some(Self { transport, from: m.from.parse().map_err(|e| format!("RELAY_MAIL_FROM: {e}"))?, server: cfg.server.clone() }))
     }
 
-    async fn send(&self, to: &Letter, subject: String, body: String) -> Result<(), String> {
+    /// `name` is what the organisation calls the server. It stands as the sender, unless
+    /// RELAY_MAIL_FROM names one.
+    async fn send(&self, name: &str, to: &Letter, subject: String, body: String) -> Result<(), String> {
         let end = text(&to.language, "mail.end", &[("server", &self.server)]);
         let hello = text(&to.language, "mail.hello", &[("name", &to.name)]);
-        let m = Message::builder().from(self.from.clone()).to(Mailbox::new(None, to.address.parse().map_err(|_| "invalid address")?)).subject(subject)
+        let m = Message::builder().from(Mailbox::new(self.from.name.clone().or_else(|| Some(name.to_owned())), self.from.email.clone())).to(Mailbox::new(None, to.address.parse().map_err(|_| "invalid address")?)).subject(subject)
             // Keeps absence notes from answering.
             .raw_header(header::HeaderValue::new(header::HeaderName::new_from_ascii_str("Auto-Submitted"), "auto-generated".into()))
             .header(header::ContentType::TEXT_PLAIN)
@@ -66,15 +69,15 @@ impl Mailer {
     }
 
     /// `kind` is `address` or `password`.
-    pub async fn code(&self, to: &Letter, kind: &str, code: &str) -> Result<(), String> {
+    pub async fn code(&self, name: &str, to: &Letter, kind: &str, code: &str) -> Result<(), String> {
         let t = |k: &str| text(&to.language, &format!("mail.{kind}{k}"), &[("server", &self.server), ("code", code), ("minutes", &CODE_MINUTES.to_string())]);
-        self.send(to, t("_subject"), t("")).await
+        self.send(name, to, t("_subject"), t("")).await
     }
-    pub async fn test(&self, to: &Letter) -> Result<(), String> {
+    pub async fn test(&self, name: &str, to: &Letter) -> Result<(), String> {
         let t = |k: &str| text(&to.language, k, &[("server", &self.server)]);
-        self.send(to, t("mail.test_subject"), t("mail.test")).await
+        self.send(name, to, t("mail.test_subject"), t("mail.test")).await
     }
-    pub async fn notice(&self, d: &DueNotice) -> Result<(), String> {
+    pub async fn notice(&self, name: &str, d: &DueNotice) -> Result<(), String> {
         let l = &d.to.language;
         let mut lines: Vec<String> = d.items.iter().filter_map(|(name, n)| Some(text(l, "mail.news_channel", &[("name", name.as_ref()?), ("count", &n.to_string())]))).collect();
         let hidden: Vec<i64> = d.items.iter().filter(|i| i.0.is_none()).map(|i| i.1).collect();
@@ -82,7 +85,7 @@ impl Mailer {
             lines.push(text(l, "mail.news_encrypted", &[("chats", &hidden.len().to_string()), ("count", &hidden.iter().sum::<i64>().to_string())]));
         }
         let body = text(l, "mail.news", &[("server", &self.server), ("list", &lines.join("\n"))]);
-        self.send(&d.to, text(l, "mail.news_subject", &[("server", &self.server)]), body).await
+        self.send(name, &d.to, text(l, "mail.news_subject", &[("server", &self.server)]), body).await
     }
 }
 
@@ -94,7 +97,7 @@ pub async fn send_notices(app: &Shared) {
         Err(e) => return tracing::error!(error = %e, "notices not prepared"),
     };
     for d in due {
-        if let Err(e) = mail.notice(&d).await {
+        if let Err(e) = mail.notice(&app.name(), &d).await {
             tracing::warn!(error = %e, "notice not sent; will retry");
             if let Err(e) = app.store.undo_notice(&d).await {
                 tracing::error!(error = %e, "notice lost");
@@ -118,12 +121,16 @@ mod tests {
     }
 
     #[test]
-    fn every_text_exists_in_both_languages() {
-        for l in ["en", "de"] {
+    fn every_text_exists_in_all_languages() {
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        let languages: Vec<_> = files.filter_map(|f| f.strip_suffix(".json").filter(|l| l.len() == 2).map(str::to_owned)).collect();
+        assert_eq!(languages.len(), TEXTS.len());
+        for l in languages.iter().map(String::as_str) {
             for k in ["hello", "end", "address", "address_subject", "password", "password_subject", "test", "test_subject", "news", "news_subject", "news_channel", "news_encrypted"] {
                 assert!(TEXTS[l].contains_key(&format!("mail.{k}")), "{l}: mail.{k}");
             }
         }
-        assert_eq!(text("fr", "mail.hello", &[("name", "Zoé")]), text("en", "mail.hello", &[("name", "Zoé")]));
+        assert_eq!(text("fr-CA", "mail.hello", &[("name", "Zoé")]), "Bonjour Zoé,");
+        assert_eq!(text("ja", "mail.hello", &[("name", "Zoé")]), text("en", "mail.hello", &[("name", "Zoé")]));
     }
 }

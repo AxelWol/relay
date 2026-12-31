@@ -5,11 +5,13 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod avatars;
 pub mod backup;
 pub mod channels;
 pub mod config;
 pub mod files;
 pub mod groups;
+pub mod logo;
 pub mod mail;
 pub mod manage;
 pub mod peers;
@@ -32,7 +34,7 @@ pub use manage::ManageChannel;
 pub use teams::*;
 
 use relay_crypto::Key;
-use relay_proto::{Page, ServerSettings, UserAddr};
+use relay_proto::{OrgRecoveryInfo, Page, ServerSettings, UserAddr};
 use sqlx::{PgPool, Row, postgres::{PgPoolOptions, PgRow}};
 use uuid::Uuid;
 use std::{sync::{Arc, RwLock}, time::Duration};
@@ -90,6 +92,8 @@ pub struct Store {
     pub(crate) mac_key: Key,
     pub(crate) seal_key: Key,
     settings: Arc<RwLock<Arc<ServerSettings>>>,
+    recovery: Arc<RwLock<Option<OrgRecoveryInfo>>>,
+    logo: Arc<RwLock<Option<Arc<logo::Logo>>>>,
     /// Set when the database came out of a backup.
     pub restored: Option<String>,
 }
@@ -102,7 +106,7 @@ impl Store {
             .connect(url)
             .await?;
         MIGRATIONS.run(&pool).await.map_err(|e| StoreError::Db(e.into()))?;
-        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), restored: None };
+        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), recovery: Arc::default(), logo: Arc::default(), restored: None };
         s.reload_settings().await?;
         s.restored = s.setting::<backup::Restored>("restored").await?.map(|r| r.id);
         Ok(s)
@@ -114,17 +118,23 @@ impl Store {
     }
     pub async fn reload_settings(&self) -> Result<()> {
         let s = self.setting::<ServerSettings>("server").await?.unwrap_or_default();
+        let r = self.setting("org_recovery").await?;
+        let l = self.setting("logo").await?.map(Arc::new);
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+        *self.recovery.write().unwrap_or_else(|e| e.into_inner()) = r;
+        *self.logo.write().unwrap_or_else(|e| e.into_inner()) = l;
         Ok(())
+    }
+    /// How this organisation can restore access to accounts, if it can. Kept in memory as well.
+    pub fn org_recovery(&self) -> Option<OrgRecoveryInfo> {
+        self.recovery.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
     pub async fn change_settings(&self, s: &ServerSettings) -> Result<()> {
         s.check().map_err(StoreError::invalid)?;
         for g in &s.default_groups {
             self.group(*g).await?;
         }
-        self.set_setting("server", Some(s)).await?;
-        sqlx::query("SELECT pg_notify($1, 'settings')").bind(NOTIFY).execute(&self.pool).await?;
-        self.reload_settings().await
+        self.set_setting("server", Some(s)).await
     }
     pub(crate) fn session_days(&self) -> i32 {
         self.settings().session_days.map_or(SESSION_DAYS, |d| d as i32)

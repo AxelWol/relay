@@ -1,17 +1,17 @@
 import { expect } from '@playwright/test';
-import { person, PNG, startChat, strict, write, test } from './help';
+import { entry, person, PNG, startChat, strict, test, write } from './help';
 
 
 test('two people write, answer, react, edit, delete, send a picture and search', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
   await startChat(anna.page, ben.user);
   await write(anna.page, 'Hallo **Ben**, siehe https://example.org/plan', 'Hallo Ben, siehe');
-  await expect(ben.page.getByRole('button', { name: /Anna.*1 unread message/ })).toBeVisible();
-  await expect(ben.page).toHaveTitle('(1) Relay');
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await expect(entry(ben.page, /Anna.*1 unread message/)).toBeVisible();
+  await expect(ben.page).toHaveTitle(/^\(1\) Relay/);
+  await entry(ben.page, /^Anna/).click();
   await expect(ben.page.locator('.body strong')).toHaveText('Ben');
   await expect(ben.page.getByRole('link', { name: 'https://example.org/plan' })).toHaveAttribute('rel', /noopener/);
-  await expect(ben.page).toHaveTitle('Relay');
+  await expect(ben.page).toHaveTitle(/^Relay/);
 
   await ben.page.locator('.message').first().hover();
   await ben.page.getByRole('button', { name: 'Actions for the message from Anna' }).click();
@@ -83,13 +83,13 @@ test('channels with levels, members, a public channel and a reload', async ({ br
   await anna.page.getByRole('complementary').getByRole('button', { name: new RegExp(`Ben @${ben.user}`) }).click();
   await expect(anna.page.getByText('People (2)')).toBeVisible();
   await write(anna.page, 'Willkommen Ben');
-  await ben.page.getByRole('button', { name: /Vorstand/ }).click();
+  await entry(ben.page, /Vorstand/).click();
   await expect(ben.page.locator('.body', { hasText: 'Willkommen Ben' })).toBeVisible();
   await expect(ben.page.locator('.body', { hasText: 'Vor Bens Zeit' })).toHaveCount(0);
   await expect(ben.page.getByText(/Written before you joined/)).toBeVisible();
   // Everything is still there after a restart, without a password.
   await ben.page.reload();
-  await ben.page.getByRole('button', { name: /Vorstand/ }).click();
+  await entry(ben.page, /Vorstand/).click();
   await expect(ben.page.locator('.body', { hasText: 'Willkommen Ben' })).toBeVisible();
   await write(ben.page, 'Wieder da');
   await expect(anna.page.locator('.body', { hasText: 'Wieder da' })).toBeVisible();
@@ -124,12 +124,12 @@ test('channels with levels, members, a public channel and a reload', async ({ br
   await box.fill('Noch nicht fertig');
   await anna.page.locator('input[type=file]').setInputFiles([{ name: 'geheim.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
   await expect(anna.page.getByRole('button', { name: 'Remove geheim.txt' })).toBeVisible();
-  await anna.page.getByRole('button', { name: /Vorstand/ }).click();
+  await entry(anna.page, /Vorstand/).click();
   await expect(box).toHaveValue('');
   await expect(anna.page.getByRole('button', { name: 'Remove geheim.txt' })).toHaveCount(0);
   await anna.page.getByText('Name and storage').click();
   await expect(title).toHaveValue('Vorstand');
-  await anna.page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await entry(anna.page, new RegExp(`^${name}`)).click();
   await expect(box).toHaveValue('Noch nicht fertig');
   await box.fill('');
 
@@ -180,6 +180,6 @@ test('a script in a message or a name does nothing', async ({ browser }) => {
   await anna.page.getByRole('textbox', { name: /^Message to/ }).fill(evil);
   await anna.page.keyboard.press('Enter');
   await expect(anna.page.locator('.body')).toHaveText(evil);
-  await expect(anna.page).toHaveTitle('Relay');
+  await expect(anna.page).toHaveTitle(/^Relay/);
   check();
 });

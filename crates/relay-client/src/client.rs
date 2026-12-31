@@ -1,11 +1,11 @@
-use crate::{Error, Result, http::{Http, escape}, state::{Pin, State}, storage::Storage, view::*};
+use crate::{Error, Result, http::{Http, escape}, prefs::{self, Change}, state::{Pin, State}, storage::Storage, view::*};
 use chrono::{DateTime, Utc};
 use relay_crypto::{Key, group::Device, identity::{Account, verify_certificate}, keyfile, recovery, suite::Suite, vault::{self, RecoveryCode}};
 use relay_proto::*;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex as Now};
+use std::{collections::HashSet, sync::{Arc, Mutex as Now}};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -17,7 +17,8 @@ pub struct Client {
     pub(crate) http: Http,
     storage: Arc<dyn Storage>,
     pub(crate) st: Mutex<State>,
-    cursor: Now<String>,
+    /// What the server said last, and how often in a row something could not be fetched since.
+    cursor: Now<(String, u32)>,
 }
 
 pub enum Secret {
@@ -152,6 +153,14 @@ pub async fn server_info(base: &str) -> Result<ServerInfo> {
     }
     Ok(i)
 }
+/// The logo that belongs to a [`ServerInfo`], with its type.
+pub async fn logo(base: &str, hash: &str) -> Result<(&'static str, Vec<u8>)> {
+    let b = Http::new(base, None)?.bytes(&format!("/v1/logo/{}", escape(hash)), 128 * 1024).await?;
+    Ok((kind(&b), b))
+}
+fn kind(picture: &[u8]) -> &'static str {
+    match picture { [0x89, ..] => "image/png", [0xff, ..] => "image/jpeg", _ => "image/webp" }
+}
 /// Ways to sign in for an account. Passkeys carry the credential id as label.
 pub async fn sign_in_methods(base: &str, username: &str) -> Result<Vec<PreloginCredential>> {
     Ok(Http::new(base, None)?.call::<_, PreloginResponse>(Method::POST, "/v1/prelogin", &json!({ "username": username.trim().to_ascii_lowercase() })).await?.credentials)
@@ -256,8 +265,12 @@ impl Client {
         let st = &mut *self.st.lock().await;
         self.top_up(st).await?;
         self.fetch_vault(st).await?;
-        st.my_devices = self.http.get::<Vec<DeviceInfo>>("/v1/devices").await?.into_iter().map(|d| d.id).collect();
+        self.know_devices(st).await?;
         self.save(st).await
+    }
+    pub(crate) async fn know_devices(&self, st: &mut State) -> Result<()> {
+        st.my_devices = self.http.get::<Vec<DeviceInfo>>("/v1/devices").await?.into_iter().map(|d| d.id).collect();
+        Ok(())
     }
     pub(crate) async fn top_up(&self, st: &mut State) -> Result<()> {
         let n = self.http.get::<Value>("/v1/keys/count").await?["count"].as_u64().unwrap_or(0) as usize;
@@ -291,9 +304,12 @@ impl Client {
     /// Waits up to `wait` seconds for news and takes them in. Returns whether anything changed.
     /// Call this in a loop.
     pub async fn poll(&self, wait: u64) -> Result<bool> {
-        let since = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (since, failed) = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Try again soon, but with growing pauses. News end the pause.
+        let wait = if failed == 0 { wait } else { wait.min(1 << failed.min(5)) };
+        let known: HashSet<_> = self.st.lock().await.chans.keys().copied().collect();
         let r: SyncResponse = self.http.get(&format!("/v1/sync?since={since}&wait={wait}")).await?;
-        if r.cursor == since {
+        if r.cursor == since && failed == 0 {
             return Ok(false);
         }
         let st = &mut *self.st.lock().await;
@@ -305,8 +321,9 @@ impl Client {
         }
         st.restored = Some(r.restored.clone());
         let ids: Vec<_> = r.channels.iter().map(|c| c.id).collect();
-        // Channels this person left disappear, together with their keys for writing.
-        let gone: Vec<_> = st.chans.keys().filter(|c| !ids.contains(c)).copied().collect();
+        // Channels this person left disappear, together with their keys for writing. One that came
+        // while the server was answering may be too new for this answer.
+        let gone: Vec<_> = st.chans.keys().filter(|c| known.contains(c) && !ids.contains(c)).copied().collect();
         for c in gone {
             st.chans.remove(&c);
             st.device.forget(c)?;
@@ -318,19 +335,23 @@ impl Client {
             st.server = r.server;
         }
         st.notify = r.notify;
+        // Other problems with settings must not keep messages from arriving; the next change tries again.
+        if let Err(e @ Error::Offline(_)) = self.sync_prefs(st, r.preferences).await {
+            return Err(e);
+        }
         let mut ok = true;
         for c in &r.channels {
             // A problem in one channel must not stop the others.
             if let Err(e) = self.refresh(st, c).await {
                 ok = false;
                 if matches!(e, Error::Offline(_)) {
+                    self.save(st).await?;
                     return Err(e);
                 }
             }
         }
         self.save(st).await?;
-        // After an error, ask again instead of waiting for the next change.
-        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = if ok { r.cursor } else { String::new() };
+        *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = (r.cursor, if ok { 0 } else { failed + 1 });
         Ok(true)
     }
 
@@ -338,7 +359,8 @@ impl Client {
         let st = self.st.lock().await;
         let mut channels: Vec<ChannelView> = st.chans.iter().filter_map(|(id, c)| channel(&st, *id, c)).collect();
         channels.sort_by_key(|c| (c.info.kind == ChannelKind::Direct, c.title.to_lowercase()));
-        Snapshot { me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify }
+        let newest = prefs::newest(&channels, &st.prefs.now);
+        Snapshot { me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify, newest, prefs: st.prefs.now.clone() }
     }
 
     /// What to tell the owner of this device now, according to their choices. Each message is
@@ -351,7 +373,9 @@ impl Client {
         for (id, ch) in &st.chans {
             let Some(newest) = ch.items.keys().next_back().copied() else { continue };
             let (seq, at) = done.get(id).copied().unwrap_or((if first { newest } else { 0 }, DateTime::UNIX_EPOCH));
-            let pause = ch.notify.app.unwrap_or(st.notify.app).pause();
+            // What was put away stays quiet unless somebody writes to this person.
+            let away = st.prefs.now.archived.contains(id) && channel(st, *id, ch).is_some_and(|c| c.archived);
+            let pause = if away { None } else { ch.notify.app.unwrap_or(st.notify.app).pause() };
             // Later choices apply to later messages.
             let (Some(pause), false) = (pause, reading == Some(*id)) else {
                 done.insert(*id, (newest, at));
@@ -543,10 +567,10 @@ impl Client {
     /// Both people compared the safety number and it was the same.
     pub async fn mark_verified(&self, u: &UserAddr, yes: bool) -> Result<()> {
         let st = &mut *self.st.lock().await;
-        if let Some(p) = st.pins.get_mut(u) {
-            p.verified = yes;
-        }
-        self.save(st).await
+        let Some(p) = st.pins.get(u) else { return Ok(()) };
+        // On all devices, not only on this one.
+        let c = Change::Verified { user: u.clone(), key: p.key.clone(), on: yes };
+        self.change_prefs_in(st, c).await
     }
     /// Accepts the new key of somebody who had to set up their account again.
     pub async fn accept_new_identity(&self, u: &UserAddr) -> Result<()> {
@@ -576,6 +600,25 @@ impl Client {
             st.retry_locked(c);
         }
         r
+    }
+    /// The picture next to a name, with its type.
+    pub async fn picture(&self, u: &UserAddr, a: &Avatar) -> Result<(&'static str, Vec<u8>)> {
+        match a {
+            Avatar::Drawn(seed) => Ok(("image/svg+xml", crate::avatar::draw(seed).into_bytes())),
+            Avatar::Image(hash) => {
+                let b = self.http.bytes(&format!("/v1/avatars/{}/{hash}", escape(&u.to_string())), 128 * 1024).await?;
+                Ok((kind(&b), b))
+            }
+        }
+    }
+    /// The logo of the organisation, see [`ServerInfo::logo`].
+    pub async fn logo(&self, hash: &str) -> Result<(&'static str, Vec<u8>)> { logo(&self.http.base, hash).await }
+    pub async fn set_avatar(&self, a: SetAvatar) -> Result<()> {
+        self.http.call::<_, ()>(Method::PUT, "/v1/me/avatar", &a).await?;
+        // The own picture changes at once, in the channels with the next news.
+        let v: Value = self.http.get("/v1/me").await?;
+        if let Ok(u) = serde_json::from_value(v["user"].clone()) { self.st.lock().await.user = u; }
+        Ok(())
     }
     pub async fn find_people(&self, q: &str) -> Result<Vec<UserInfo>> {
         self.http.get(&format!("/v1/users?q={}", escape(q))).await

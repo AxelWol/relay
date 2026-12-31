@@ -49,7 +49,7 @@ export function relay_end(id) { const e = document.getElementById(id); if (e) e.
 export function relay_begin(id, mark) {
   const e = document.getElementById(id);
   if (!e) return;
-  const top = (document.getElementById(mark)?.offsetTop ?? Infinity) - e.offsetTop - 8;
+  const top = (document.getElementById(mark)?.offsetTop ?? Infinity) - 8;
   e.scrollTop = top < e.scrollHeight - e.clientHeight - 60 ? top : e.scrollHeight;
   e.dispatchEvent(new Event('scroll'));
 }
@@ -63,6 +63,15 @@ export function relay_keep(id) {
 export function relay_look(lang, theme) {
   document.documentElement.lang = lang;
   document.documentElement.dataset.theme = theme;
+}
+/** The colour of the organisation. The server made it readable. */
+export function relay_brand(light, dark, icon) {
+  const root = document.documentElement.style;
+  const ok = (c) => /^#[0-9a-f]{6}$/.test(c);
+  if (ok(light) && ok(dark)) root.setProperty('--petrol', `light-dark(${light}, ${dark})`);
+  else root.removeProperty('--petrol');
+  const link = document.querySelector('link[rel="icon"]');
+  if (link && icon) { link.setAttribute('href', icon); link.removeAttribute('type'); }
 }
 export function relay_title(text) { document.title = text; }
 export function relay_copy(text) { navigator.clipboard?.writeText(text); }
@@ -119,6 +128,46 @@ export function relay_invite() {
 }
 export function relay_url(bytes, mime) { return URL.createObjectURL(new Blob([bytes], { type: mime })); }
 export function relay_free(url) { URL.revokeObjectURL(url); }
+/** The middle of a picture as a small JPEG, both as Base64. Empty if this is no picture. Drawing it
+    again also removes the place and time it was taken. */
+/** `what`: a `face` becomes a square, a `logo` keeps its shape and its holes. */
+export async function relay_shrink(data, what) {
+  const SIDE = 256;
+  const draw = (g, b, ...at) => { g.imageSmoothingQuality = 'high'; g.drawImage(b, ...at); };
+  try {
+    // Like a picture on a page: that also turns photos the right way up and forgives small damage.
+    const b = new Image();
+    const bytes = Uint8Array.from(atob(data), (c) => c.codePointAt(0));
+    // Drawings become pixels here: they could contain code.
+    const svg = what === 'logo' && new TextDecoder().decode(bytes.subarray(0, 1000)).includes('<svg');
+    b.src = URL.createObjectURL(new Blob([bytes], svg ? { type: 'image/svg+xml' } : {}));
+    await b.decode();
+    if (what === 'logo') {
+      const [w, h] = [b.naturalWidth, b.naturalHeight];
+      for (const height of w && h ? [160, 112, 80] : []) {
+        const by = Math.min((height * 3.2) / w, height / h, svg ? Infinity : 1);
+        const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w * by)), height: Math.max(1, Math.round(h * by)) });
+        draw(c.getContext('2d'), b, 0, 0, c.width, c.height);
+        const out = c.toDataURL('image/png').split(',')[1];
+        if (out.length <= 170_000) return out;
+      }
+      return '';
+    }
+    const s = Math.min(b.naturalWidth, b.naturalHeight);
+    const c = Object.assign(document.createElement('canvas'), { width: SIDE, height: SIDE });
+    const g = c.getContext('2d');
+    // Paper behind pictures with holes.
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, SIDE, SIDE);
+    draw(g, b, (b.naturalWidth - s) / 2, (b.naturalHeight - s) / 2, s, s, 0, 0, SIDE, SIDE);
+    URL.revokeObjectURL(b.src);
+    for (const quality of [0.88, 0.7, 0.5]) {
+      const out = c.toDataURL('image/jpeg', quality).split(',')[1];
+      if (out.length <= 170_000) return out;
+    }
+  } catch { /* no picture */ }
+  return '';
+}
 export function relay_save_file(bytes, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));

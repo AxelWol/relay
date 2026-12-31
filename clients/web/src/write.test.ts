@@ -1,10 +1,8 @@
 import { beforeEach, expect, test } from 'vitest';
-import emojis from '../../../locales/emoji.json';
 import { type Format, relay_complete, relay_write, relay_write_keys } from '../../../crates/relay-app/src/write.js';
-import { setLanguage } from './i18n';
-import { type Group, search } from './Write';
+import { type Lang, LANGUAGES, setLanguage, t } from './i18n';
+import { loadEmojis, search } from './Write';
 
-const all = emojis as unknown as Group[];
 let field: HTMLTextAreaElement;
 let sent = 0;
 relay_write_keys();
@@ -88,15 +86,28 @@ test('keys for bold and italic', () => {
   key({ key: 'I', metaKey: true });
   expect(now()).toBe('***|a|***');
 });
-test('emojis: found by their name in the language of the person, and short enough to react with', () => {
-  setLanguage('de');
+test('emojis: found by their name in the language of the person, and short enough to react with', async () => {
+  await setLanguage('de');
+  let all = await loadEmojis();
   expect(search(all, 'herz').slice(0, 12).map((e) => e[0])).toContain('❤️');
   expect(search(all, 'Daumen hoch')[0]?.[0]).toMatch(/^👍/);
-  setLanguage('en');
+  await setLanguage('en');
+  all = await loadEmojis();
   expect(search(all, 'thumbs up')[0]?.[0]).toMatch(/^👍/);
   expect(search(all, 'nothing like this')).toEqual([]);
   const list = all.flatMap((g) => g.list);
   expect(list.length).toBeGreaterThan(1500);
   expect(new Set(list.map((e) => e[0])).size).toBe(list.length);
-  for (const e of list) expect(e[1] && e[2] && new TextEncoder().encode(e[0]).length <= 32, e[0]).toBe(true);
+  for (const e of list) expect(e[1] && new TextEncoder().encode(e[0]).length <= 32, e[0]).toBe(true);
+});
+test('emojis: the example in the help finds something in every language', async () => {
+  for (const l of Object.keys(LANGUAGES) as Lang[]) {
+    await setLanguage(l);
+    const word = /:([\p{L}]+)$/u.exec(t('help.emoji'))?.[1] ?? '';
+    const all = await loadEmojis();
+    expect(all.flatMap((g) => g.list).every((e) => e[1]), l).toBe(true);
+    expect(all.at(-1)?.list.at(-1)?.[0], l).toBe('🏴󠁧󠁢󠁷󠁬󠁳󠁿');
+    expect(search(all, word).length, `${l}: ${word}`).toBeGreaterThan(0);
+  }
+  await setLanguage('en');
 });

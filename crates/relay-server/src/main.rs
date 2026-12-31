@@ -21,6 +21,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    allow_many_connections();
     let cfg = Config::from_env()?;
     let listener = TcpListener::bind(&cfg.listen).await?;
     tracing::info!(server = cfg.server, listen = cfg.listen, profile = cfg.profile.as_str(), "Relay {} starts", env!("CARGO_PKG_VERSION"));
@@ -34,6 +35,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         })
         .await?;
     Ok(())
+}
+
+/// Linux gives a program 1024 open files unless it asks for more. Every connected client needs one,
+/// so without this about a thousand people would be the end.
+fn allow_many_connections() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        let l = getrlimit(Resource::Nofile);
+        let r = setrlimit(Resource::Nofile, Rlimit { current: l.maximum, maximum: l.maximum });
+        let now = getrlimit(Resource::Nofile).current;
+        if r.is_err() || now.is_some_and(|n| n < 10_000) {
+            tracing::warn!(open_files = now, "the system allows only few connections at the same time; raise the limit of open files (nofile)");
+        }
+    }
 }
 
 async fn stop_signal() {

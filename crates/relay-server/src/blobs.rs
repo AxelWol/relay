@@ -1,9 +1,9 @@
 //! Files on disk. In encrypted channels they arrive encrypted; the server cannot open them.
 
 use crate::{App, Shared, auth::Auth, error::{Answer, fail, internal}};
-use axum::{Json, body::Body, extract::{Path, Query, State}, http::{HeaderMap, StatusCode, header}, response::{IntoResponse, Response}};
+use axum::{Json, body::Body, extract::{Path, Query, State}, http::{HeaderMap, HeaderValue, StatusCode, header}, response::{IntoResponse, Response}};
 use futures_util::StreamExt;
-use relay_federation::AskBlob;
+use relay_federation::{AskAvatar, AskBlob};
 use relay_proto::{policy::{Action, allowed}, *};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -23,7 +23,7 @@ impl App {
 
 pub async fn upload(State(app): State<Shared>, auth: Auth, Path(channel): Path<ChannelId>, headers: HeaderMap, body: Body) -> Answer<Json<Uploaded>> {
     let a = auth.actor();
-    let ch = app.store.channel_for(channel, &a).await?;
+    let ch = app.store.access(channel, &a).await?;
     if !allowed(&ch, a.role, ch.role_of(&a.addr), Action::Post) {
         return Err(fail(ErrorCode::Forbidden, "you cannot post in this channel"));
     }
@@ -63,6 +63,35 @@ pub async fn upload(State(app): State<Shared>, auth: Auth, Path(channel): Path<C
     Ok(Json(Uploaded { blob: id }))
 }
 
+/// A profile picture. The address contains its fingerprint, so apps can keep it for good.
+pub async fn avatar(State(app): State<Shared>, _: Auth, Path((user, hash)): Path<(UserAddr, String)>) -> Answer<Response> {
+    let gone = || fail(ErrorCode::NotFound, "not found");
+    let data = match app.store.avatar(&user, &hash).await? {
+        Some(d) => d,
+        None if app.store.local(&user).is_none() && app.store.avatar_in_use(&user, &hash).await? => {
+            let peer = app.store.peer(user.server()).await?;
+            let d = app.fed.avatar(&peer, &AskAvatar { user: user.clone(), hash: hash.clone() }).await?;
+            app.store.keep_avatar(&user, &hash, &d).await?;
+            d
+        }
+        None => return Err(gone()),
+    };
+    let mut h = file_headers();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(relay_store::avatars::image_type(&data).ok_or_else(gone)?));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
+    Ok((h, data).into_response())
+}
+
+/// The logo of the organisation. It stands on the page where people sign in, so everybody gets it.
+pub async fn logo(State(app): State<Shared>, Path(hash): Path<String>) -> Answer<Response> {
+    let gone = || fail(ErrorCode::NotFound, "not found");
+    let l = app.store.logo().filter(|l| l.hash == hash).ok_or_else(gone)?;
+    let mut h = file_headers();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(relay_store::avatars::image_type(&l.data.0).ok_or_else(gone)?));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    Ok((h, l.data.0.clone()).into_response())
+}
+
 #[derive(Deserialize)]
 pub struct Where {
     channel: ChannelId,
@@ -71,7 +100,7 @@ pub struct Where {
 
 pub async fn download(State(app): State<Shared>, auth: Auth, Path(id): Path<BlobId>, Query(w): Query<Where>, headers: HeaderMap) -> Answer<Response> {
     let a = auth.actor();
-    app.store.channel_for(w.channel, &a).await?;
+    app.store.access(w.channel, &a).await?;
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_owned);
     match w.server.filter(|s| *s != app.cfg.server) {
         None => {

@@ -11,19 +11,10 @@
 	{$RELAY_ACME}
 }
 
-{$RELAY_SERVER_NAME} {
-	tls {$RELAY_TLS} {
-		protocols tls1.3
-	}
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		-Server
-		-Via
-	}
-
+(relay) {
 	@server path /v1/* /fed/* /hooks/* /.well-known/relay
 	handle @server {
-		reverse_proxy server:8080 {
+		reverse_proxy {$RELAY_UPSTREAM:server:8080} {
 			# Long polling: an answer may take almost a minute.
 			transport http {
 				response_header_timeout 90s
@@ -58,4 +49,16 @@
 		# Neither addresses nor invitations end up in a log that nobody needs.
 		output discard
 	}
+}
+
+{$RELAY_SERVER_NAME} {
+	tls {$RELAY_TLS} {
+		protocols tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+		-Via
+	}
+	import relay
 }

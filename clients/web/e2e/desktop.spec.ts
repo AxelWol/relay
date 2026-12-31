@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
-import { a11y, PASSWORD, pdf, PNG, unique, write, test } from './help';
+import { a11y, entry, PASSWORD, pdf, PNG, test, unique, write } from './help';
 
 // The installed Windows app shows its interface in WebView2, which can be driven like Edge.
 // RELAY_DESKTOP is the path of relay.exe.
@@ -136,7 +136,7 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     expect(readdirSync(data)).toBeTruthy();
     expect(readFileSync(path.join(data, 'Relay', 'state')).includes('Werkstatt')).toBe(false);
     page = await start();
-    await page.getByRole('button', { name: /Werkstatt/ }).click();
+    await entry(page, /Werkstatt/).click();
     await expect(page.locator('.body', { hasText: 'Vom Schreibtisch' })).toBeVisible();
   });
 });

@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { errorText, language, setLanguage, t } from './i18n';
+import { errorText, type Lang, language, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
 import { base, core, deviceName, get, set, signedIn } from './relay';
 import type { SecretKind, ServerInfo } from './types';
+import { applyBrand, logo, title } from './theme';
 import { useSecret } from './Secret';
 import { Check, Copy, Field, Form, Problem, useTask } from './ui';
 
@@ -19,13 +20,12 @@ export function Auth() {
   const [server, setServer] = useState<ServerInfo>();
   const [problem, setProblem] = useState<string>();
   const [, redraw] = useState(0);
-  useEffect(() => { core.server_info(base()).then(setServer, (e) => setProblem(errorText(e))); }, []);
-  const other = language() === 'de' ? 'en' : 'de';
+  useEffect(() => { core.server_info(base()).then((s) => { applyBrand(s); setServer(s); }, (e) => setProblem(errorText(e))); }, []);
   return (
     <main className="start">
       <div className="brand">
-        <img src="/icon.svg" alt="" width="56" height="56" />
-        <p className="name">Relay</p>
+        {server?.logo ? <img className="logo" src={logo(server)} alt="" /> : <img src="/icon.svg" alt="" width="56" height="56" />}
+        <p className="name">{title(server)}</p>
         <p>{t('app.tagline')}</p>
       </div>
       <div className="sheet">
@@ -39,7 +39,9 @@ export function Auth() {
         )}
       </div>
       <footer>
-        <button className="link" lang={other} onClick={() => { setLanguage(other); redraw((n) => n + 1); }}>{other === 'de' ? 'Deutsch' : 'English'}</button>
+        <select className="language" aria-label={t('set.language')} value={language()} onChange={(e) => { setLanguage(e.target.value as Lang).then(() => redraw((n) => n + 1), (x) => setProblem(errorText(x))); }}>
+          {Object.entries(LANGUAGES).map(([l, name]) => <option key={l} value={l} lang={l}>{name}</option>)}
+        </select>
         {server?.imprint_url && <a href={server.imprint_url} rel="noreferrer">{t('auth.imprint')}</a>}
         {server?.privacy_url && <a href={server.privacy_url} rel="noreferrer">{t('auth.privacy')}</a>}
       </footer>

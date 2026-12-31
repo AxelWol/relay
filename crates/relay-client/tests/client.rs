@@ -225,14 +225,14 @@ async fn edits_reactions_files_search_and_unread() {
         texts(&anna, ch).await;
         let m = anna.timeline(ch).await.messages.into_iter().find(|m| m.id == id).unwrap();
         assert_eq!((m.body.as_str(), m.edited, m.reactions.len()), ("Bitte bis Freitag lesen", true, 1));
-        assert_eq!(ben.search("freitag").await.unwrap().iter().filter(|h| h.channel == ch).count(), 1);
-        assert_eq!(ben.search("quartal bericht").await.unwrap().iter().filter(|h| h.channel == ch).count(), 1);
+        assert_eq!(ben.search("freitag", false).await.unwrap().iter().filter(|h| h.channel == ch).count(), 1);
+        assert_eq!(ben.search("quartal bericht", false).await.unwrap().iter().filter(|h| h.channel == ch).count(), 1);
 
         anna.delete(ch, id).await.unwrap();
         texts(&ben, ch).await;
         let m = ben.timeline(ch).await.messages.into_iter().find(|m| m.id == id).unwrap();
         assert!(m.state == MessageState::Deleted && m.body.is_empty() && m.attachments.is_empty());
-        assert!(ben.search("freitag").await.unwrap().iter().all(|h| h.channel != ch));
+        assert!(ben.search("freitag", false).await.unwrap().iter().all(|h| h.channel != ch));
     }
     s.stop().await;
 }
@@ -307,8 +307,8 @@ async fn long_history_and_a_long_absence() {
     assert!(!ben.timeline(ch).await.has_older);
     let phone = login(&s, "ben", pw()).await.unwrap();
     assert!(phone.timeline(ch).await.messages.len() < 150, "only the newest part is loaded at first");
-    assert_eq!(phone.search("\"Nachricht 7\"").await.unwrap().len(), 0);
-    assert_eq!(phone.search("nachricht 77").await.unwrap().len(), 2); // 77 and 177
+    assert_eq!(phone.search("\"Nachricht 7\"", false).await.unwrap().len(), 0);
+    assert_eq!(phone.search("nachricht 77", false).await.unwrap().len(), 2); // 77 and 177
     s.stop().await;
 }
 
@@ -318,6 +318,12 @@ async fn encrypted_conversation_across_servers() {
     a.connect(&b).await;
     let (anna, ben) = (new(&a, "anna").await, new(&b, "ben").await);
     let ch = anna.create_channel(CreateChannel { federated: true, ..direct(&[&ben.me().await]) }).await.unwrap();
+    // The name comes from the other server, also later if that did not answer at first.
+    let title = async || { anna.poll(0).await.unwrap(); anna.snapshot().await.channels[0].title.clone() };
+    assert_eq!(title().await, "Ben");
+    sqlx::query("UPDATE channel_members SET display_name = 'ben' WHERE member = '@ben:b.test'").execute(&a.app.store.pool).await.unwrap();
+    relay_server::jobs::clean(&a.app).await;
+    assert_eq!(title().await, "Ben");
     anna.send(ch, Content::text("Hallo drueben")).await.unwrap();
     eventually("arrives", async || texts(&ben, ch).await == ["Hallo drueben"]).await;
     let f = ben.upload(ch, "foto.png", "image/png", Some("Ein Foto".into()), vec![9; 100_000]).await.unwrap();
@@ -371,5 +377,198 @@ async fn newcomers_are_never_locked_out() {
     for p in &people {
         assert!(texts(p, ch).await.contains(&"Alle da?".into()), "{} was locked out", p.me().await);
     }
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn threads_and_more_people_in_a_private_conversation() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben, carl) = (new(&s, "anna").await, new(&s, "ben").await, new(&s, "carl").await);
+    let ch = anna.create_channel(direct(&[&ben.me().await])).await.unwrap();
+    let answer = |to: EventId, text: &str| Content::Text { body: text.into(), reply_to: Some(to), mentions: vec![], attachments: vec![] };
+    let question = anna.send(ch, Content::text("Wann treffen wir uns?")).await.unwrap();
+    texts(&ben, ch).await;
+    let first = ben.send(ch, answer(question, "Um acht")).await.unwrap();
+    texts(&anna, ch).await;
+    let deeper = anna.send(ch, answer(first, "Geht auch neun?")).await.unwrap();
+    anna.send(ch, Content::text("Anderes Thema")).await.unwrap();
+    texts(&ben, ch).await;
+    let gone = ben.send(ch, answer(question, "weg damit")).await.unwrap();
+    ben.delete(ch, gone).await.unwrap();
+    // The rest is far more than one page.
+    for i in 0..130 { ben.send(ch, Content::text(format!("{i}"))).await.unwrap(); }
+    texts(&anna, ch).await;
+    let last = anna.send(ch, answer(deeper, "Also neun")).await.unwrap();
+
+    // A new device has only the end, and finds everything that belongs together.
+    let phone = login(&s, "ben", pw()).await.unwrap();
+    while phone.poll(0).await.unwrap() {}
+    assert!(!phone.timeline(ch).await.messages.iter().any(|m| m.id == question));
+    phone.load_thread(ch, last).await.unwrap();
+    for d in [&phone, &ben, &anna] {
+        while d.poll(0).await.unwrap() {}
+        let t = d.timeline(ch).await.messages;
+        let root = t.iter().find(|m| m.id == question).unwrap();
+        assert_eq!((root.answers, root.thread), (3, Some(question)), "a deleted answer does not count");
+        assert_eq!(t.iter().filter(|m| m.thread == Some(question) && m.state == MessageState::Ok).map(|m| m.body.as_str()).collect::<Vec<_>>(), ["Wann treffen wir uns?", "Um acht", "Geht auch neun?", "Also neun"]);
+        assert!(t.iter().any(|m| m.body == "Anderes Thema" && m.thread.is_none()));
+    }
+
+    // Carl joins the same conversation and can read it from the beginning.
+    ben.add_member(ch, &carl.me().await, Role::Member).await.unwrap();
+    carl.send(ch, Content::text("Da bin ich")).await.unwrap();
+    carl.load_thread(ch, question).await.unwrap();
+    assert!(carl.timeline(ch).await.messages.iter().any(|m| m.body == "Wann treffen wir uns?"));
+    assert!(texts(&anna, ch).await.contains(&"Da bin ich".into()));
+    assert_eq!(anna.snapshot().await.channels[0].title, "Ben, Carl");
+    // Without him, there is a separate conversation.
+    let two = anna.create_channel(direct(&[&ben.me().await])).await.unwrap();
+    assert_ne!(two, ch);
+    // Whoever was added can also leave.
+    carl.remove_member(ch, &carl.me().await).await.unwrap();
+    texts(&ben, ch).await;
+    ben.send(ch, Content::text("Carl ist weg")).await.unwrap();
+    assert!(texts(&anna, ch).await.contains(&"Carl ist weg".into()));
+    assert!(texts(&carl, ch).await.is_empty());
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn archive_search_backup_and_the_end() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben) = (new(&s, "anna").await, new(&s, "ben").await);
+    let phone = login(&s, "anna", pw()).await.unwrap();
+    let chat = anna.create_channel(direct(&[&ben.me().await])).await.unwrap();
+    let old = anna.create_channel(channel("Alt/Projekt", SecurityLevel::Open)).await.unwrap();
+    anna.send(old, Content::text("Budget von damals")).await.unwrap();
+    let photo = b"\x89PNG\r\n\x1a\nbild".to_vec();
+    let mut a = anna.upload(chat, "Foto 1.png", "image/png", None, photo.clone()).await.unwrap();
+    a.alt = Some("Ein Bild".into());
+    let q = anna.send(chat, Content::Text { body: "Das **Budget** <script>alert(1)</script>".into(), reply_to: None, mentions: vec![], attachments: vec![a] }).await.unwrap();
+    texts(&ben, chat).await;
+    ben.send(chat, Content::Reaction { target: q, emoji: "👍".into(), remove: false }).await.unwrap();
+    let see = async |c: &Client, id: ChannelId| { while c.poll(0).await.unwrap() {} c.snapshot().await.channels.into_iter().find(|c| c.id == id).unwrap() };
+
+    // Put away on one device, out of sight on all of them; Ben notices nothing.
+    see(&anna, chat).await;
+    anna.mark_read(chat).await.unwrap();
+    anna.change_prefs(prefs::Change::Archive { channel: chat, on: true }).await.unwrap();
+    anna.change_prefs(prefs::Change::Archive { channel: old, on: true }).await.unwrap();
+    assert!(see(&anna, chat).await.archived && see(&phone, chat).await.archived && see(&phone, old).await.archived);
+    assert!(!see(&ben, chat).await.archived);
+    assert_eq!(anna.search("budget", false).await.unwrap().len(), 0);
+    let hits = anna.search("budget", true).await.unwrap();
+    assert!(hits.len() == 2 && hits.iter().all(|h| h.archived));
+    // It comes back when somebody writes, without being asked for.
+    ben.send(chat, Content::text("Noch da?")).await.unwrap();
+    let c = see(&phone, chat).await;
+    assert!(!c.archived && c.unread == 1);
+    assert_eq!(phone.snapshot().await.newest, [chat]);
+
+    // A backup can be read without Relay.
+    let b = anna.backup(chat, true).await.unwrap();
+    assert_eq!((b.messages, b.files, b.missing), (2, 1, 0));
+    let has = |b: &[u8], what: &[u8]| b.windows(what.len()).any(|w| w == what);
+    assert!(b.name.starts_with("Ben ") && b.name.ends_with(".zip"));
+    assert!(has(&b.data, &photo) && has(&b.data, b"<b>Budget</b>") && has(&b.data, "👍 1".as_bytes()));
+    assert!(has(&b.data, b"</b> &lt;script&gt;alert") && !has(&b.data, b"</b> <script>"), "messages cannot do anything in the page");
+    let file = std::env::temp_dir().join(format!("relay-{}.zip", DeviceId::new()));
+    std::fs::write(&file, &b.data).unwrap();
+    // Any other program can open it.
+    let list = std::process::Command::new("tar").arg("-tf").arg(&file).output();
+    if let Ok(o) = list && cfg!(windows) { assert!(o.status.success() && has(&o.stdout, b"conversation.html"), "{o:?}"); }
+    let _ = std::fs::remove_file(file);
+    assert_eq!(anna.backup(chat, false).await.unwrap().files, 0);
+    assert_eq!(anna.backup(old, true).await.unwrap().name[..11], *"Alt_Projekt");
+
+    // Deleted for good.
+    assert!(anna.delete_channel(old).await.is_err(), "a channel has to be closed for everybody first");
+    anna.update_channel(old, &UpdateChannel { archived: Some(true), ..Default::default() }).await.unwrap();
+    anna.delete_channel(old).await.unwrap();
+    while phone.poll(0).await.unwrap() {}
+    assert!(phone.snapshot().await.channels.iter().all(|c| c.id != old));
+    anna.delete_channel(chat).await.unwrap();
+    assert_eq!(see(&ben, chat).await.title, "Anna", "Ben keeps his part, and it keeps its name");
+    assert_eq!(texts(&ben, chat).await.len(), 2);
+    ben.delete_channel(chat).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM channels) + (SELECT count(*) FROM events) + (SELECT count(*) FROM blobs) + (SELECT count(*) FROM vault)").fetch_one(&s.app.store.pool).await.unwrap();
+    assert_eq!(left, 0, "nobody is left who could read it");
+    s.stop().await;
+}
+
+/// News from the server that are older than a new channel must not make it disappear, together
+/// with the keys for writing in it.
+#[tokio::test]
+async fn new_channels_survive_old_news() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let phone = login(&s, "anna", pw()).await.unwrap();
+    while anna.poll(0).await.unwrap() {}
+    for i in 0..8 {
+        // The app waits for news, as it always does. They come from the phone at the moment in which
+        // this device creates a channel.
+        let (_, c) = tokio::join!(anna.poll(5), async {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            let c = channel(&format!("Neu {i}"), SecurityLevel::Protected);
+            tokio::join!(phone.change_prefs(prefs::Change::Newest { count: i }), anna.create_channel(c)).1.unwrap()
+        });
+        assert!(anna.snapshot().await.channels.iter().any(|x| x.id == c), "channel {i} is gone");
+        anna.send(c, Content::text("Da")).await.unwrap();
+        while anna.poll(0).await.unwrap() {}
+    }
+    s.stop().await;
+}
+
+/// If something cannot be fetched, the app tries again, but not without a pause.
+#[tokio::test]
+async fn trouble_with_one_channel_is_no_reason_to_hurry() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let c = anna.create_channel(channel("Kaputt", SecurityLevel::Open)).await.unwrap();
+    while anna.poll(0).await.unwrap() {}
+    let set = async |by: &str| { sqlx::query("UPDATE channels SET created_by = $2, version = version + 1 WHERE id = $1").bind(c.0).bind(by).execute(&s.app.store.pool).await.unwrap(); };
+    set("nobody at all").await;
+    let start = std::time::Instant::now();
+    for _ in 0..3 { assert!(anna.poll(25).await.unwrap()); }
+    let t = start.elapsed().as_secs_f32();
+    assert!((5.5..20.0).contains(&t), "three attempts within {t} s");
+    set("@anna:a.test").await;
+    assert!(anna.poll(0).await.unwrap() && !anna.poll(0).await.unwrap(), "all is well again");
+    s.stop().await;
+}
+
+/// A device that is running does not know yet that the person just signed in elsewhere. It must
+/// not take the new one for a device that was removed, or the two throw each other out for ever.
+#[tokio::test]
+async fn running_devices_accept_a_new_one() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let c = anna.create_channel(channel("Geräte", SecurityLevel::Protected)).await.unwrap();
+    while anna.poll(0).await.unwrap() {}
+    let phone = login(&s, "anna", pw()).await.unwrap();
+    for _ in 0..4 { for d in [&anna, &phone] { while d.poll(0).await.unwrap() {} } }
+    let changes: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE channel_id = $1 AND kind = 'commit'").bind(c.0).fetch_one(&s.app.store.pool).await.unwrap();
+    assert_eq!(changes, 1, "the new device lets itself in, once");
+    anna.send(c, Content::text("Hallo Telefon")).await.unwrap();
+    assert_eq!(texts(&phone, c).await, ["Hallo Telefon"]);
+    s.stop().await;
+}
+
+/// Every device of the person who creates a channel wants to set it up. The slower ones join.
+#[tokio::test]
+async fn several_devices_set_up_a_new_channel() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let (phone, tablet) = (login(&s, "anna", pw()).await.unwrap(), login(&s, "anna", pw()).await.unwrap());
+    for d in [&anna, &phone, &tablet] { while d.poll(0).await.unwrap() {} }
+    // As if the app had ended right after the server created the channel.
+    let r = serde_json::to_value(channel("Neu", SecurityLevel::Protected)).unwrap();
+    let c: ChannelId = serde_json::from_value(anna.api("POST", "/v1/channels", &r).await.unwrap()["id"].clone()).unwrap();
+    let (a, b, d) = tokio::join!(anna.poll(0), phone.poll(0), tablet.poll(0));
+    assert!(a.unwrap() && b.unwrap() && d.unwrap());
+    let changes: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE channel_id = $1 AND kind = 'commit'").bind(c.0).fetch_one(&s.app.store.pool).await.unwrap();
+    assert_eq!(changes, 2, "one sets it up, the other two are in at the first attempt");
+    phone.send(c, Content::text("Hallo")).await.unwrap();
+    for d in [&anna, &tablet] { assert_eq!(texts(d, c).await, ["Hallo"]); }
     s.stop().await;
 }

@@ -4,10 +4,12 @@
 //! The look, the texts and everything about encryption are shared with the React client.
 
 mod admin;
+mod arrange;
 mod auth;
 mod conversation;
 mod details;
 mod dom;
+mod face;
 mod lists;
 mod media;
 mod people;
@@ -83,7 +85,8 @@ fn App() -> Element {
     });
     use_effect(|| {
         let n: usize = SNAPSHOT.read().iter().flat_map(|s| &s.channels).map(|c| c.unread).sum();
-        let title = if n > 0 { format!("({n}) Relay") } else { "Relay".into() };
+        let name = SNAPSHOT.read().as_ref().map_or("Relay".to_owned(), |s| s.server.title().to_owned());
+        let title = if n > 0 { format!("({n}) {name}") } else { name };
         dom::relay_title(&title);
         #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
         dioxus::desktop::window().set_title(&title);

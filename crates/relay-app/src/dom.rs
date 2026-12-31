@@ -15,6 +15,7 @@ mod js {
         pub fn relay_begin(id: &str, mark: &str);
         pub fn relay_keep(id: &str);
         pub fn relay_look(lang: &str, theme: &str);
+        pub fn relay_brand(light: &str, dark: &str, icon: &str);
         pub fn relay_title(text: &str);
         pub fn relay_copy(text: &str);
         pub fn relay_print();
@@ -38,6 +39,7 @@ mod js {
         pub fn relay_url(bytes: &[u8], mime: &str) -> String;
         pub fn relay_free(url: &str);
         pub fn relay_save_file(bytes: &[u8], name: &str);
+        pub async fn relay_shrink(data: &str, what: &str) -> JsValue;
         pub async fn relay_lock(steal: bool, lost: &Closure<dyn FnMut()>) -> JsValue;
     }
 }
@@ -95,6 +97,7 @@ page! {
     relay_begin(id, mark);
     relay_keep(id);
     relay_look(lang, theme);
+    relay_brand(light, dark, icon);
     relay_title(text);
     relay_copy(text);
     relay_print();
@@ -107,6 +110,13 @@ page! {
     relay_write(id, what, text);
     relay_complete(id, value);
     relay_write_keys();
+}
+/// The only function of the page that answers.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn relay_shrink(data: &str, what: &str) -> Option<String> {
+    let code = format!("return await relay_shrink({}, {})", serde_json::Value::from(data), serde_json::Value::from(what));
+    let answer = dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval(&code));
+    answer.join::<String>().await.ok()
 }
 /// The same functions as an ordinary script for the window of the installed apps.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile", test)))]

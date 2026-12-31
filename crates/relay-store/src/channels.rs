@@ -24,6 +24,12 @@ pub(crate) async fn notify(c: &mut PgConnection, id: ChannelId) -> Result<()> {
     sqlx::query("SELECT pg_notify($1, $2)").bind(NOTIFY).bind(id.to_string()).execute(c).await?;
     Ok(())
 }
+/// For what only one person sees, for example how far they have read. Telling the whole channel
+/// would wake everybody each time somebody reads a message.
+pub(crate) async fn notify_person(c: &mut PgConnection, u: &UserAddr) -> Result<()> {
+    sqlx::query("SELECT pg_notify($1, $2)").bind(NOTIFY).bind(u.to_string()).execute(c).await?;
+    Ok(())
+}
 
 fn channel_row(r: &PgRow) -> Result<ChannelInfo> {
     Ok(ChannelInfo {
@@ -70,12 +76,22 @@ async fn load(c: &mut PgConnection, id: ChannelId, lock: bool, viewer: Option<&U
     let r = sqlx::query(q).bind(id.0).fetch_optional(&mut *c).await?.ok_or(StoreError::NotFound)?;
     let mut ch = channel_row(&r)?;
     let part = viewer.filter(|_| ch.level == SecurityLevel::Open && !ch.federated && ch.member_count > SHOW_ALL).map(|v| v.to_string());
-    ch.members = sqlx::query("SELECT member,display_name,role,bot,guest FROM (SELECT * FROM channel_members WHERE channel_id = $1 AND ($2::text IS NULL OR member = $2 OR role = 'admin') ORDER BY member IS NOT DISTINCT FROM $2 DESC, member LIMIT CASE WHEN $2::text IS NULL THEN NULL ELSE 50 END) m ORDER BY member")
+    ch.members = sqlx::query("SELECT member,display_name,role,bot,guest,avatar FROM (SELECT * FROM channel_members WHERE channel_id = $1 AND ($2::text IS NULL OR member = $2 OR role = 'admin') ORDER BY member IS NOT DISTINCT FROM $2 DESC, member LIMIT CASE WHEN $2::text IS NULL THEN NULL ELSE 50 END) m ORDER BY member")
         .bind(id.0).bind(part).fetch_all(c).await?.iter().map(member_row).collect::<Result<_>>()?;
     Ok(ch)
 }
+/// Loads a channel with nobody but `viewer` in the member list. Enough to decide what they may do,
+/// and quick no matter how many members there are.
+async fn load_for(c: &mut PgConnection, id: ChannelId, lock: bool, viewer: &UserAddr) -> Result<ChannelInfo> {
+    let q = if lock { "SELECT *, 0::bigint AS member_count FROM channels WHERE id = $1 FOR UPDATE" } else { "SELECT *, 0::bigint AS member_count FROM channels WHERE id = $1" };
+    let r = sqlx::query(q).bind(id.0).fetch_optional(&mut *c).await?.ok_or(StoreError::NotFound)?;
+    let mut ch = channel_row(&r)?;
+    ch.members = sqlx::query("SELECT member,display_name,role,bot,guest,avatar FROM channel_members WHERE channel_id = $1 AND member = $2")
+        .bind(id.0).bind(viewer.to_string()).fetch_all(c).await?.iter().map(member_row).collect::<Result<_>>()?;
+    Ok(ch)
+}
 fn member_row(r: &PgRow) -> Result<Member> {
-    Ok(Member { user: parse(r.try_get("member")?)?, display_name: r.try_get("display_name")?, role: parse(r.try_get("role")?)?, bot: r.try_get("bot")?, guest: r.try_get("guest")? })
+    Ok(Member { user: parse(r.try_get("member")?)?, display_name: r.try_get("display_name")?, role: parse(r.try_get("role")?)?, bot: r.try_get("bot")?, guest: r.try_get("guest")?, avatar: avatar(r)? })
 }
 async fn role_in(c: &mut PgConnection, id: ChannelId, u: &UserAddr) -> Result<Option<Role>> {
     let r: Option<String> = sqlx::query_scalar("SELECT role FROM channel_members WHERE channel_id = $1 AND member = $2").bind(id.0).bind(u.to_string()).fetch_optional(c).await?;
@@ -87,6 +103,15 @@ impl Store {
     pub async fn channel_for(&self, id: ChannelId, a: &Actor) -> Result<ChannelInfo> {
         let mut c = self.pool.acquire().await?;
         let ch = load(&mut c, id, false, Some(&a.addr)).await?;
+        self.readable(ch, a)
+    }
+    /// Like [`Self::channel_for`], but the member list has only this person and no count.
+    pub async fn access(&self, id: ChannelId, a: &Actor) -> Result<ChannelInfo> {
+        let mut c = self.pool.acquire().await?;
+        let ch = load_for(&mut c, id, false, &a.addr).await?;
+        self.readable(ch, a)
+    }
+    fn readable(&self, ch: ChannelInfo, a: &Actor) -> Result<ChannelInfo> {
         let role = ch.role_of(&a.addr);
         // "Public" means everybody on the server that manages the channel, not on every connected one.
         let foreign = ch.hub != self.server && role.is_none();
@@ -97,17 +122,25 @@ impl Store {
         load(&mut *self.pool.acquire().await?, id, false, None).await
     }
 
+    /// The server that manages a channel.
+    pub async fn hub(&self, id: ChannelId) -> Result<String> {
+        sqlx::query_scalar("SELECT hub FROM channels WHERE id = $1").bind(id.0).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)
+    }
+
     /// Part of the member list, for example for a search. `users` asks for certain people instead.
     pub async fn channel_members(&self, id: ChannelId, a: &Actor, q: &str, users: &[UserAddr], offset: i64, limit: i64) -> Result<Page<Member>> {
-        self.channel_for(id, a).await?;
+        self.access(id, a).await?;
         let names: Vec<String> = users.iter().map(|u| u.to_string()).collect();
-        let rows = sqlx::query("SELECT member,display_name,role,bot,guest, count(*) OVER () AS total FROM channel_members WHERE channel_id = $1 AND (member ILIKE $2 OR display_name ILIKE $2) AND (cardinality($3::text[]) = 0 OR member = ANY($3)) ORDER BY role_rank(role) = 3 DESC, lower(display_name), member OFFSET $4 LIMIT $5")
+        let rows = sqlx::query("SELECT member,display_name,role,bot,guest,avatar, count(*) OVER () AS total FROM channel_members WHERE channel_id = $1 AND (member ILIKE $2 OR display_name ILIKE $2) AND (cardinality($3::text[]) = 0 OR member = ANY($3)) ORDER BY role_rank(role) = 3 DESC, lower(display_name), member OFFSET $4 LIMIT $5")
             .bind(id.0).bind(like(q)).bind(&names).bind(offset.max(0)).bind(limit).fetch_all(&self.pool).await?;
         page(&rows, member_row)
     }
 
     pub(crate) async fn locked(&self, c: &mut PgConnection, id: ChannelId, a: &Actor, action: Action) -> Result<ChannelInfo> {
         let ch = load(c, id, true, Some(&a.addr)).await?;
+        self.permitted(ch, a, action)
+    }
+    fn permitted(&self, ch: ChannelInfo, a: &Actor, action: Action) -> Result<ChannelInfo> {
         let role = ch.role_of(&a.addr);
         if !allowed(&ch, a.role, role, Action::Read) {
             return Err(StoreError::NotFound);
@@ -156,7 +189,7 @@ impl Store {
         }
         bump(&mut tx, id).await?;
         let ch = load(&mut tx, id, false, None).await?;
-        if ch.kind == ChannelKind::Direct && !(2..=10).contains(&ch.members.len()) {
+        if ch.kind == ChannelKind::Direct && !(2..=policy::MAX_DIRECT_MEMBERS).contains(&ch.members.len()) {
             return Err(StoreError::invalid("a direct conversation has 2 to 10 people"));
         }
         tx.commit().await?;
@@ -180,16 +213,16 @@ impl Store {
         may_be_member(ch, u, role).map_err(StoreError::Forbidden)
     }
     async fn upsert_member(&self, c: &mut PgConnection, id: ChannelId, u: &UserAddr, role: Role) -> Result<()> {
-        let (name, srole) = match self.local(u) {
+        let (name, srole, avatar) = match self.local(u) {
             Some(n) => {
-                let r = sqlx::query("SELECT display_name, role FROM users WHERE username = $1").bind(n).fetch_one(&mut *c).await?;
-                (r.try_get::<String, _>("display_name")?, r.try_get::<String, _>("role")?)
+                let r = sqlx::query("SELECT display_name, role, avatar FROM users WHERE username = $1").bind(n).fetch_one(&mut *c).await?;
+                (r.try_get::<String, _>("display_name")?, r.try_get::<String, _>("role")?, r.try_get::<Option<String>, _>("avatar")?)
             }
-            None => (u.name().to_owned(), "member".into()),
+            None => (u.name().to_owned(), "member".into(), None),
         };
-        sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,own_role,bot,guest,read_seq) VALUES ($1,$2,$3,$4,$5,$5,$6,$7,(SELECT last_seq FROM channels WHERE id = $1))
+        sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,own_role,bot,guest,avatar,read_seq) VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8,(SELECT last_seq FROM channels WHERE id = $1))
              ON CONFLICT (channel_id,member) DO UPDATE SET role = EXCLUDED.role, own_role = EXCLUDED.own_role")
-            .bind(id.0).bind(u.to_string()).bind(u.server()).bind(name).bind(role.as_str()).bind(srole == "bot").bind(srole == "guest").execute(c).await?;
+            .bind(id.0).bind(u.to_string()).bind(u.server()).bind(name).bind(role.as_str()).bind(srole == "bot").bind(srole == "guest").bind(avatar).execute(c).await?;
         Ok(())
     }
 
@@ -211,7 +244,7 @@ impl Store {
     pub async fn send(&self, channel: ChannelId, ev: &SendEvent, a: &Actor) -> Result<Event> {
         let mut tx = self.pool.begin().await?;
         let action = if matches!(ev, SendEvent::EpochLink { .. }) { Action::Commit } else { Action::Post };
-        let ch = self.locked(&mut tx, channel, a, action).await?;
+        let ch = self.permitted(load_for(&mut tx, channel, true, &a.addr).await?, a, action)?;
         // Sending the same event twice (after a lost answer) must not duplicate it.
         if let Some(r) = sqlx::query("SELECT * FROM events WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(ev.id().0).fetch_optional(&mut *tx).await? {
             let e = event_row(&r)?;
@@ -344,6 +377,9 @@ impl Store {
                     return Err(denied);
                 }
                 self.check_new_member(c, ch, &m.user).await?;
+                if ch.kind == ChannelKind::Direct && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM channel_members WHERE channel_id = $1").bind(ch.id.0).fetch_one(&mut *c).await? >= policy::MAX_DIRECT_MEMBERS as i64 {
+                    return Err(StoreError::invalid("a private conversation has at most 10 people; create a channel for more"));
+                }
                 self.upsert_member(c, ch.id, &m.user, role).await?;
                 if through.is_some_and(|t| t > role as i32) {
                     // A member lets the group in, so this access ends together with the group's.
@@ -399,7 +435,25 @@ impl Store {
         }
         self.apply_member(&mut tx, &ch, a, m, true).await?;
         bump(&mut tx, channel).await?;
-        let ch = load(&mut tx, channel, false, Some(&a.addr)).await?;
+        let after = load(&mut tx, channel, false, Some(&a.addr)).await?;
+        // Nobody can ever read a private conversation again that everybody has left.
+        if ch.kind == ChannelKind::Direct && after.member_count == 0 {
+            erase_channel(&mut tx, channel).await?;
+        }
+        let ch = after;
+        tx.commit().await?;
+        Ok(ch)
+    }
+
+    /// Deletes a channel with everything in it. Only from the archive, so that a slip of the hand
+    /// can be taken back.
+    pub async fn delete_archived(&self, channel: ChannelId, a: &Actor) -> Result<ChannelInfo> {
+        let mut tx = self.pool.begin().await?;
+        let ch = self.locked(&mut tx, channel, a, Action::ChangeSettings).await?;
+        if !ch.archived {
+            return Err(StoreError::Conflict("archive the channel first".into()));
+        }
+        erase_channel(&mut tx, channel).await?;
         tx.commit().await?;
         Ok(ch)
     }
@@ -420,9 +474,17 @@ impl Store {
         if newcomers && (ch.visibility != Visibility::Public || ch.level != SecurityLevel::Open) {
             return Err(StoreError::invalid("only public channels can be open to new members"));
         }
-        sqlx::query("UPDATE channels SET name = $2, topic = $3, archived = $4, retention_days = $5, newcomers = $6 WHERE id = $1")
-            .bind(channel.0).bind(&name).bind(&topic).bind(u.archived.unwrap_or(ch.archived)).bind(retention.map(|d| d as i32)).bind(newcomers).execute(&mut *tx).await?;
-        self.append(&mut tx, channel, a, EventId::new(), EventKind::ChannelUpdate, json!({"name": name, "topic": topic, "retention_days": retention, "archived": u.archived.unwrap_or(ch.archived), "newcomers": newcomers}), None).await?;
+        let federated = u.federated.unwrap_or(ch.federated);
+        if federated != ch.federated {
+            policy::validate_channel(ch.kind, ch.team, ch.visibility, ch.level, federated).map_err(StoreError::invalid)?;
+            let copies: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM peer_cursors WHERE channel_id = $1) OR EXISTS (SELECT 1 FROM channel_members WHERE channel_id = $1 AND server <> $2)").bind(channel.0).bind(&self.server).fetch_one(&mut *tx).await?;
+            if !federated && copies {
+                return Err(StoreError::Conflict("other servers already have a copy of this channel".into()));
+            }
+        }
+        sqlx::query("UPDATE channels SET name = $2, topic = $3, archived = $4, retention_days = $5, newcomers = $6, federated = $7 WHERE id = $1")
+            .bind(channel.0).bind(&name).bind(&topic).bind(u.archived.unwrap_or(ch.archived)).bind(retention.map(|d| d as i32)).bind(newcomers).bind(federated).execute(&mut *tx).await?;
+        self.append(&mut tx, channel, a, EventId::new(), EventKind::ChannelUpdate, json!({"name": name, "topic": topic, "retention_days": retention, "archived": u.archived.unwrap_or(ch.archived), "newcomers": newcomers, "federated": federated}), None).await?;
         bump(&mut tx, channel).await?;
         let ch = load(&mut tx, channel, false, Some(&a.addr)).await?;
         tx.commit().await?;
@@ -493,11 +555,36 @@ impl Store {
              OR $6 AND visibility = 'public' AND newcomers AND hub = $4 OR $5 AND (visibility = 'public' AND hub = $4 OR visibility = 'team' AND team_id IN (SELECT team_id FROM team_members t JOIN users u ON u.id = t.user_id WHERE u.username = $3))) ORDER BY lower(name) LIMIT 100")
             .bind(a.addr.to_string()).bind(like(query)).bind(a.addr.name()).bind(&self.server).bind(!a.role.is_limited()).bind(a.role == ServerRole::Newcomer).fetch_all(&self.pool).await?.iter().map(channel_row).collect()
     }
+    /// What people of connected servers can find here. Nobody's name is part of it.
+    pub async fn discover_for_peers(&self, query: &str) -> Result<Vec<ChannelInfo>> {
+        let mut v: Vec<ChannelInfo> = sqlx::query("SELECT c.*, (SELECT count(*) FROM channel_members n WHERE n.channel_id = c.id) AS member_count FROM channels c
+             WHERE NOT archived AND kind = 'channel' AND visibility = 'public' AND federated AND hub = $1 AND (name ILIKE $2 OR topic ILIKE $2) ORDER BY lower(name) LIMIT 100")
+            .bind(&self.server).bind(like(query)).fetch_all(&self.pool).await?.iter().map(channel_row).collect::<Result<_>>()?;
+        for c in &mut v { c.created_by = UserAddr::new("someone", &self.server).unwrap_or_else(|_| c.created_by.clone()); }
+        Ok(v)
+    }
+    /// Somebody from a connected server joins a public channel on their own.
+    pub async fn join_from_peer(&self, channel: ChannelId, user: &UserAddr) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let ch = load(&mut tx, channel, true, Some(user)).await?;
+        if ch.hub != self.server || !ch.federated || ch.archived || ch.kind != ChannelKind::Channel || ch.visibility != Visibility::Public {
+            return Err(StoreError::NotFound);
+        }
+        if ch.role_of(user).is_none() {
+            self.check_new_member(&mut tx, &ch, user).await?;
+            self.upsert_member(&mut tx, channel, user, Role::Member).await?;
+            let a = Actor { addr: user.clone(), role: ServerRole::Member, device: None };
+            self.append(&mut tx, channel, &a, EventId::new(), EventKind::Membership, serde_json::to_value(MembershipPayload::Added { user: user.clone(), role: Role::Member })?, None).await?;
+            bump(&mut tx, channel).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
     pub async fn set_read(&self, channel: ChannelId, user: &UserAddr, seq: i64) -> Result<()> {
         let mut c = self.pool.acquire().await?;
         let n = sqlx::query("UPDATE channel_members SET read_seq = LEAST($3, (SELECT last_seq FROM channels WHERE id = $1)) WHERE channel_id = $1 AND member = $2 AND read_seq < $3")
             .bind(channel.0).bind(user.to_string()).bind(seq).execute(&mut *c).await?.rows_affected();
-        if n > 0 { notify(&mut c, channel).await } else { Ok(()) }
+        if n > 0 { notify_person(&mut c, user).await } else { Ok(()) }
     }
 
     /// Full-text search in open channels. The join limits it to channels the person belongs to.
@@ -514,6 +601,17 @@ pub(crate) async fn insert_event(c: &mut PgConnection, e: &Event, search: Option
         .bind(e.channel.0).bind(e.seq).bind(e.id.0).bind(e.kind.as_str()).bind(e.sender.to_string()).bind(e.device.map(|d| d.0)).bind(e.at).bind(&e.payload).bind(search)
         .execute(c).await?.rows_affected();
     Ok(n > 0)
+}
+
+/// Files go to the trash by a trigger, everything else with the channel. Other servers with a copy
+/// hear about it with the next delivery.
+pub(crate) async fn erase_channel(c: &mut PgConnection, id: ChannelId) -> Result<()> {
+    sqlx::query("INSERT INTO deleted_channels (server, channel_id) SELECT server, channel_id FROM peer_cursors WHERE channel_id = $1 ON CONFLICT DO NOTHING").bind(id.0).execute(&mut *c).await?;
+    sqlx::query("SELECT pg_notify($2, member) FROM channel_members WHERE channel_id = $1").bind(id.0).bind(NOTIFY).execute(&mut *c).await?;
+    // Keys that nothing is left for.
+    sqlx::query("DELETE FROM vault WHERE channel_id = $1").bind(id.0).execute(&mut *c).await?;
+    sqlx::query("DELETE FROM channels WHERE id = $1").bind(id.0).execute(c).await?;
+    Ok(())
 }
 
 /// Replaces the text of a message in place, so that searching and exporting show the current one.

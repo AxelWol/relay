@@ -1,4 +1,4 @@
-import { administrator, DEV, pdf, person, startChat, test } from './help';
+import { administrator, DEV, entry, pdf, person, startChat, test } from './help';
 
 // Makes the pictures of the documentation: PICTURES=../../docs/images npx playwright test pictures
 const dir = process.env['PICTURES'];
@@ -26,7 +26,7 @@ test('pictures for the documentation', async ({ browser }) => {
   await channel(`news-${kim.user.slice(-3)}`, 'What everybody should know', 'Postcard');
   await channel('garden project', 'Planning for spring', 'Letter');
   await startChat(page, lee.user);
-  await lee.page.getByRole('button', { name: /Kim/ }).click();
+  await entry(lee.page, /Kim/).click();
   await say(page, 'Good morning! Did you see the new **plan** for the garden?');
   await say(lee.page, 'Not yet. Can you send it to me?');
   const plan = await page.evaluate(() => {

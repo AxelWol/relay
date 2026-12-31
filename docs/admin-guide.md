@@ -39,7 +39,7 @@ People with the role *administrator* find **Administration** on the left, in eve
 | Area | What you do there |
 |---|---|
 | Overview | Numbers, state of e-mail, age of the last backup |
-| Server settings | Name, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
+| Server settings | Name, colour and logo, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
 | Accounts | Find, invite, block, sign out, change roles; also for hundreds of people at once |
 | Groups | Create groups, put people in, see what each group opens |
 | Teams | Members and groups of each team |
@@ -49,6 +49,24 @@ People with the role *administrator* find **Administration** on the left, in eve
 ![Server settings in the administration.](images/settings.png)
 
 What you set here applies at once, to all people who are signed in, and takes precedence over `.env`. `relay-admin settings reset KEY` gives the value from `.env` back.
+
+### Name, colour and logo
+
+Under *Server settings → Appearance* people see at a glance whose Relay this is: on the page where they sign in, above the list, in the title of the window and as the sender of e-mails.
+
+* **Colour:** one is enough. Relay derives a shade for light and one for dark, and changes yours where text would be hard to read. A bright yellow, for example, becomes a dark one on white.
+* **Logo:** PNG, JPEG or WebP; the app makes it smaller. It always stands on white, so it needs no version for dark. SVG files become PNG in the browser and in the app, because SVG can contain scripts. Everybody can see the logo without signing in.
+* The colours and signs of *Postcard*, *Letter* and *Sealed letter* stay the same everywhere, so nobody can make a postcard look like a letter.
+* People on connected servers keep the look of their own server.
+
+The same on the command line, where a logo may have 128 KB:
+
+```bash
+relay-admin settings set display_name "Example Hospital"
+relay-admin settings set brand_color "#b3123c"
+docker compose -f /opt/relay/deploy/compose.yaml exec -T server relay-admin settings logo - < logo.png
+relay-admin settings logo                    # without a file: removes the logo
+```
 
 ## Who can sign up
 
@@ -97,6 +115,7 @@ relay-admin mail test you@example.org
 
 `smtps://` is usual for port 465, `smtp://…:587` uses STARTTLS. Without encryption Relay sends only to a mail server on the same machine.
 
+* An e-mail is in the language that the person uses in Relay.
 * People enter their address themselves and confirm it with a code. Administrators do not see it.
 * A notice contains the names of open channels and numbers, for encrypted ones only a number. **Never** a message or a sender.
 * Both uses can be switched off separately in the server settings.
@@ -128,7 +147,7 @@ In `deploy/.env`. Apply with `docker compose up -d`. Those marked with * can be 
 | `RELAY_MAIL_FROM` | empty | Sender of e-mails |
 | `RELAY_MAX_UPLOAD_MB` * | 200 | Largest file |
 | `RELAY_AUDIT_DAYS` | 365 | How long the audit log is kept |
-| `RELAY_REQUESTS_PER_MINUTE` | 2400 | Per person |
+| `RELAY_REQUESTS_PER_MINUTE` | 2400 | Per device. Faster ones are held back, and refused only if they go on |
 | `RELAY_SIGN_UPS_PER_HOUR` | 120 | Per network address. Raise it while a whole office signs up |
 | `RELAY_BIND`, `RELAY_HTTP_PORT`, `RELAY_HTTPS_PORT` | all, 80, 443 | Where Relay listens |
 
@@ -153,7 +172,7 @@ It writes directly to the database, so it also works while the server is stopped
 | Find people | `relay-admin user list kim`, with `--role`, `--group`, `--blocked` |
 | Change the role | `relay-admin user role kim admin` |
 | Change many at once | `relay-admin user change --in-group Interns --block`. Shows how many and asks |
-| Settings | `settings show`, `settings set registration newcomer`, `settings reset registration` |
+| Settings | `settings show`, `settings set registration newcomer`, `settings reset registration`, `settings logo FILE` |
 | Groups | `group list`, `group create`, `group add`, `group remove`, `group members`, `group link`, `group unlink`, `group delete` |
 | Somebody leaves | `relay-admin user block kim` |
 | Laptop stolen | `relay-admin user sign-out kim` |

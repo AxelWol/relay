@@ -77,6 +77,26 @@ async fn only_administrators_manage_the_server() {
     assert_eq!(root.call(Method::PUT, "/v1/admin/settings", json!({ "session_days": 0 })).await.0, 400);
     assert_eq!(root.call(Method::PUT, "/v1/admin/settings", json!({ "smtp_password": "x" })).await.0, 400, "unknown settings are refused");
 
+    // The look of the organisation is there before anybody signs in.
+    assert_eq!((i.title(), &i.colors, &i.logo), ("Relay", &None, &None));
+    root.ok(Method::PUT, "/v1/admin/settings", json!({ "display_name": "Gartenfreunde", "registration": "invite", "brand_color": "#ffcc00" })).await;
+    let logo = |data: &[u8]| json!({ "data": B64(data.to_vec()) });
+    let png = b"\x89PNG\r\n\x1a\nlogo";
+    root.ok(Method::PUT, "/v1/admin/logo", logo(png)).await;
+    let i = info().await;
+    assert_eq!(i.title(), "Gartenfreunde");
+    let c = i.colors.unwrap();
+    assert!(c.light != "#ffcc00" && c.dark == "#ffcc00", "yellow is darker on paper: {c:?}");
+    let r = Client::new().get(format!("{}/v1/logo/{}", s.url, i.logo.unwrap())).send().await.unwrap();
+    assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap()), (200, "image/png"));
+    assert_eq!(r.bytes().await.unwrap().as_ref(), png);
+    assert_eq!(Client::new().get(format!("{}/v1/logo/x", s.url)).send().await.unwrap().status(), 404);
+    for bad in [logo(b"<svg onload='x'/>"), logo(&[&png[..], &vec![0; 128 * 1024]].concat())] { assert_eq!(root.call(Method::PUT, "/v1/admin/logo", bad).await.0, 400); }
+    assert_eq!(anna.call(Method::PUT, "/v1/admin/logo", logo(png)).await.0, 403);
+    assert_eq!(root.call(Method::PUT, "/v1/admin/settings", json!({ "brand_color": "red" })).await.0, 400);
+    root.ok(Method::PUT, "/v1/admin/logo", json!({ "data": null })).await;
+    assert_eq!(info().await.logo, None);
+
     // Appointing an administrator needs the password.
     let make = json!({ "whom": { "users": [anna.addr] }, "action": { "do": "role", "role": "admin" } });
     assert_eq!(root.call(Method::POST, "/v1/admin/accounts", make.clone()).await.0, 400);

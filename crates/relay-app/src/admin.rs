@@ -1,7 +1,7 @@
 //! What administrators of the server do. Nothing here gives access to messages. All lists are
 //! searched and paged by the server, so they also work with many thousand accounts.
 
-use crate::{lists::*, people::*, settings::Invite, sidebar::TeamMembers, store::*, texts::{LANG, date_time, size, t, tn, tv}, ui::*};
+use crate::{face::Logo, lists::*, people::*, platform, settings::Invite, sidebar::TeamMembers, store::*, texts::{LANG, date_time, size, t, tn, tv}, ui::*};
 use chrono::{DateTime, Utc};
 use dioxus::prelude::*;
 use relay_client::Secret;
@@ -118,7 +118,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
             name: s.display_name.or(e.display_name).unwrap_or_default(), imprint: s.imprint_url.or(e.imprint_url).unwrap_or_default(), privacy: s.privacy_url.or(e.privacy_url).unwrap_or_default(),
             joining: s.registration.or(e.registration).unwrap_or(Registration::Invite), teams: s.teams_by_admins.or(e.teams_by_admins).unwrap_or(false), channels: s.channels_by_admins.or(e.channels_by_admins).unwrap_or(false),
             notices: s.email_notices.or(e.email_notices).unwrap_or(false), reset: s.email_reset.or(e.email_reset).unwrap_or(false),
-            days: number(s.newcomer_days), keep: number(s.retention_days), upload: number(s.max_upload_mb.or(e.max_upload_mb)), session: number(s.session_days.or(e.session_days)),
+            color: s.brand_color.unwrap_or_default(), days: number(s.newcomer_days), keep: number(s.retention_days), upload: number(s.max_upload_mb.or(e.max_upload_mb)), session: number(s.session_days.or(e.session_days)),
         }
     };
     let own = use_signal(|| settings);
@@ -126,6 +126,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
     let name = use_signal(|| shown.name.clone());
     let imprint = use_signal(|| shown.imprint.clone());
     let privacy = use_signal(|| shown.privacy.clone());
+    let mut color = use_signal(|| shown.color.clone());
     let days = use_signal(|| shown.days.clone());
     let keep = use_signal(|| shown.keep.clone());
     let upload = use_signal(|| shown.upload.clone());
@@ -144,7 +145,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
         let number = |v: Signal<String>| v.peek().trim().parse::<u32>().ok();
         let s = ServerSettings {
             display_name: text(&f.name, &name.peek(), o.display_name), imprint_url: text(&f.imprint, &imprint.peek(), o.imprint_url), privacy_url: text(&f.privacy, &privacy.peek(), o.privacy_url),
-            registration: changed(&f.joining, val(joining), o.registration), newcomer_days: number(days), default_groups: groups.peek().iter().map(|g| g.id).collect(),
+            brand_color: Some(color.peek().trim().to_owned()).filter(|c| !c.is_empty()), registration: changed(&f.joining, val(joining), o.registration), newcomer_days: number(days), default_groups: groups.peek().iter().map(|g| g.id).collect(),
             teams_by_admins: changed(&f.teams, val(teams), o.teams_by_admins), channels_by_admins: changed(&f.channels, val(channels), o.channels_by_admins), retention_days: number(keep),
             max_upload_mb: if *upload.peek() == f.upload { o.max_upload_mb } else { number(upload) }, session_days: if *session.peek() == f.session { o.session_days } else { number(session) },
             email_notices: changed(&f.notices, val(notices), o.email_notices), email_reset: changed(&f.reset, val(reset), o.email_reset),
@@ -153,7 +154,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
         let (mut own, mut first) = (own, first);
         first.set(Shown {
             name: val(name), imprint: val(imprint), privacy: val(privacy), joining: val(joining), teams: val(teams), channels: val(channels), notices: val(notices), reset: val(reset),
-            days: val(days), keep: val(keep), upload: val(upload), session: val(session),
+            color: val(color), days: val(days), keep: val(keep), upload: val(upload), session: val(session),
         });
         own.set(s);
         saved.set(true);
@@ -171,6 +172,12 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
                 Field { label: t("admin.s_name"), value: name, required: true }
                 Field { label: t("admin.s_imprint"), kind: "url", value: imprint, optional: true }
                 Field { label: t("admin.s_privacy"), kind: "url", value: privacy, optional: true }
+            }
+            fieldset {
+                legend { {t("admin.s_look")} }
+                Field { label: t("admin.s_color"), hint: t("admin.s_color_hint"), value: color, pattern: "#[0-9a-fA-F]{{6}}", optional: true }
+                input { class: "color", r#type: "color", aria_label: t("admin.s_color_pick"), value: if color.read().len() == 7 { color() } else { "#0b5c6b".into() }, oninput: move |e| color.set(e.value()) }
+                LogoField {}
             }
             fieldset {
                 legend { {t("admin.s_joining")} }
@@ -203,9 +210,44 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
         }
     }
 }
+/// Saved at once, like a profile picture.
+#[component]
+fn LogoField() -> Element {
+    let mut done = use_signal(|| false);
+    let task = use_task();
+    let Some(server) = SNAPSHOT.read().as_ref().map(|s| s.server.clone()) else { return rsx! {} };
+    let save = move |file: Option<dioxus::html::FileData>| task.run(async move {
+        done.set(false);
+        let data = match file {
+            Some(f) => {
+                let no = || relay_client::Error::Invalid("picture", "this picture cannot be used");
+                let data = f.read_bytes().await.map_err(|_| no())?;
+                Some(B64(platform::shrink(&data, "logo").await.ok_or_else(no)?))
+            }
+            None => None,
+        };
+        api("PUT", "/v1/admin/logo", json!({ "data": data })).await?;
+        done.set(true);
+        Ok(())
+    });
+    rsx! {
+        div { class: "field",
+            p { class: "hint", {t("admin.s_logo_hint")} }
+            div { class: "with-face",
+                if server.logo.is_some() { Logo { server: server.clone(), size: "28" } }
+                div { class: "buttons",
+                    label { class: "button", {t("admin.s_logo_upload")} input { class: "sr", r#type: "file", accept: "image/*", onchange: move |e: FormEvent| if let Some(f) = e.files().into_iter().next() { save(Some(f)) } } }
+                    if server.logo.is_some() { button { r#type: "button", onclick: move |_| save(None), {t("admin.s_logo_remove")} } }
+                }
+            }
+            p { role: "status", if done() { {t("common.saved")} } }
+            Problem { text: (task.error)() }
+        }
+    }
+}
 #[derive(Clone, PartialEq)]
 struct Shown {
-    name: String, imprint: String, privacy: String, joining: Registration, teams: bool, channels: bool, notices: bool, reset: bool, days: String, keep: String, upload: String, session: String,
+    name: String, imprint: String, privacy: String, joining: Registration, teams: bool, channels: bool, notices: bool, reset: bool, color: String, days: String, keep: String, upload: String, session: String,
 }
 
 const ROLES: [&str; 5] = ["newcomer", "member", "guest", "bot", "admin"];

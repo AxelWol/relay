@@ -7,29 +7,36 @@ import type { ChannelView } from './types';
 import { Dialog, Field } from './ui';
 
 export interface Command { name: string; help: string }
-/** The emoji, its name in English and German, and more words to search for in both. */
-type Entry = [emoji: string, en: string, de: string, enWords: string, deWords: string];
-export interface Group { en: string; de: string; list: Entry[] }
+/** The emoji, its name in the language of the person, and more words to search for. */
+type Entry = [emoji: string, name: string, words: string];
+export interface Group { name: string; list: Entry[] }
 
-let loaded: Promise<Group[]> | undefined;
+let loaded: { lang: string; all: Promise<Group[]> } | undefined;
+export async function loadEmojis(): Promise<Group[]> {
+  const [list, own] = await Promise.all([
+    import('../../../locales/emoji.json').then((m) => m.default),
+    import(`../../../locales/emoji/${language()}.json`).then((m: { default: { groups: string[]; names: [string, string][] } }) => m.default),
+  ]);
+  const names = own.names.values();
+  return list.map((g, i) => ({ name: own.groups[i] ?? '', list: g.map((e): Entry => [e, ...(names.next().value ?? ['', ''])] as Entry) }));
+}
 /** Loaded when somebody needs it, because the list is long. */
 export function useEmojis(wanted: boolean): Group[] {
   const [all, setAll] = useState<Group[]>([]);
   useEffect(() => {
     if (!wanted) return;
-    loaded ??= import('../../../locales/emoji.json').then((m) => m.default as unknown as Group[]);
-    void loaded.then(setAll, () => { loaded = undefined; });
+    if (loaded?.lang !== language()) loaded = { lang: language(), all: loadEmojis() };
+    void loaded.all.then(setAll, () => { loaded = undefined; });
   }, [wanted]);
   return all;
 }
-export const nameOf = (e: Entry) => (language() === 'de' ? e[2] : e[1]);
 /** The best ones first: the word in the name, then in the other words, then somewhere inside. */
 export function search(all: Group[], text: string): Entry[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const rank = (e: Entry) => {
-    const name = ` ${nameOf(e).toLowerCase()} `;
-    const more = ` ${language() === 'de' ? e[4] : e[3]} `;
+    const name = ` ${e[1].toLowerCase()} `;
+    const more = ` ${e[2]} `;
     return Math.max(...words.map((w) => [name.includes(` ${w} `), more.includes(` ${w} `), name.includes(` ${w}`), more.includes(` ${w}`), name.includes(w)].indexOf(true) >>> 0));
   };
   return all.flatMap((g) => g.list).map((e) => ({ e, r: rank(e) })).filter((x) => x.r < 5).toSorted((a, b) => a.r - b.r).map((x) => x.e);
@@ -41,7 +48,6 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   const [at, setAt] = useState(0);
   const found = useMemo(() => search(all, text), [all, text]);
   const word = text.trim();
-  const name = (g: Group) => g[language()];
   const group = all[at];
   const list = word ? found : group?.list ?? [];
   return (
@@ -52,12 +58,12 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
       <p role="status" className="hint">{word && t('emoji.found', { n: found.length })}</p>
       {!word && (
         <nav className="areas" aria-label={t('emoji.title')}>
-          {all.map((g, i) => <button key={g.en} title={name(g)} aria-label={name(g)} aria-current={i === at ? 'true' : undefined} onClick={() => setAt(i)}>{g.list[0]?.[0]}</button>)}
+          {all.map((g, i) => <button key={g.name} title={g.name} aria-label={g.name} aria-current={i === at ? 'true' : undefined} onClick={() => setAt(i)}>{g.list[0]?.[0]}</button>)}
         </nav>
       )}
       {group && (
-        <div className="emojis" role="group" aria-label={word ? t('emoji.title') : name(group)} data-arrows>
-          {list.map((e, i) => <button key={e[0]} type="button" tabIndex={i ? -1 : 0} title={nameOf(e)} aria-label={nameOf(e)} onClick={() => onPick(e[0])}>{e[0]}</button>)}
+        <div className="emojis" role="group" aria-label={word ? t('emoji.title') : group.name} data-arrows>
+          {list.map((e, i) => <button key={e[0]} type="button" tabIndex={i ? -1 : 0} title={e[1]} aria-label={e[1]} onClick={() => onPick(e[0])}>{e[0]}</button>)}
         </div>
       )}
     </Dialog>

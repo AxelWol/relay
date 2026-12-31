@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, useRelay } from './relay';
+import { logo } from './theme';
 import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
 import { Check, Choice, Dialog, Field, Form, LevelIcon, Problem, Select, useAsk, useTask } from './ui';
+import { ArchiveDialog, ArrangeDialog } from './Arrange';
+import { Avatar } from './Avatar';
 import { NewMessage, PersonPicker, short } from './People';
 import { Admin } from './Admin';
 import { GroupAccess, More, usePages } from './Lists';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
 
-type Open = 'admin' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings';
+type Open = 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings';
 
 export function useTeams() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -18,13 +21,18 @@ export function useTeams() {
   return { teams, load };
 }
 
-function Entry({ c, current }: { c: ChannelView; current: boolean }) {
+function Entry({ c, current, twin }: { c: ChannelView; current: boolean; twin: boolean }) {
+  const { snapshot } = useRelay();
+  const others = c.info.members.filter((m) => m.user !== snapshot?.me.user);
+  // One person: their picture. Several: letters of the first names.
+  const one = others.length === 1 ? others[0] : undefined;
   return (
     <li>
       <button className="entry" aria-current={current ? 'page' : undefined} onClick={() => void open(c.id)}>
-        {c.info.kind === 'channel' && <LevelIcon level={c.info.level} />}
+        {c.info.kind === 'channel' ? <LevelIcon level={c.info.level} /> : <Avatar user={one?.user ?? c.id} name={c.title} avatar={one?.avatar} size="small" />}
         <span className="grow">
           {c.title}
+          {twin && <span className="quiet small"> {t('side.on_server', { server: c.info.hub })}</span>}
           {c.info.kind === 'channel' && <span className="sr">, {t(`level.${c.info.level}`)}</span>}
           {c.typing.length > 0 && <span className="quiet small"> …</span>}
         </span>
@@ -51,9 +59,21 @@ export function Sidebar() {
     return () => removeEventListener('keydown', key);
   }, []);
   if (!snapshot) return null;
-  const direct = snapshot.channels.filter((c) => c.info.kind === 'direct');
-  const channels = snapshot.channels.filter((c) => c.info.kind === 'channel');
+  const { favourites, categories } = snapshot.prefs;
+  const all = snapshot.channels.filter((c) => !c.archived);
+  const find = (ids: string[]) => ids.flatMap((id) => all.find((c) => c.id === id) ?? []);
+  const sorted = new Set([...favourites, ...categories.flatMap((x) => x.channels)]);
+  const rest = all.filter((c) => !sorted.has(c.id));
+  const direct = rest.filter((c) => c.info.kind === 'direct');
+  const channels = rest.filter((c) => c.info.kind === 'channel');
+  // Two servers may each have a channel called "News".
+  const names = new Map<string, Set<string>>();
+  for (const c of all) if (c.info.kind === 'channel') names.set(c.title, (names.get(c.title) ?? new Set()).add(c.info.hub));
+  const byName = (l: ChannelView[]) => l.toSorted((a, b) => a.title.localeCompare(b.title));
   const groups: [string, ChannelView[]][] = [
+    [t('side.newest'), find(snapshot.newest)],
+    [t('side.favourites'), byName(find(favourites))],
+    ...categories.map((x): [string, ChannelView[]] => [x.name, byName(find(x.channels))]),
     ...teams.map((x): [string, ChannelView[]] => [x.name, channels.filter((c) => c.info.team === x.id)]),
     [t('side.channels'), channels.filter((c) => !teams.some((x) => x.id === c.info.team))],
     [t('side.direct'), direct],
@@ -64,7 +84,7 @@ export function Sidebar() {
   return (
     <nav className="side" aria-label={t('side.label')}>
       <header>
-        <img src="/icon.svg" alt="" width="28" height="28" />
+        {snapshot.server.logo ? <img className="logo" src={logo(snapshot.server)} alt="" /> : <img src="/icon.svg" alt="" width="28" height="28" />}
         <span className="grow"><strong>{snapshot.server.display_name}</strong></span>
         <button className="plain" aria-keyshortcuts="Control+K" onClick={() => setDialog('search')}>{t('side.search')}</button>
       </header>
@@ -72,22 +92,25 @@ export function Sidebar() {
       <div className="lists">
         {newcomer && <p className="hint">{t('side.newcomer')}</p>}
         {!newcomer && !snapshot.channels.length && <p>{t('side.empty')}</p>}
-        {groups.filter((g) => g[1].length).map(([name, list]) => (
-          <section key={name}>
+        {groups.filter((g) => g[1].length).map(([name, list], i) => (
+          <section key={`${i} ${name}`} aria-label={name}>
             <h2>{name}</h2>
-            <ul>{list.map((c) => <Entry key={c.id} c={c} current={c.id === current} />)}</ul>
+            <ul>{list.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={(names.get(c.title)?.size ?? 0) > 1} />)}</ul>
           </section>
         ))}
-        {(may || newcomer) && (
+        {(
           <ul className="more">
+            {snapshot.channels.length > 0 && <li><button className="link" onClick={() => setDialog('arrange')}>{t('side.arrange')}</button></li>}
+            {snapshot.channels.some((c) => c.archived) && <li><button className="link" onClick={() => setDialog('archive')}>{t('side.archive')}</button></li>}
             {may && (admin || !snapshot.server.channels_by_admins) && <li><button className="link" onClick={() => setDialog('channel')}>{t('side.new_channel')}</button></li>}
-            <li><button className="link" onClick={() => setDialog('discover')}>{t('side.discover')}</button></li>
+            {(may || newcomer) && <li><button className="link" onClick={() => setDialog('discover')}>{t('side.discover')}</button></li>}
             {may && <li><button className="link" onClick={() => setDialog('teams')}>{t('side.teams')}</button></li>}
             {admin && <li><button className="link" onClick={() => setDialog('admin')}>{t('side.admin')}</button></li>}
           </ul>
         )}
       </div>
       <footer>
+        <Avatar user={snapshot.me.user} name={snapshot.me.display_name} avatar={snapshot.me.avatar} />
         <span className="grow">{snapshot.me.display_name}<br /><span className="quiet small">{short(snapshot.me.user)}</span></span>
         <button className="plain" onClick={() => setDialog('settings')}>{t('side.settings')}</button>
         {me?.org_recovery && <button className="link small full" onClick={() => setDialog('settings')}>{t('side.recoverable')}</button>}
@@ -95,6 +118,8 @@ export function Sidebar() {
       {dialog === 'message' && <NewMessage onClose={close} />}
       {dialog === 'channel' && <NewChannelDialog teams={teams} onClose={close} />}
       {dialog === 'discover' && <Discover onClose={close} />}
+      {dialog === 'arrange' && <ArrangeDialog onClose={close} />}
+      {dialog === 'archive' && <ArchiveDialog onClose={close} />}
       {dialog === 'admin' && <Admin onClose={close} />}
       {dialog === 'teams' && <Teams teams={teams} reload={load} onClose={close} />}
       {dialog === 'search' && <SearchDialog onClose={close} />}
@@ -134,8 +159,9 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
           <Choice label={t('channel.who')} value={visibility} onChange={setVis} options={[
             { value: 'private' as Visibility, label: t('channel.private') }, ...(team ? [{ value: 'team' as Visibility, label: t('channel.team_vis') }] : []), { value: 'public' as Visibility, label: t('channel.public') }]} />
         )}
-        {visibility === 'public' && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
         {canFed && <Check label={t('channel.federated')} hint={t('channel.federated_hint')} checked={fed} onChange={setFed} />}
+        {/* Last: what appears only now must not push another box away from under the pointer. */}
+        {visibility === 'public' && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
       </Form>
     </Dialog>
   );
@@ -145,6 +171,7 @@ function Discover({ onClose }: { onClose: () => void }) {
   const { snapshot } = useRelay();
   const [q, setQ] = useState('');
   const [list, setList] = useState<ChannelInfo[]>();
+  const [away, setAway] = useState<{ channels: ChannelInfo[]; silent: string[] }>();
   const task = useTask();
   const { run } = task;
   useEffect(() => {
@@ -153,20 +180,24 @@ function Discover({ onClose }: { onClose: () => void }) {
       const found = await core.api('GET', `/v1/channels/discover?q=${encodeURIComponent(q)}`, undefined) as ChannelInfo[];
       if (!old) setList(found);
     }), 200);
-    return () => { old = true; clearTimeout(timer); };
+    // Other servers may take longer; what is here appears at once.
+    const later = setTimeout(() => core.api('GET', `/v1/channels/discover/elsewhere?q=${encodeURIComponent(q)}`, undefined).then((v) => { if (!old) setAway(v as typeof away); }, () => { if (!old) setAway({ channels: [], silent: [] }); }), 400);
+    return () => { old = true; clearTimeout(timer); clearTimeout(later); };
   }, [q, run]);
+  const found = [...list ?? [], ...(away?.channels ?? []).filter((c) => !list?.some((x) => x.id === c.id))];
   const mine = new Set(snapshot?.channels.map((c) => c.info.id));
-  const join = (c: ChannelInfo) => void run(async () => { await act(core.add_member(c.id, snapshot?.me.user ?? '', 'member')); await core.poll(0); onClose(); await open(c.id); });
+  const join = (c: ChannelInfo) => void run(async () => { await act(core.join(c.id, c.hub)); onClose(); await open(c.id); });
   return (
     <Dialog title={t('discover.title')} onClose={onClose}>
       <Field label={t('discover.label')} value={q} onChange={setQ} focus />
       <Problem text={task.error} />
-      <p role="status" className="hint">{list?.length === 0 ? t('discover.none') : ''}</p>
+      <p role="status" className="hint">{list && away && !found.length ? t('discover.none') : ''} {task.busy ? t('common.working') : ''}</p>
       <ul className="plain-list">
-        {list?.map((c) => <li key={c.id} className="row"><LevelIcon level={c.level} /><span className="grow"><strong>{c.name}</strong><br /><span className="quiet">{c.topic}</span></span>{mine.has(c.id)
+        {found.map((c) => <li key={c.id} className="row"><LevelIcon level={c.level} /><span className="grow"><strong>{c.name}</strong>{c.hub !== snapshot?.server.server && <> <span className="tag">{t('side.on_server', { server: c.hub })}</span></>}<br /><span className="quiet">{[t('discover.people', { n: c.member_count }), c.topic].filter(Boolean).join(', ')}</span></span>{mine.has(c.id)
           ? <button onClick={() => { onClose(); void open(c.id); }}>{t('discover.open', { name: c.name })}</button>
           : <button onClick={() => join(c)}>{t('discover.join', { name: c.name })}</button>}</li>)}
       </ul>
+      {away && away.silent.length > 0 && <p className="hint">{t('discover.silent', { servers: away.silent.join(', ') })}</p>}
     </Dialog>
   );
 }

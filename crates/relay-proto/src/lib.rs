@@ -3,12 +3,14 @@
 //! Nothing in here performs I/O, so the same code runs natively and in WebAssembly.
 
 pub mod api;
+pub mod brand;
 pub mod content;
 pub mod ids;
 pub mod model;
 pub mod policy;
 
 pub use api::*;
+pub use brand::Colors;
 pub use content::*;
 pub use ids::*;
 pub use model::*;

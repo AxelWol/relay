@@ -17,7 +17,7 @@ const MAGIC: &[u8; 8] = b"RELAYBK1";
 /// Every table, each after those it refers to. A test compares this with the database.
 pub const TABLES: &[&str] = &[
     "settings", "users", "credentials", "teams", "groups", "invites", "devices", "sessions", "key_packages", "team_members", "channels", "channel_members", "events", "blobs", "blob_trash", "vault", "peers", "peer_cursors", "plugins",
-    "plugin_data", "webhooks", "reports", "audit", "email_codes", "retired_keys", "retired_credentials", "retired_vault", "group_members", "team_groups", "channel_groups",
+    "plugin_data", "webhooks", "reports", "audit", "email_codes", "retired_keys", "retired_credentials", "retired_vault", "group_members", "team_groups", "channel_groups", "avatars", "profile_news", "deleted_channels",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

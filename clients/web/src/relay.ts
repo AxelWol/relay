@@ -1,7 +1,8 @@
 // Connects the interface with the worker and holds what is on screen.
 import { useSyncExternalStore } from 'react';
-import { errorText } from './i18n';
-import type { Attachment, Content, Device, EarlierKeys, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
+import { errorText, isLang, language, setLanguage } from './i18n';
+import { applyBrand, applyTheme, theme } from './theme';
+import type { Attachment, Backup, Change, Content, Device, EarlierKeys, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
 import type { RelayClient } from './wasm/relay.js';
 import type { Failure, Reply, Request } from './worker';
 // oxlint-disable-next-line import/default
@@ -23,14 +24,17 @@ interface Calls {
   timeline(channel: string): Timeline;
   send(channel: string, c: Content): string;
   create_channel(c: NewChannel): string;
-  update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null; newcomers: boolean }>): void;
+  update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null; newcomers: boolean; federated: boolean }>): void;
   upload(channel: string, name: string, mime: string, alt: string | undefined, data: Uint8Array): Attachment;
   download(channel: string, a: Attachment): Uint8Array;
-  search(q: string): SearchResult[];
+  search(q: string, archive: boolean): SearchResult[];
+  change_prefs(c: Change): void;
+  picture(user: string, avatar: string): { mime: string; data: Uint8Array };
+  backup(channel: string, files: boolean): Backup;
   person(user: string): Person;
   devices(): Device[];
 }
-type Rest = 'poll' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
+type Rest = 'poll' | 'load_thread' | 'set_avatar' | 'join' | 'delete_channel' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
   | 'change_password' | 'change_password_by_mail' | 'set_mail_address' | 'new_key_file' | 'proof' | 'open_earlier_keys' | 'add_members' | 'readmit' | 'new_recovery_code' | 'add_passkey' | 'disable_totp' | 'allow_org_recovery' | 'remove_device' | 'logout' | 'erase_account' | 'api';
 type Async<F> = F extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never;
 export type Core = { [K in keyof Calls]: Async<Calls[K]> } & { [K in Rest]: Async<RelayClient[K]> };
@@ -146,6 +150,15 @@ export function signedOut() {
   set({ phase: 'out', snapshot: undefined, timeline: undefined, current: undefined, me: undefined, code: undefined, pending: [] });
 }
 
+/** Colours and language chosen on another device. */
+function follow({ prefs, server }: Snapshot) {
+  applyBrand(server);
+  const { theme: look, language: lang } = prefs;
+  if ((look === 'auto' || look === 'light' || look === 'dark') && look !== theme()) applyTheme(look);
+  if (isLang(lang) && lang !== language()) void setLanguage(lang).then(() => set({}), () => {});
+}
+export const prefer = (c: Change) => act(core.change_prefs(c));
+
 let again = false;
 let busy = false;
 /** Reads the newest state. Calls during a run are combined into one more run. */
@@ -155,10 +168,13 @@ export async function refresh() {
   try {
     do {
       again = false;
+      const asked = state.current;
       const snapshot = await core.snapshot();
-      const current = state.current && snapshot.channels.some((c) => c.id === state.current) ? state.current : undefined;
+      follow(snapshot);
+      const current = snapshot.channels.some((c) => c.id === asked) ? asked : undefined;
       const timeline = current ? await core.timeline(current) : undefined;
-      if (current === state.current || !current) set({ snapshot, current, timeline }); else again = true;
+      // What was opened meanwhile may be too new for this snapshot. That does not mean it is gone.
+      if (state.current === asked) set({ snapshot, current, timeline }); else again = true;
     } while (again);
   } finally {
     busy = false;

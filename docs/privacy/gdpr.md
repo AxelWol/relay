@@ -10,6 +10,8 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Data | Purpose | Readable for the operator | Until |
 |---|---|---|---|
 | User name, displayed name, role | Account | yes | erasure |
+| Profile picture, only if somebody chooses one | Recognising each other | yes, also on connected servers with common channels | removed by the person, or erasure |
+| Favourites, categories, archive, colours, language in the app | Same view on all devices | **no** | erasure |
 | Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
 | Devices, last use | Security | yes | signed out or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |
@@ -58,13 +60,15 @@ removes the profile and keys, erases messages and files, and replaces the name e
 
 * *Backups* are encrypted and contain the data until they expire. Choose a period (we suggest 30 days, `backup.sh FOLDER 30`) and repeat erasures after a restore.
 * *Other servers* get the order to delete, but you cannot check that they obey. Regulate it in a contract.
-* *Files that people saved* are outside of Relay.
+* *Files that people saved* are outside of Relay. That includes a conversation saved as a backup file, which is not encrypted.
 * *The export* contains encrypted messages in encrypted form, because the server cannot read them. People see them in clear in the app.
 
 ## Federation
 
 A copy of all messages of a shared channel is stored on the servers of all participants. Before you connect a server, clarify: who is responsible (joint controllers, Article 26, or separate ones), in which country the server is (chapter V), and what
-happens at the end. The details of a channel show to everybody where copies are.
+happens at the end. The details of a channel show to everybody where copies are. If a channel is deleted, all connected servers are told to delete their copy.
+
+People on connected servers can find channels that are public and shared, with name, topic and number of members.
 
 ## Employees
 

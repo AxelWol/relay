@@ -2,6 +2,7 @@ use crate::{Error, Result};
 use relay_proto::{ApiError, ErrorCode};
 use reqwest::{Method, RequestBuilder};
 use serde::{Serialize, de::DeserializeOwned};
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Http {
@@ -9,6 +10,14 @@ pub struct Http {
     pub base: String,
     /// Absent in browsers, where a cookie that scripts cannot read takes its place.
     pub token: Option<String>,
+}
+
+/// Longer than the server waits for news. Without an end, a server that accepts requests but never
+/// answers would block the app for good.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// For files: slow connections need long, but not forever.
+fn patience(bytes: usize) -> Duration {
+    PATIENCE + Duration::from_secs(bytes as u64 / 20_000)
 }
 
 fn offline(e: reqwest::Error) -> Error {
@@ -49,16 +58,17 @@ impl Http {
         })
     }
     pub async fn call<Q: Serialize, A: DeserializeOwned>(&self, m: Method, path: &str, body: &Q) -> Result<A> {
-        decode(&Self::finish(self.request(m, path).json(body)).await?)
+        decode(&Self::finish(self.request(m, path).timeout(PATIENCE).json(body)).await?)
     }
     pub async fn get<A: DeserializeOwned>(&self, path: &str) -> Result<A> {
-        decode(&Self::finish(self.request(Method::GET, path)).await?)
+        decode(&Self::finish(self.request(Method::GET, path).timeout(PATIENCE)).await?)
     }
     pub async fn upload<A: DeserializeOwned>(&self, path: &str, data: Vec<u8>) -> Result<A> {
-        decode(&Self::finish(self.request(Method::POST, path).body(data)).await?)
+        decode(&Self::finish(self.request(Method::POST, path).timeout(patience(data.len())).body(data)).await?)
     }
-    pub async fn bytes(&self, path: &str) -> Result<Vec<u8>> {
-        Self::finish(self.request(Method::GET, path)).await
+    /// `size` is what to expect.
+    pub async fn bytes(&self, path: &str, size: usize) -> Result<Vec<u8>> {
+        Self::finish(self.request(Method::GET, path).timeout(patience(size))).await
     }
 }
 

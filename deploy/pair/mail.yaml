@@ -1,0 +1,23 @@
+# A mail server for tests: it accepts everything, delivers nothing and shows it in the browser.
+name: relay-mail
+services:
+  mail:
+    image: axllent/mailpit:v1.35.1
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Relay sends e-mail only over encrypted connections, also in tests.
+      MP_SMTP_TLS_CERT: /tls/mail.crt
+      MP_SMTP_TLS_KEY: /tls/mail.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_MAX_MESSAGES: 5000
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports: ["127.0.0.1:18025:8025"]
+    volumes: ["${PAIR_DIR}/tls:/tls:ro"]
+    tmpfs: [/tmp]
+    networks:
+      pair: { aliases: [mail.relay.test] }
+networks:
+  pair: { external: true, name: relay-pair }

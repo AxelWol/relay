@@ -64,9 +64,11 @@ impl Store {
             notify: DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? },
         })
     }
-    pub async fn default_notify(&self, user: Uuid) -> Result<DefaultNotify> {
-        let r = sqlx::query("SELECT notify_app, notify_mail FROM users WHERE id = $1").bind(user).fetch_one(&self.pool).await?;
-        Ok(DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? })
+    /// A person who may still use this server, their wishes for notices, and the version of their
+    /// personal settings.
+    pub async fn active(&self, user: Uuid) -> Result<(User, DefaultNotify, i64)> {
+        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar,notify_app,notify_mail,preferences_version FROM users WHERE id = $1 AND NOT deactivated AND NOT erased").bind(user).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
+        Ok((self.user_row(&r)?, DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? }, r.try_get("preferences_version")?))
     }
     pub async fn set_language(&self, user: Uuid, language: &str) -> Result<()> {
         if language.is_empty() || language.len() > 10 || !language.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -135,6 +137,7 @@ impl Store {
         sqlx::query("UPDATE users SET notify_app = $2, notify_mail = $3 WHERE id = $1").bind(u.id).bind(n.app.as_str()).bind(n.mail.as_str()).execute(&mut *tx).await?;
         // Whoever turns notices on wants to hear about what comes, not about what is there.
         sqlx::query("UPDATE channel_members m SET mailed_seq = c.last_seq FROM channels c WHERE c.id = m.channel_id AND m.member = $1 AND m.notify_mail IS NULL").bind(u.info.user.to_string()).execute(&mut *tx).await?;
+        notify_person(&mut tx, &u.info.user).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -142,7 +145,7 @@ impl Store {
         let mut c = self.pool.acquire().await?;
         let k = sqlx::query("UPDATE channel_members SET notify_app = $3, notify_mail = $4, mailed_seq = CASE WHEN notify_mail IS DISTINCT FROM $4 THEN (SELECT last_seq FROM channels WHERE id = $1) ELSE mailed_seq END WHERE channel_id = $1 AND member = $2")
             .bind(channel.0).bind(u.to_string()).bind(n.app.map(|n| n.as_str())).bind(n.mail.map(|n| n.as_str())).execute(&mut *c).await?.rows_affected();
-        if k == 0 { Err(StoreError::NotFound) } else { notify(&mut c, channel).await }
+        if k == 0 { Err(StoreError::NotFound) } else { notify_person(&mut c, u).await }
     }
 
     /// People who should get an e-mail now. They count as informed from here on; take it back with

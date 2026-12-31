@@ -35,7 +35,6 @@ pub fn allowed(channel: &ChannelInfo, server_role: ServerRole, role: Option<Role
         Action::Post => writable && role >= Role::Member,
         Action::AddMember => {
             writable
-                && channel.kind == ChannelKind::Channel
                 && match channel.level {
                     SecurityLevel::Confidential => role == Role::Admin,
                     _ => role >= Role::Member && !server_role.is_limited(),
@@ -88,6 +87,8 @@ pub fn validate_channel(
 
 /// Encrypting for each device of each member costs the devices time, so there is an end.
 pub const MAX_ENCRYPTED_MEMBERS: usize = 1000;
+/// Whoever wants to talk with more people creates a channel, which has a name and administrators.
+pub const MAX_DIRECT_MEMBERS: usize = 10;
 
 pub fn may_create_channel(role: ServerRole) -> bool {
     matches!(role, ServerRole::Member | ServerRole::Admin)
@@ -153,6 +154,17 @@ mod tests {
         arch.archived = true;
         assert!(!allowed(&arch, ServerRole::Member, Some(Role::Admin), Action::Post));
         assert!(allowed(&arch, ServerRole::Member, Some(Role::Reader), Action::Read));
+    }
+
+    #[test]
+    fn private_conversations_can_grow_but_nobody_gets_removed() {
+        let c = ChannelInfo { kind: ChannelKind::Direct, ..chan(Visibility::Private, SecurityLevel::Protected) };
+        assert!(allowed(&c, ServerRole::Member, Some(Role::Member), Action::AddMember));
+        assert!(!allowed(&c, ServerRole::Guest, Some(Role::Member), Action::AddMember));
+        assert!(!allowed(&c, ServerRole::Admin, None, Action::AddMember));
+        for a in [Action::RemoveMember, Action::ChangeSettings, Action::Moderate] {
+            assert!(!allowed(&c, ServerRole::Admin, Some(Role::Member), a));
+        }
     }
 
     #[test]

@@ -46,7 +46,7 @@ reached from outside.
 | `crates/relay-server` | The server. |
 | `crates/relay-admin` | The command line tool for administrators. |
 | `clients/web` | The React client. |
-| `design`, `locales` | Colours, type and texts (English and German) that both clients share. |
+| `design`, `locales` | Colours, type and texts in nine languages that both clients share. |
 | `deploy` | Containers, setup, backup and restore. |
 
 Both clients use the same `relay-client`, `relay-crypto`, style sheet and texts, and the same browser
@@ -73,6 +73,20 @@ Two properties describe a channel:
 Encrypted channels are always private. A channel that anybody may join has no secrets, and showing a
 lock there would mislead people. The database checks these rules a second time.
 
+### Adding people, archiving, deleting
+
+Members can add people to a direct conversation. The app asks whether they want a new conversation instead, because in a protected one newcomers read the whole history.
+
+An administrator can **close** a channel for everybody. **Putting away** is personal and only a setting. **Deleting** needs a closed channel. The hub removes its events, keys and files and tells every server with a copy to do the same; it repeats that until each has answered. A direct conversation has no administrator: who deletes it leaves it, and when the last person has left, nothing remains.
+
+### Personal settings on all devices
+
+Favourites, categories, archive, colours, language and compared safety numbers are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
+
+### Pictures of people
+
+A profile picture is a photo of 256 × 256 points that the app makes itself, which also removes the place and time of the picture. Or it is a seed from which every app draws the same face. Both are visible to the server and to connected servers with common channels. Pictures are fetched from the own server only, never directly from another one.
+
 ### Groups and large numbers
 
 A group is linked to a team or channel with a role. The database keeps for each member both the role that applies and the one given personally; joining or leaving a group recalculates the first and never touches the second.
@@ -87,6 +101,12 @@ page by page. All lists for choosing people work this way and are tested with 50
 
 Settings in the database take precedence over the environment. A change of settings or roles wakes every waiting client through `LISTEN/NOTIFY`, so buttons appear or disappear at once. New people without an invitation can have the role *newcomer*:
 they find only channels marked for them.
+
+### Look and languages
+
+`brand.rs` in `relay-proto` turns the one colour of an organisation into two that reach a contrast of 4.5 : 1, one for light and one for dark. Clients get only these two, never the original. The logo lies in the database, is limited to three picture formats and 128 KB, and has an address with its hash, so browsers can keep it.
+
+Each language is one file with all texts and one with the names of the emojis. Browsers load only the one they need, the apps contain all.
 
 ## Notices and e-mail
 
@@ -135,6 +155,8 @@ Matrix chose the opposite: all servers are equal and merge their histories. That
 server, but needs *state resolution*, the part of Matrix that is hardest to implement and has caused
 security problems. With a hub there is one place that decides who is a member. The price is honest and easy
 to explain: if the hub is down, its channels are read-only elsewhere.
+
+People find **public shared channels** of connected servers with the ordinary search. Their server asks the others at that moment and keeps no list. It gets name, topic and number of members, and no names of people. Joining goes through the hub.
 
 Administrators connect servers explicitly and compare a fingerprint. There is no open federation with
 strangers, and so no spam from it. The IETF works on a common standard,

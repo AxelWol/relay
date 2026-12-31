@@ -1,6 +1,6 @@
 //! What a conversation is, who is in it, how long it is kept.
 
-use crate::{dom, lists::*, people::*, settings::often, store::*, texts::{t, tv}, ui::*};
+use crate::{arrange::Place, dom, face::Face, lists::*, people::*, settings::often, store::*, texts::{t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::view::ChannelView;
 use relay_proto::*;
@@ -15,6 +15,8 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
     let own = me();
     let q = use_signal(String::new);
     let mut many = use_signal(|| 50_usize);
+    let mut adding = use_signal(|| false);
+    let added = use_later(move |()| adding.set(false));
     // Of large channels, this device knows only a part of the people.
     let large = c.info.is_partial();
     let paged = use_pages::<Member>(use_reactive!(|(large,)| large.then(|| query(&format!("/v1/channels/{ch}/members"), &[("q", &q())]))));
@@ -53,6 +55,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
             ul { class: "plain-list",
                 for m in people {
                     li { key: "{m.user}", class: "row",
+                        Face { user: m.user.to_string(), name: m.display_name.clone(), avatar: m.avatar.clone() }
                         button { class: "link grow", onclick: { let m = m.clone(); move |_| onperson.call(Someone { user: m.user.clone(), name: m.display_name.clone() }) },
                             "{m.display_name}" if own.as_ref() == Some(&m.user) { " (" {t("common.you")} ")" } br {} span { class: "quiet small", {short(&m.user)} }
                         }
@@ -73,12 +76,15 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
                 }
             }
             if c.info.member_count > 20 { More { shown, total, loaded: !large || (paged.loaded)(), onmore: move |()| if large { paged.more() } else { many += 50 } } }
-            if c.can.add {
+            if c.can.add && !channel { button { onclick: move |_| adding.set(true), {t("add.title")} " …" } }
+            if adding() { AddPeople { c: c.clone(), onclose: added } }
+            if c.can.add && channel {
                 PersonPicker { label: t("details.add"), hint: c.info.federated.then(|| t("new.hint")), exclude, focus: false,
                     onpick: move |s: Someone| task.run(async move { client()?.add_member(ch, &s.user, Role::Member).await?; reload().await; Ok(()) }) }
             }
             p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
             if groups { GroupAccess { kind: "channels", id: ch.to_string(), admin: c.can.settings, onchange } }
+            Place { c: c.clone() }
             Notices { c: c.clone() }
             if c.can.settings { Edit { c: c.clone() } }
             if c.can.settings && c.info.level == SecurityLevel::Open { Webhook { ch } }
@@ -123,6 +129,8 @@ fn Edit(c: ChannelView) -> Element {
     let mut keep = use_signal(|| c.info.retention_days.map(|d| d.to_string()).unwrap_or_default());
     let mut saved = use_signal(|| false);
     let mut fresh = use_signal(|| c.info.newcomers);
+    let mut fed = use_signal(|| c.info.federated);
+    let can_fed = c.info.level != SecurityLevel::Confidential && c.info.visibility != Visibility::Team;
     let public = c.info.visibility == Visibility::Public && c.info.level == SecurityLevel::Open;
     let task = use_task();
     let mut days = vec![30, 90, 365, 3650];
@@ -135,7 +143,7 @@ fn Edit(c: ChannelView) -> Element {
             Form { task, submit: t("common.save"),
                 onsubmit: move |()| task.run(async move {
                     saved.set(false);
-                    let u = UpdateChannel { name: Some(val(name)), topic: Some(val(topic)), archived: None, newcomers: public.then(|| val(fresh)), retention_days: Some(keep.peek().parse().ok()) };
+                    let u = UpdateChannel { name: Some(val(name)), topic: Some(val(topic)), archived: None, federated: can_fed.then(|| val(fed)), newcomers: public.then(|| val(fresh)), retention_days: Some(keep.peek().parse().ok()) };
                     client()?.update_channel(ch, &u).await?;
                     refresh().await;
                     saved.set(true);
@@ -145,6 +153,7 @@ fn Edit(c: ChannelView) -> Element {
                 Field { label: t("channel.topic"), value: topic, optional: true }
                 Select { label: t("details.keep"), value: keep(), onchange: move |v| keep.set(v), options }
                 if public { Check { label: t("channel.newcomers"), hint: t("channel.newcomers_hint"), checked: fresh(), onchange: move |v| fresh.set(v) } }
+                if can_fed { Check { label: t("channel.federated"), hint: t("channel.federated_hint"), checked: fed(), onchange: move |v| fed.set(v) } }
                 p { role: "status", if saved() { {t("common.saved")} } }
             }
             button { onclick: move |_| task.run(async move { client()?.update_channel(ch, &UpdateChannel { archived: Some(!archived), ..Default::default() }).await?; refresh().await; Ok(()) }),

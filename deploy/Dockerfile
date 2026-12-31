@@ -28,6 +28,16 @@ VOLUME /data
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=1s CMD ["/usr/local/bin/relay-server", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/relay-server"]
 
+# The load generator of deploy/pair.sh. Not part of a normal installation.
+FROM rust AS load-build
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=relay-load,target=/target \
+    cargo build --locked --release -p relay-client --example load && cp /target/release/examples/load /load
+
+FROM gcr.io/distroless/cc-debian13:nonroot AS load
+COPY --from=load-build /load /usr/local/bin/load
+ENTRYPOINT ["/usr/local/bin/load"]
+
 FROM rust AS web-build
 COPY --from=node:26-trixie-slim /usr/local/bin/node /usr/local/bin/
 COPY --from=node:26-trixie-slim /usr/local/lib/node_modules /usr/local/lib/node_modules

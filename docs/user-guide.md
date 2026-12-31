@@ -21,6 +21,10 @@ The installed app can remember the server and your name, and if you want also th
 
 Usually you stay signed in, so you rarely see this page.
 
+## Language and colours
+
+Relay speaks Danish, Dutch, English, French, German, Italian, Polish, Portuguese and Spanish. It starts in the language of your device. Choose another one below the fields for signing in, or under *Settings → Display*. There you also choose light or dark colours. Your choice applies to all your devices and to e-mails from Relay.
+
 ## Write
 
 * **To somebody:** *New message*, type a name, *Start conversation*. For people on another server type the full address, such as `@kim:chat.example.org`.
@@ -29,6 +33,17 @@ Usually you stay signed in, so you rarely see this page.
 * At each message you can reply, react, edit and delete. Deleting erases it for everybody.
 
 When you open a conversation, a line with **New messages** shows where you stopped reading, and each new message has a mark. Relay begins there, not at the end.
+
+### Threads
+
+If somebody has answered a message, a line below it says how many answers there are. Choose it to see the message with all answers beside the conversation, and to write another one. At an answer, *•••* and *Show thread* lead to the same place.
+
+### More people
+
+The button with the person and the plus above a conversation adds people. In a private conversation you choose:
+
+* **Start a new conversation with everybody:** they see nothing of what was written so far.
+* **Add them to this conversation:** they can read everything that was written before. This works for up to 10 people.
 
 ### Format, emojis, mentions and commands
 
@@ -79,11 +94,30 @@ Pictures, videos and PDF files appear small in the message. **Click one to see i
 
 Large files are loaded only when you open them.
 
+## Your list
+
+Only you see how your list is arranged, and it is the same on all your devices.
+
+* **Latest unread:** what is new stands at the top. *Arrange this list* sets how many: 5, 10 or none.
+* **Favourites:** the star above a conversation.
+* **Categories** of your own, for people and channels: in the details of a conversation under *In my list*. *Arrange this list* renames and sorts them. A favourite in a category stands in both places.
+* **Archive:** *Move to my archive* puts a conversation out of the way, only for you. A private conversation comes back when somebody writes. An administrator of a channel can also close it for everybody.
+
+*Archive* in the list shows what is in there. You can open it, bring it back, save it, or **delete it forever**. Deleting a private conversation means that you leave it; the others keep their part. Deleting a channel erases it for everybody and on all servers, and only its administrators can do it.
+
+**Save a backup** writes a conversation into a ZIP file, on request with all pictures and files. It opens in every browser, without Relay. The file is not encrypted, so keep it in a safe place.
+
+## Your picture
+
+Without a picture, Relay shows your initials. In *Settings → Profile* you can use a photo, or choose one of the drawn faces. Everybody you talk to sees it. It is not end-to-end encrypted.
+
 ## Channels and teams
 
 *New channel* asks how private it is and who can find it. As administrator of a channel you can add and remove people and decide how long messages are kept. When somebody is removed, the keys change at once.
 
 If *People from connected servers may take part* is on, copies of the messages are also kept on their servers. The details show which ones.
+
+**Channels of other servers:** *Find channels* also looks on connected servers and names the server beside each result. A channel can be found there if it is a postcard, if everybody may join, and if people from connected servers may take part. An administrator of the channel can switch the last one on later, in the details under *Name and storage*.
 
 **Groups:** if your organisation uses them, you can let a whole group into your channel, in its details. Whoever joins the group later comes in too. In encrypted channels Relay asks you to confirm new people first, so that nobody gets in unnoticed.
 
@@ -100,11 +134,11 @@ On phones and tablets the app cannot notify you yet. Use e-mail there.
 
 ## Search
 
-The search looks through all your conversations. Encrypted messages are searched on your device, so the first time can take a while.
+The search looks through all your conversations. Encrypted messages are searched on your device, so the first time can take a while. *Search the archive too* includes what you or others have archived.
 
 ## Another device
 
-Open Relay there and sign in. Your conversations and history appear by themselves. In *Settings → Your devices* you can sign out a device that you lost.
+Use Relay on as many devices as you like, at the same time: computers with Windows, macOS and Linux, phones, tablets and browsers. Open it there and sign in. Your conversations and history appear by themselves, and your devices keep each other up to date: what you have read, favourites, categories, archive, picture, colours, language, and whose safety number you have compared. In *Settings → Your devices* you can sign out a device that you lost.
 
 ## Never lose access
 

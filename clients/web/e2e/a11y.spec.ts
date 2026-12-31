@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { a11y, person, startChat, strict, unique, write, PASSWORD, START, test } from './help';
+import { a11y, entry, PASSWORD, person, START, startChat, strict, test, unique, write } from './help';
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`every screen follows WCAG 2.2 AA (${scheme})`, async ({ browser, page: start }) => {
@@ -93,7 +93,7 @@ test('new messages are read out', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
   await startChat(anna.page, ben.user);
   await write(anna.page, 'eins');
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(ben.page, /^Anna/).click();
   await expect(ben.page.locator('.body')).toBeVisible();
   await write(anna.page, 'zwei');
   await expect(ben.page.locator('#live')).toContainText('Anna: zwei');

@@ -3,6 +3,7 @@
 
 use js_sys::{Object, Reflect};
 use relay_client::{Client, Error, Key, Login, Register, Reset, Secret, client, web::WebStorage};
+use relay_proto::SetAvatar;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_wasm_bindgen::Serializer;
 use std::sync::Arc;
@@ -118,8 +119,8 @@ impl RelayClient {
     pub async fn download(&self, channel: String, attachment: JsValue) -> Js<Vec<u8>> {
         self.0.download(id(&channel)?, &input(attachment)?).await.map_err(err)
     }
-    pub async fn search(&self, q: String) -> Js {
-        out(&self.0.search(&q).await.map_err(err)?)
+    pub async fn search(&self, q: String, archive: bool) -> Js {
+        out(&self.0.search(&q, archive).await.map_err(err)?)
     }
     pub async fn report(&self, channel: String, event: String, reason: String, include_text: bool) -> Js<()> {
         self.0.report(id(&channel)?, id(&event)?, &reason, include_text).await.map_err(err)
@@ -150,6 +151,39 @@ impl RelayClient {
 
     pub async fn person(&self, user: String) -> Js {
         out(&self.0.person(&id(&user)?).await.map_err(err)?)
+    }
+    /// `{ mime, data }` of the picture next to a name.
+    pub async fn picture(&self, user: String, avatar: String) -> Js {
+        let (mime, data) = self.0.picture(&id(&user)?, &id(&avatar)?).await.map_err(err)?;
+        let o = Object::new();
+        Reflect::set(&o, &"mime".into(), &mime.into())?;
+        Reflect::set(&o, &"data".into(), &js_sys::Uint8Array::from(data.as_slice()))?;
+        Ok(o.into())
+    }
+    /// `seed` for a drawn face, `image` for a picture, neither for the initials.
+    pub async fn set_avatar(&self, seed: Option<String>, image: Option<Vec<u8>>) -> Js<()> {
+        let a = match (seed, image) { (_, Some(d)) => SetAvatar::Image { data: d.into() }, (Some(seed), _) => SetAvatar::Drawn { seed }, _ => SetAvatar::None };
+        self.0.set_avatar(a).await.map_err(err)
+    }
+    pub async fn join(&self, channel: String, hub: String) -> Js<()> {
+        self.0.join(id(&channel)?, &hub).await.map_err(err)
+    }
+    pub async fn delete_channel(&self, channel: String) -> Js<()> {
+        self.0.delete_channel(id(&channel)?).await.map_err(err)
+    }
+    /// `{ name, messages, files, missing, data }`
+    pub async fn backup(&self, channel: String, files: bool) -> Js {
+        let b = self.0.backup(id(&channel)?, files).await.map_err(err)?;
+        let o = out(&b)?;
+        Reflect::set(&o, &"data".into(), &js_sys::Uint8Array::from(b.data.as_slice()))?;
+        Ok(o)
+    }
+    pub async fn load_thread(&self, channel: String, message: String) -> Js<()> {
+        self.0.load_thread(id(&channel)?, id(&message)?).await.map_err(err)
+    }
+    /// One step such as `{ kind: "favourite", channel, on }`; all devices follow.
+    pub async fn change_prefs(&self, change: JsValue) -> Js<()> {
+        self.0.change_prefs(input(change)?).await.map_err(err)
     }
     pub async fn mark_verified(&self, user: String, yes: bool) -> Js<()> {
         self.0.mark_verified(&id(&user)?, yes).await.map_err(err)

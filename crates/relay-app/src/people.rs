@@ -1,8 +1,8 @@
 //! Finding people, starting conversations, comparing safety numbers.
 
-use crate::{platform, store::*, texts::{t, tv}, ui::*};
+use crate::{face::Face, platform, store::*, texts::{t, tn, tv}, ui::*};
 use dioxus::prelude::*;
-use relay_client::{Result, view::{MessageState, PersonView}};
+use relay_client::{Result, view::{ChannelView, MessageState, PersonView}};
 use relay_proto::*;
 
 #[derive(Clone, PartialEq)]
@@ -31,6 +31,7 @@ pub fn PersonPicker(label: String, #[props(default)] hint: Option<String>, exclu
                 for u in list {
                     li { key: "{u.user}",
                         button { r#type: "button", class: "row", onclick: { let u = u.clone(); move |_| pick(Someone { user: u.user.clone(), name: u.display_name.clone() }) },
+                            Face { user: u.user.to_string(), name: u.display_name.clone(), avatar: u.avatar.clone(), size: "small" }
                             strong { "{u.display_name}" } " " span { class: "quiet", {short(&u.user)} }
                             if u.role == ServerRole::Bot { span { class: "tag", {t("role.bot")} } }
                         }
@@ -55,6 +56,70 @@ pub async fn write_to(members: Vec<UserAddr>, ready: Later) -> Result<()> {
 }
 
 #[component]
+fn Chosen(mut list: Signal<Vec<Someone>>) -> Element {
+    if list.read().is_empty() { return rsx! {} }
+    rsx! {
+        h3 { {t("new.chosen")} }
+        ul { class: "plain-list chosen",
+            for c in list() {
+                li { key: "{c.user}", "{c.name} "
+                    button { class: "plain", aria_label: "{t(\"common.remove\")}: {c.name}", onclick: move |_| list.write().retain(|x| x.user != c.user), {t("common.remove")} }
+                }
+            }
+        }
+    }
+}
+
+/// More people for a channel or a private conversation.
+#[component]
+pub fn AddPeople(c: ChannelView, onclose: Later) -> Element {
+    let ch = c.id;
+    let mut chosen = use_signal(Vec::<Someone>::new);
+    let mut here = use_signal(|| false);
+    let task = use_task();
+    let direct = c.info.kind == ChannelKind::Direct;
+    let have: Vec<_> = c.info.members.iter().map(|m| m.user.clone()).collect();
+    let own = SNAPSHOT.read().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
+    let count = chosen.read().len();
+    let fits = have.len() + count <= relay_proto::policy::MAX_DIRECT_MEMBERS && (c.info.federated || chosen.read().iter().all(|u| u.user.server() == own));
+    let fresh = direct && (!here() || !fits);
+    let exclude: Vec<_> = have.iter().cloned().chain(chosen.read().iter().map(|c| c.user.clone())).collect();
+    let later = c.info.level == SecurityLevel::Confidential;
+    let ways = vec![
+        Item { value: false, label: rsx! { {t("add.new")} }, text: Some(t("add.new_text")) },
+        Item { value: true, label: rsx! { {t("add.here")} }, text: Some(t(if later { "add.after" } else { "add.here_text" })) },
+    ];
+    rsx! {
+        Dialog { title: t("add.title"), onclose,
+            PersonPicker { label: t("add.who"), hint: (direct || c.info.federated).then(|| t("new.hint")), exclude, onpick: move |s| chosen.write().push(s) }
+            Chosen { list: chosen }
+            if direct && fits { Choice { label: t("add.how"), value: here(), onchange: move |v| here.set(v), options: ways } }
+            if direct && !fits { p { {t("add.not_here")} } }
+            if !direct { p { class: "hint", {t(if later { "add.after" } else { "add.before" })} } }
+            Problem { text: (task.error)() }
+            p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
+            div { class: "buttons",
+                button { class: "primary", disabled: count == 0, aria_disabled: "{task.busy}",
+                    onclick: move |_| {
+                        let own = me();
+                        let people: Vec<_> = val(chosen).into_iter().map(|c| c.user).collect();
+                        let all: Vec<_> = have.iter().filter(|u| own.as_ref() != Some(u)).cloned().chain(people.iter().cloned()).collect();
+                        task.run(async move {
+                            if fresh { return write_to(all, onclose).await }
+                            client()?.add_members(ch, &people, Role::Member).await?;
+                            refresh().await;
+                            onclose.call(());
+                            Ok(())
+                        });
+                    },
+                    if fresh { {t("new.start")} } else { {tn("add.submit", count, &[])} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
 pub fn NewMessage(onclose: Later) -> Element {
     let mut chosen = use_signal(Vec::<Someone>::new);
     let task = use_task();
@@ -62,16 +127,7 @@ pub fn NewMessage(onclose: Later) -> Element {
     rsx! {
         Dialog { title: t("new.title"), onclose,
             PersonPicker { label: t("new.who"), hint: t("new.hint"), exclude, onpick: move |s| chosen.write().push(s) }
-            if !chosen.read().is_empty() {
-                h3 { {t("new.chosen")} }
-                ul { class: "plain-list chosen",
-                    for c in chosen() {
-                        li { key: "{c.user}", "{c.name} "
-                            button { class: "plain", aria_label: "{t(\"common.remove\")}: {c.name}", onclick: move |_| chosen.write().retain(|x| x.user != c.user), {t("common.remove")} }
-                        }
-                    }
-                }
-            }
+            Chosen { list: chosen }
             Problem { text: (task.error)() }
             p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
             div { class: "buttons",
@@ -107,9 +163,10 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
         Ok(())
     });
     let name = who.name.clone();
+    let avatar = SNAPSHOT.read().iter().flat_map(|s| &s.channels).flat_map(|c| &c.info.members).find(|m| m.user == who.user).and_then(|m| m.avatar.clone());
     rsx! {
         Dialog { title: name.clone(), onclose,
-            p { class: "quiet", "{who.user}" }
+            p { class: "with-face quiet", Face { user: who.user.to_string(), name: name.clone(), avatar, size: "large" } " {who.user}" }
             Problem { text: (task.error)() }
             if changed() {
                 div { class: "warning",

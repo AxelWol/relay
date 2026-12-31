@@ -80,7 +80,7 @@ impl Typed {
 pub fn Field(
     label: String, mut value: Signal<String>, #[props(default)] hint: Option<String>, #[props(default = "text")] kind: &'static str, #[props(default)] required: bool,
     #[props(default)] optional: bool, #[props(default)] focus: bool, #[props(default)] mono: bool, #[props(default = "off")] autocomplete: &'static str,
-    #[props(default)] name: Option<&'static str>, #[props(default)] inputmode: Option<&'static str>, #[props(default)] minlength: Option<i64>, #[props(default)] min: Option<i64>, #[props(default)] max: Option<i64>, #[props(default)] lower: bool,
+    #[props(default)] name: Option<&'static str>, #[props(default)] pattern: Option<&'static str>, #[props(default)] inputmode: Option<&'static str>, #[props(default)] minlength: Option<i64>, #[props(default)] min: Option<i64>, #[props(default)] max: Option<i64>, #[props(default)] lower: bool,
 ) -> Element {
     let id = use_id();
     let mut show = use_signal(|| false);
@@ -93,7 +93,7 @@ pub fn Field(
             input {
                 id: "{id}", name, class: if mono { "mono" }, r#type: if secret && show() { "text" } else { kind }, initial_value: "{text.first}",
                 oninput: move |e| text.typed(e.value(), lower),
-                aria_describedby: hint.as_ref().map(|_| format!("{id}h")), autocomplete, required, inputmode, minlength, min, max, autocapitalize: "none", spellcheck: "false",
+                aria_describedby: hint.as_ref().map(|_| format!("{id}h")), autocomplete, required, inputmode, minlength, min, max, pattern, autocapitalize: "none", spellcheck: "false",
                 "data-focus": if focus { "" },
                 onmounted: move |_| if focus { dom::relay_focus(&id.peek()) },
             }
@@ -220,6 +220,17 @@ pub fn CopyButton(text: String) -> Element {
                 store::go(async move { platform::sleep(3000).await; if let Ok(mut d) = done.try_write() { *d = false; } });
             },
             if done() { {t("common.copied")} } else { {t("common.copy")} }
+        }
+    }
+}
+
+/// A star or a person with a plus. The label says what it does.
+#[component]
+pub fn IconButton(icon: &'static str, label: String, #[props(default)] pressed: Option<bool>, onclick: EventHandler<()>) -> Element {
+    let d = if icon == "star" { "m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" } else { "M9.5 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4ZM2.5 20c.4-3.6 3.2-5.6 7-5.6 2 0 3.7.5 5 1.5M18.5 14v7M15 17.5h7" };
+    rsx! {
+        button { r#type: "button", class: "icon-button", aria_label: "{label}", title: "{label}", aria_pressed: pressed.map(|p| p.to_string()), onclick: move |_| onclick.call(()),
+            svg { view_box: "0 0 24 24", width: "22", height: "22", "aria-hidden": "true", path { d } }
         }
     }
 }

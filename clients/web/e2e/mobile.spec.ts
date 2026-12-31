@@ -1,5 +1,34 @@
+import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { a11y, administrator, DEV, register, unique, write, test } from './help';
+import { LANGUAGES } from '../src/i18n';
+import { a11y, administrator, DEV, entry, person, register, test, unique, write } from './help';
+
+test('phone: no language is wider than the screen', async ({ browser }) => {
+  test.slow();
+  const { page, check } = await person(browser, 'Zoe');
+  const wide = () => page.evaluate(() => Math.max(...[document.documentElement, ...document.querySelectorAll('dialog')].map((e) => e.scrollWidth - e.clientWidth)));
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const choice = page.getByRole('dialog').locator('select').filter({ has: page.locator('option[value="pl"]') });
+  await expect(choice.locator('option')).toHaveText(Object.values(LANGUAGES));
+  for (const l of Object.keys(LANGUAGES)) {
+    await choice.selectOption(l);
+    const texts = JSON.parse(readFileSync(`../../locales/${l}.json`, 'utf8')) as Record<string, string>;
+    await expect(page.getByRole('dialog', { name: texts['set.title'] ?? '', exact: true })).toBeVisible();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await wide(), `settings in ${l} at ${width}`).toBeLessThanOrEqual(0);
+    }
+    // The list behind it: closed and opened again in this language.
+    await page.getByRole('button', { name: texts['common.close'] ?? '', exact: true }).click();
+    expect(await wide(), `list in ${l}`).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: texts['side.new_channel'] ?? '', exact: true }).click();
+    expect(await wide(), `new channel in ${l}`).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: texts['common.close'] ?? '', exact: true }).click();
+    await page.getByRole('button', { name: texts['side.settings'] ?? '', exact: true }).click();
+  }
+  await a11y(page, 'settings in Portuguese');
+  check();
+});
 
 test('phone: one column, back button, nothing wider than the screen', async ({ page }) => {
   await register(page, unique('kim'), 'Kim');
@@ -27,7 +56,7 @@ test('phone: one column, back button, nothing wider than the screen', async ({ p
   // 320 CSS pixels: a normal window at 400 % zoom (WCAG 1.4.10).
   await page.setViewportSize({ width: 320, height: 256 });
   await fits();
-  await page.getByRole('button', { name: /Unterwegs/ }).click();
+  await entry(page, /Unterwegs/).click();
   await fits();
   await expect(page.getByRole('textbox', { name: /^Message to/ })).toBeVisible();
 });

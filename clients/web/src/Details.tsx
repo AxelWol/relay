@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, useRelay } from './relay';
+import { Place } from './Arrange';
+import { Avatar } from './Avatar';
 import { GroupAccess, More, usePages } from './Lists';
 import { often } from './Settings';
 import type { ChannelView, Member, Notify, Role } from './types';
 import { Check, Copy, Field, Form, Problem, Select, useAsk, useChoices, useTask } from './ui';
-import { PersonPicker, short } from './People';
+import { AddPeople, PersonPicker, short } from './People';
 import { LevelText } from './Sidebar';
 
 export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () => void; onPerson: (user: string, name: string) => void }) {
@@ -32,6 +34,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
   const known = c.info.members.filter((m) => !word || m.display_name.toLowerCase().includes(word) || m.user.includes(word));
   const list = large ? paged : { ...paged, items: known.slice(0, many), total: known.length, loaded: true, more: async () => setMany(many + 50) };
   const channel = c.info.kind === 'channel';
+  const [adding, setAdding] = useState(false);
   const change = (f: () => Promise<unknown>) => task.run(async () => { await act(f()); if (large) await paged.reload(); });
   return (
     <aside ref={pane} className="details" aria-label={t('details.title')}>
@@ -45,6 +48,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
       <ul className="plain-list">
         {list.items.map((m) => (
           <li key={m.user} className="row">
+            <Avatar user={m.user} name={m.display_name} avatar={m.avatar} />
             <button className="link grow" onClick={() => onPerson(m.user, m.display_name)}>{m.display_name}{m.user === me && ` (${t('common.you')})`}<br /><span className="quiet small">{short(m.user)}</span></button>
             {m.bot && <span className="tag">{t('role.bot')}</span>}{m.guest && <span className="tag">{t('role.guest')}</span>}
             {channel && (c.can.settings && m.user !== me
@@ -57,9 +61,12 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
         ))}
       </ul>
       {c.info.member_count > 20 && <More list={list} />}
-      {c.can.add && <PersonPicker label={t('details.add')} hint={c.info.federated ? t('new.hint') : undefined} exclude={list.items.map((m) => m.user)} onPick={(u) => void change(() => core.add_member(c.id, u.user, 'member'))} />}
+      {c.can.add && !channel && <button onClick={() => setAdding(true)}>{t('add.title')} …</button>}
+      {adding && <AddPeople c={c} onClose={() => setAdding(false)} />}
+      {c.can.add && channel && <PersonPicker label={t('details.add')} hint={c.info.federated ? t('new.hint') : undefined} exclude={list.items.map((m) => m.user)} onPick={(u) => void change(() => core.add_member(c.id, u.user, 'member'))} />}
       <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
       {channel && c.info.hub === snapshot?.server.server && ['member', 'admin'].includes(snapshot.me.role) && <GroupAccess kind="channels" id={c.id} admin={c.can.settings} onChange={paged.reload} />}
+      <Place c={c} />
       <Notices c={c} />
       {c.can.settings && <Edit c={c} />}
       {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
@@ -87,18 +94,21 @@ function Edit({ c }: { c: ChannelView }) {
   const [topic, setTopic] = useState(c.info.topic);
   const [keep, setKeep] = useState(String(c.info.retention_days ?? ''));
   const [fresh, setFresh] = useState(c.info.newcomers);
+  const [fed, setFed] = useState(c.info.federated);
   const [saved, setSaved] = useState(false);
+  const canFed = c.info.level !== 'confidential' && c.info.visibility !== 'team';
   const open = c.info.visibility === 'public' && c.info.level === 'open';
   const task = useTask();
   const days = [...new Set(['30', '90', '365', '3650', String(c.info.retention_days ?? '30')])];
   return (
     <details>
       <summary>{t('details.edit')}</summary>
-      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null, ...(open && { newcomers: fresh }) })); setSaved(true); }}>
+      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null, ...(open && { newcomers: fresh }), ...(canFed && { federated: fed }) })); setSaved(true); }}>
         <Field label={t('channel.name')} value={name} onChange={setName} required />
         <Field label={t('channel.topic')} value={topic} onChange={setTopic} optional />
         <Select label={t('details.keep')} value={keep} onChange={setKeep} options={[['', t('details.forever')], ...days.map((d): [string, string] => [d, t('details.days', { n: d })])]} />
         {open && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
+        {canFed && <Check label={t('channel.federated')} hint={t('channel.federated_hint')} checked={fed} onChange={setFed} />}
         <p role="status">{saved && t('common.saved')}</p>
       </Form>
       <button onClick={() => void task.run(() => act(core.update_channel(c.id, { archived: !c.info.archived })))}>{c.info.archived ? t('details.unarchive') : t('details.archive')}</button>

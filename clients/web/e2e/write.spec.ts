@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { a11y, person, startChat, test } from './help';
+import { a11y, entry, person, startChat, test } from './help';
 
 const field = (p: Page) => p.getByRole('textbox', { name: /^Message to/ });
 const last = (p: Page) => p.locator('li[id^="m-"] .body').last();
@@ -42,7 +42,7 @@ test('format with buttons and keys, and see it formatted', async ({ browser }) =
   await box.fill('# Plan\n**zwei Worte** und *schräg*\n- Beete\n- Teich\n\n1. eins\n2. zwei');
   await page.keyboard.press('Enter');
   for (const p of [page, ben.page]) {
-    if (p !== page) await p.getByRole('button', { name: /^Anna/ }).click();
+    if (p !== page) await entry(p, /^Anna/).click();
     await expect(last(p).getByRole('heading', { name: 'Plan', level: 3 })).toBeVisible();
     await expect(last(p).locator('strong')).toHaveText('zwei Worte');
     await expect(last(p).locator('em')).toHaveText('schräg');
@@ -108,7 +108,7 @@ test('emojis: choose, search, suggest and react', async ({ browser }) => {
   await page.keyboard.press('Enter');
   await expect(last(page)).toContainText('Danke 👍');
 
-  await ben.page.getByRole('button', { name: /^Anna/ }).click();
+  await entry(ben.page, /^Anna/).click();
   await ben.page.locator('.message').first().hover();
   await ben.page.getByRole('button', { name: 'Actions for the message from Anna' }).click();
   await ben.page.getByRole('button', { name: 'React with another emoji' }).click();
@@ -133,7 +133,7 @@ test('mention somebody in the middle of a text, and ask for help', async ({ brow
   await expect(box).toHaveValue(`Hallo @${ben.user} , kommst du?`);
   await page.keyboard.press('Enter');
   await expect(last(page).locator('.mention')).toHaveText(`@${ben.user}`);
-  await expect(ben.page.getByRole('button', { name: /Anna.*you were mentioned/ })).toBeVisible();
+  await expect(entry(ben.page, /Anna.*you were mentioned/)).toBeVisible();
 
   // The help stays on this device.
   await box.fill('/he');

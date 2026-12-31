@@ -31,18 +31,23 @@ The level of a channel can never be changed, not even by the server. Direct chat
 
 ## What it can do
 
-* **Chat:** teams; private, team and public channels; direct chats with up to 10 people; replies, reactions, mentions, editing, deleting for everybody. Buttons for bold, italic, headings and lists, and emojis.
+* **Chat:** teams; private, team and public channels; direct chats with up to 10 people, to which more can be added; threads, reactions, mentions, editing, deleting for everybody. Buttons for bold, italic, headings and lists, and emojis.
+* **Your own order:** the latest unread at the top, favourites, categories, and an archive that can be searched, restored, saved to a file or deleted for good.
+* **All your devices at once:** computers, phones and browsers show the same history, settings and order. Settings are encrypted, too.
+* **Faces:** a photo, a drawn face or initials next to each name.
 * **Files:** pictures, videos and PDF files appear as thumbnails. A click opens a window that does not block the conversation, can be moved and resized, and leads through all media and pages.
 * **Nothing gets lost:** a line shows what is new since your last visit. Notices on the computer or by e-mail, for each conversation at once, hourly, daily or weekly, and never with the text of a message.
 * **Search** across everything, on the device for encrypted channels.
-* **Connected servers:** organisations write to each other, each on its own server. Administrators choose the servers.
+* **Connected servers:** organisations write to each other, each on its own server. Administrators choose the servers, and people find the channels that are shared with them.
 * **Extensions:** plugins in WebAssembly without access to network or files, webhooks, and bots with keys of their own.
 * **Security for accounts:** passkeys, second factor, device list, safety numbers.
 * **Ways back in:** recovery code, key file for the safe, a new password by e-mail that cannot open old messages, and optional recovery by several administrators together, only for those who agree.
 * **For thousands of people:** groups that open teams and channels, changes for many accounts at once, sign-up with few rights for new people.
 * **Administration:** in the app and with one command line tool; tamper-evident audit log, storage periods, one encrypted file as backup.
 * **Data protection:** e-mail addresses only if somebody wants them, no telemetry, export and erasure, templates for the GDPR.
-* **For everybody:** built for WCAG 2.2 AA, keyboard, screen readers, light and dark, German and English.
+* **For everybody:** built for WCAG 2.2 AA, keyboard, screen readers, light and dark.
+* **Nine languages:** Danish, Dutch, English, French, German, Italian, Polish, Portuguese and Spanish, chosen by each person.
+* **Your own look:** name, logo and colour of your organisation, always readable.
 
 ## Start
 

@@ -4,13 +4,17 @@
 //! interfaces ask for a [`view::Snapshot`] and [`view::Timeline`]s and call the methods of
 //! [`Client`]; they never touch keys.
 
+pub mod avatar;
+pub mod backup;
 pub mod client;
 pub mod channel;
 pub mod format;
 pub mod http;
+pub mod prefs;
 pub mod state;
 pub mod storage;
 pub mod view;
+mod zip;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 

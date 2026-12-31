@@ -69,7 +69,7 @@ impl Store {
         for q in ["DELETE FROM credentials WHERE user_id = $1", "DELETE FROM vault WHERE user_id = $1", "DELETE FROM sessions WHERE user_id = $1", "DELETE FROM devices WHERE user_id = $1", "DELETE FROM email_codes WHERE user_id = $1"] {
             sqlx::query(q).bind(id).execute(&mut *tx).await?;
         }
-        sqlx::query("UPDATE users SET identity_key = $2, sealed_identity = $3, org_recovery = $4, failed_logins = 0, locked_until = NULL, totp_last_step = $5 WHERE id = $1")
+        sqlx::query("UPDATE users SET identity_key = $2, sealed_identity = $3, org_recovery = $4, preferences = NULL, preferences_version = 0, failed_logins = 0, locked_until = NULL, totp_last_step = $5 WHERE id = $1")
             .bind(id).bind(&r.identity_key.0).bind(&r.sealed_identity.0).bind(r.org_recovery.as_ref().map(|b| &b.0)).bind(step).execute(&mut *tx).await?;
         for c in &r.credentials {
             self.insert_credential(&mut tx, id, c).await?;

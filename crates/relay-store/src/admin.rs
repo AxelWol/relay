@@ -119,6 +119,8 @@ impl Store {
             Some(v) => sqlx::query("INSERT INTO settings (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value").bind(key).bind(Json(v)).execute(&self.pool).await?,
             None => sqlx::query("DELETE FROM settings WHERE key = $1").bind(key).execute(&self.pool).await?,
         };
+        sqlx::query("SELECT pg_notify($1, 'settings')").bind(NOTIFY).execute(&self.pool).await?;
+        self.reload_settings().await?;
         Ok(())
     }
 

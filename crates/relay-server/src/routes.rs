@@ -19,8 +19,9 @@ const MB: usize = 1024 * 1024;
 pub fn router(app: Shared) -> Router {
     let big = |m: usize| DefaultBodyLimit::max(m * MB);
     Router::new()
-        .route("/.well-known/relay", get(async |State(a): State<Shared>| a.info().await.map(Json)))
+        .route("/.well-known/relay", get(async |State(a): State<Shared>| Json(a.info())))
         .route("/healthz", get(async |State(a): State<Shared>| -> Answer<&'static str> { a.store.ping().await?; Ok("ok") }))
+        .route("/v1/logo/{hash}", get(blobs::logo))
         .route("/v1/register", post(register))
         .route("/v1/prelogin", post(prelogin))
         .route("/v1/login", post(login))
@@ -32,6 +33,9 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/me/mail", get(mail_settings).post(new_address).delete(remove_address))
         .route("/v1/me/mail/confirm", post(confirm_address))
         .route("/v1/me/notify", put(set_notify))
+        .route("/v1/me/avatar", put(set_avatar).layer(big(1)))
+        .route("/v1/avatars/{user}/{hash}", get(blobs::avatar))
+        .route("/v1/me/preferences", get(preferences).put(set_preferences).layer(big(1)))
         .route("/v1/me/password-code", post(own_password_code))
         .route("/v1/me/retired", get(retired))
         .route("/v1/me/retired/{id}", post(open_retired).delete(forget_retired))
@@ -54,7 +58,9 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/teams/{id}/groups", get(team_groups).put(link_team))
         .route("/v1/channels", get(channels).post(create_channel))
         .route("/v1/channels/discover", get(discover))
-        .route("/v1/channels/{id}", get(channel).patch(update_channel))
+        .route("/v1/channels/discover/elsewhere", get(discover_elsewhere))
+        .route("/v1/channels/{id}/join", post(join_channel))
+        .route("/v1/channels/{id}", get(channel).patch(update_channel).delete(delete_channel))
         .route("/v1/channels/{id}/members", get(channel_members).put(change_member))
         .route("/v1/channels/{id}/groups", get(channel_groups).put(link_channel))
         .route("/v1/channels/{id}/notify", put(channel_notify))
@@ -78,6 +84,11 @@ pub fn router(app: Shared) -> Router {
         .route("/fed/v1/act", post(federation::act).layer(big(24)))
         .route("/fed/v1/keys", post(federation::keys))
         .route("/fed/v1/profile", post(federation::profile))
+        .route("/fed/v1/profile-news", post(federation::profile_news))
+        .route("/fed/v1/discover", post(federation::discover))
+        .route("/fed/v1/join", post(federation::join))
+        .route("/fed/v1/deleted", post(federation::deleted))
+        .route("/fed/v1/avatar", post(federation::avatar))
         .route("/fed/v1/blob", post(federation::blob))
         .merge(admin::router())
         .fallback(async || fail(ErrorCode::NotFound, "not found"))
@@ -236,7 +247,7 @@ struct OrgRecovery {
     sealed: B64,
 }
 async fn org_recovery(State(app): S, Auth(s): Auth, Input(r): Input<OrgRecovery>) -> Done {
-    if app.store.setting::<OrgRecoveryInfo>("org_recovery").await?.is_none() {
+    if app.store.org_recovery().is_none() {
         return Err(fail(ErrorCode::BadRequest, "this server does not offer recovery by the organisation"));
     }
     if r.sealed.0.len() > 8192 {
@@ -280,7 +291,7 @@ async fn new_address(State(app): S, Auth(s): Auth, Input(r): Input<NewAddress>) 
     let mail = app.mail.as_ref().ok_or_else(|| fail(ErrorCode::BadRequest, "this server does not send e-mail"))?;
     confirm(&app, &s.user, &r.confirm).await?;
     let (to, code) = app.store.new_address(&s.user, &r.address, &r.language).await?;
-    mail.code(&to, "address", &code).await.map_err(|e| {
+    mail.code(&app.name(), &to, "address", &code).await.map_err(|e| {
         tracing::warn!(error = %e, "code not sent");
         fail(ErrorCode::BadRequest, "the e-mail could not be sent; please check the address")
     })?;
@@ -298,6 +309,21 @@ async fn confirm_address(State(app): S, Auth(s): Auth, Input(c): Input<Code>) ->
 async fn remove_address(State(app): S, Auth(s): Auth) -> Done {
     app.store.remove_address(s.user.id).await?;
     app.store.audit(&s.user.info.user.to_string(), "email.removed", &s.user.id.to_string(), json!({})).await?;
+    DONE
+}
+async fn set_avatar(State(app): S, Auth(s): Auth, Input(a): Input<SetAvatar>) -> Done {
+    // Everybody in all channels of the person loads it again.
+    if !app.limits.allow(format!("avatar {}", s.user.id), 6.0, 10.0) {
+        return Err(fail(ErrorCode::RateLimited, "too many new pictures; please wait a moment"));
+    }
+    app.store.set_avatar(&s.user, &a).await?;
+    DONE
+}
+async fn preferences(State(app): S, Auth(s): Auth) -> Answer<Json<SealedPreferences>> {
+    Ok(Json(app.store.preferences(s.user.id).await?))
+}
+async fn set_preferences(State(app): S, Auth(s): Auth, Input(p): Input<SealedPreferences>) -> Done {
+    app.store.set_preferences(&s.user, &p).await?;
     DONE
 }
 async fn set_notify(State(app): S, Auth(s): Auth, Input(n): Input<DefaultNotify>) -> Done {
@@ -326,7 +352,7 @@ fn send_password_code(app: Shared, username: String) {
     tokio::spawn(async move {
         let Some(mail) = app.mail.as_ref().filter(|_| app.email_reset()) else { return };
         match app.store.password_code(&username).await {
-            Ok(Some((to, code))) => if let Err(e) = mail.code(&to, "password", &code).await { tracing::warn!(error = %e, "code not sent") },
+            Ok(Some((to, code))) => if let Err(e) = mail.code(&app.name(), &to, "password", &code).await { tracing::warn!(error = %e, "code not sent") },
             Ok(None) => {}
             Err(e) => tracing::error!(error = %e, "code not created"),
         }
@@ -511,16 +537,43 @@ async fn channels(State(app): S, auth: Auth) -> Answer<Json<Vec<ChannelInfo>>> {
     Ok(Json(app.store.my_channels(&auth.0.user.info.user).await?))
 }
 async fn create_channel(State(app): S, auth: Auth, Input(r): Input<CreateChannel>) -> Answer<Json<ChannelInfo>> {
-    Ok(Json(app.store.create_channel(&r, &auth.actor()).await?))
+    let c = app.store.create_channel(&r, &auth.actor()).await?;
+    futures_util::future::join_all(c.members.iter().map(|m| federation::learn_name(&app, &m.user))).await;
+    Ok(Json(c))
 }
 async fn discover(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Json<Vec<ChannelInfo>>> {
     Ok(Json(app.store.discover(&auth.actor(), &q.q).await?))
+}
+/// Public channels of connected servers, apart from our own because it can take longer.
+async fn discover_elsewhere(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Json<FoundElsewhere>> {
+    // Who may only see part of this server gets to see nothing of others.
+    if auth.actor().role.is_limited() {
+        return Ok(Json(FoundElsewhere::default()));
+    }
+    if q.q.len() > 200 || !app.limits.allow(format!("find {}", auth.actor().addr), 60.0, 30.0) {
+        return Err(fail(ErrorCode::RateLimited, "too many requests"));
+    }
+    federation::find(&app, &q.q).await.map(Json)
+}
+async fn join_channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(j): Input<JoinChannel>) -> Answer<Json<Value>> {
+    let a = auth.actor();
+    if j.hub == app.cfg.server {
+        app.store.change_member(c, &MemberChange { user: a.addr.clone(), role: Some(Role::Member) }, &a).await?;
+    } else if a.role.is_limited() {
+        return Err(fail(ErrorCode::NotFound, "not found"));
+    } else {
+        federation::join_elsewhere(&app, &a, c, &j.hub).await?;
+    }
+    Ok(Json(Value::Null))
 }
 async fn channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<ChannelInfo>> {
     Ok(Json(app.store.channel_for(c, &auth.actor()).await?))
 }
 async fn update_channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(u): Input<UpdateChannel>) -> Answer<Json<Value>> {
     dispatch(&app, &auth.actor(), c, What::Update(u)).await.map(Json)
+}
+async fn delete_channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<Value>> {
+    dispatch(&app, &auth.actor(), c, What::Erase).await.map(Json)
 }
 async fn change_member(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(m): Input<MemberChange>) -> Answer<Json<Value>> {
     dispatch(&app, &auth.actor(), c, What::Member(m)).await.map(Json)
@@ -537,7 +590,7 @@ struct Page {
 }
 fn page() -> i64 { 100 }
 async fn events(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Query(p): Query<Page>) -> Answer<Json<Vec<Event>>> {
-    app.store.channel_for(c, &auth.actor()).await?;
+    app.store.access(c, &auth.actor()).await?;
     if p.commits {
         return Ok(Json(app.store.commits(c, p.after, p.limit).await?));
     }
@@ -558,7 +611,7 @@ async fn group_info(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answ
     dispatch(&app, &auth.actor(), c, What::GroupInfo).await.map(Json)
 }
 async fn links(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<Vec<EpochLinkPayload>>> {
-    app.store.channel_for(c, &auth.actor()).await?;
+    app.store.access(c, &auth.actor()).await?;
     Ok(Json(app.store.links(c).await?))
 }
 #[derive(Deserialize)]
@@ -571,12 +624,12 @@ async fn set_read(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(r):
 }
 async fn typing(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Done {
     let a = auth.actor();
-    if app.store.channel_for(c, &a).await?.role_of(&a.addr).is_none() {
+    if app.store.access(c, &a).await?.role_of(&a.addr).is_none() {
         return Err(StoreError::NotFound.into());
     }
     let new = app.typing.lock().unwrap_or_else(|e| e.into_inner()).insert((c, a.addr), std::time::Instant::now()).is_none();
     if new {
-        let _ = app.changes.send(crate::Change { channel: c, access: false });
+        let _ = app.changes.send(crate::Change::News(c));
     }
     DONE
 }
@@ -587,7 +640,7 @@ async fn search(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Js
     Ok(Json(app.store.search(&auth.0.user.info.user, &q.q, q.channel, 100).await?))
 }
 async fn report(State(app): S, auth: Auth, Input(r): Input<Report>) -> Done {
-    app.store.channel_for(r.channel, &auth.actor()).await?;
+    app.store.access(r.channel, &auth.actor()).await?;
     app.store.add_report(&auth.0.user.info.user, &r).await?;
     DONE
 }

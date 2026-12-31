@@ -7,7 +7,7 @@
 use crate::{Shared, auth::Auth, error::{Answer, fail}};
 use axum::{Json, extract::{Query, State}};
 use relay_proto::*;
-use relay_store::User;
+use relay_store::{StoreError, User};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
@@ -27,9 +27,11 @@ fn default_wait() -> u64 {
 
 async fn state(app: &Shared, u: &User) -> Answer<SyncResponse> {
     let me = &u.info.user;
-    let now = app.store.user(me.name()).await.ok().filter(|u| !u.info.deactivated).ok_or_else(|| fail(ErrorCode::Unauthorized, "please sign in"))?.info;
-    let server = app.info().await?;
-    let notify = app.store.default_notify(u.id).await?;
+    let (now, notify, preferences) = app.store.active(u.id).await.map_err(|e| match e {
+        StoreError::NotFound => fail(ErrorCode::Unauthorized, "please sign in"),
+        e => e.into(),
+    })?;
+    let (now, server) = (now.info, app.info());
     let channels = app.store.states(me).await?;
     let mine: HashSet<ChannelId> = channels.iter().map(|c| c.id).collect();
     let mut typing: Vec<Typing> = {
@@ -38,9 +40,9 @@ async fn state(app: &Shared, u: &User) -> Answer<SyncResponse> {
         t.keys().filter(|(c, u)| u != me && mine.contains(c)).map(|(c, u)| Typing { channel: *c, user: u.clone() }).collect()
     };
     typing.sort_by(|a, b| (a.channel, &a.user).cmp(&(b.channel, &b.user)));
-    let digest = Sha256::digest(serde_json::to_vec(&(&now, &server, &channels, &typing, &notify, &app.store.restored)).unwrap_or_default());
+    let digest = Sha256::digest(serde_json::to_vec(&(&now, &server, &channels, &typing, &notify, preferences, &app.store.restored)).unwrap_or_default());
     let cursor = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
-    Ok(SyncResponse { cursor, me: now, server, channels, typing, notify, restored: app.store.restored.clone() })
+    Ok(SyncResponse { cursor, me: now, server, channels, typing, notify, preferences, restored: app.store.restored.clone() })
 }
 
 pub async fn sync(State(app): State<Shared>, auth: Auth, Query(q): Query<Params>) -> Answer<Json<SyncResponse>> {
@@ -59,7 +61,7 @@ pub async fn sync(State(app): State<Shared>, auth: Auth, Query(q): Query<Params>
         loop {
             tokio::select! {
                 c = changes.recv() => match c {
-                    Ok(c) if !c.access && !mine.contains(&c.channel) => continue,
+                    Ok(c) if !c.concerns(&me.info.user, &mine) => continue,
                     Ok(_) | Err(RecvError::Lagged(_)) => break,
                     Err(RecvError::Closed) => return Ok(Json(s)),
                 },

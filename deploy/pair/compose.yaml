@@ -1,0 +1,22 @@
+# Added to ../compose.yaml by ../pair.sh: connects one of two servers with the other one.
+services:
+  server:
+    environment:
+      # The certificates of this test come from an authority that only these containers trust.
+      SSL_CERT_FILE: /tls/ca.crt
+    volumes: ["../../tls:/tls:ro"]
+    networks:
+      pair: { aliases: ["${PAIR}-server"] }
+  web:
+    command: [caddy, run, --config, /etc/caddy/pair.Caddyfile]
+    environment:
+      # Both servers are in one network, where the plain name "server" means either of them.
+      RELAY_UPSTREAM: ${PAIR}-server:8080
+    volumes:
+      - ../../tls:/tls:ro
+      - ./pair/Caddyfile:/etc/caddy/pair.Caddyfile:ro
+    networks:
+      pair: { aliases: ["${RELAY_SERVER_NAME}"] }
+
+networks:
+  pair: { external: true, name: relay-pair }

@@ -5,6 +5,7 @@ import { t } from './i18n';
 import { boot, core, get, open, useRelay } from './relay';
 import { Sidebar } from './Sidebar';
 import { AskProvider } from './ui';
+import { title } from './theme';
 
 export function App() {
   const s = useRelay();
@@ -47,7 +48,8 @@ function useNews() {
   const signedIn = !!snapshot;
   useEffect(() => {
     const n = snapshot?.channels.reduce((a, c) => a + c.unread, 0);
-    document.title = n ? `(${n}) Relay` : 'Relay';
+    const name = title(snapshot?.server);
+    document.title = n ? `(${n}) ${name}` : name;
     void tell();
   }, [snapshot]);
   useEffect(() => {

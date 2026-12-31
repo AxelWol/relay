@@ -6,8 +6,8 @@ export type Role = 'reader' | 'member' | 'admin';
 export type Level = 'open' | 'protected' | 'confidential';
 export type Visibility = 'private' | 'team' | 'public';
 
-export interface UserInfo { user: string; display_name: string; role: ServerRole; deactivated: boolean }
-export interface Member { user: string; display_name: string; role: Role; bot: boolean; guest: boolean }
+export interface UserInfo { user: string; display_name: string; role: ServerRole; deactivated: boolean; avatar?: string | null }
+export interface Member { user: string; display_name: string; role: Role; bot: boolean; guest: boolean; avatar?: string | null }
 export interface TeamInfo { id: string; name: string; description: string; my_role: Role | null }
 export interface Page<T> { items: T[]; total: number }
 export interface GroupInfo { id: string; name: string; description: string; members: number }
@@ -17,6 +17,7 @@ export interface ServerInfo {
   server: string; display_name: string; crypto_profile: string; open_registration: boolean; max_upload_bytes: number;
   imprint_url: string | null; privacy_url: string | null; org_recovery: OrgRecovery | null;
   starts_as_newcomer: boolean; email_notices: boolean; email_reset: boolean; teams_by_admins: boolean; channels_by_admins: boolean; retention_days: number | null;
+  colors?: { light: string; dark: string } | null; logo?: string | null;
 }
 export interface ChannelInfo {
   id: string; hub: string; team: string | null; kind: 'channel' | 'direct'; name: string; topic: string; visibility: Visibility; level: Level;
@@ -28,10 +29,20 @@ export interface Can { post: boolean; add: boolean; remove: boolean; settings: b
 export interface ChannelView {
   id: string; title: string; info: ChannelInfo; my_role: Role | null; unread: number; mentions: number; typing: string[];
   waiting: boolean; can_read: string[]; can: Can; other_servers: string[];
+  /** Closed for everybody, or put away by this person. */
+  archived: boolean;
   /** Everything after this position is new. It moves on when somebody reads. */
   read_seq: number; notify: { app: Notify | null; mail: Notify | null }; new_keys: string[];
 }
-export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify }
+export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[] }
+export interface Category { id: string; name: string; channels: string[] }
+/** Personal settings, the same on all devices of a person. */
+export interface Prefs { favourites: string[]; categories: Category[]; archived: string[]; theme: string | null; language: string | null; newest: number | null }
+export type Change =
+  | { kind: 'favourite' | 'archive'; channel: string; on: boolean } | { kind: 'category'; id: string; name: string } | { kind: 'remove_category'; id: string }
+  | { kind: 'move_category'; id: string; to: number } | { kind: 'sort'; channel: string; category: string | null } | { kind: 'theme'; theme: string }
+  | { kind: 'language'; language: string } | { kind: 'newest'; count: number };
+export interface Backup { name: string; messages: number; files: number; missing: number; data: Uint8Array }
 export interface DefaultNotify { app: Notify; mail: Notify }
 export interface Notice { channel: string; title: string; count: number }
 export interface Attachment { blob: string; server: string; name: string; mime: string; size: number; key?: string | null; alt?: string | null }
@@ -42,12 +53,14 @@ export type System =
   | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string }
   | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string };
 export interface Message {
-  id: string; seq: number; at: string; sender: string; sender_name: string; via: string | null; bot: boolean; mine: boolean; body: string; blocks: Block[];
-  edited: boolean; reply_to: string | null; mentions_me: boolean; attachments: Attachment[]; reactions: Reaction[];
+  id: string; seq: number; at: string; sender: string; sender_name: string; sender_avatar: string | null; via: string | null; bot: boolean; mine: boolean; body: string; blocks: Block[];
+  edited: boolean; reply_to: string | null;
+  /** First message of the thread this one belongs to. */
+  thread: string | null; answers: number; last_answer: string | null; mentions_me: boolean; attachments: Attachment[]; reactions: Reaction[];
   state: 'ok' | 'sending' | 'deleted' | 'no_key' | 'forged' | 'identity_changed'; system: System | null;
 }
 export interface Timeline { messages: Message[]; has_older: boolean }
-export interface SearchResult { channel: string; channel_title: string; id: string; at: string; sender_name: string; body: string }
+export interface SearchResult { channel: string; channel_title: string; archived: boolean; id: string; at: string; sender_name: string; body: string }
 export interface Person { user: string; known: boolean; verified: boolean; safety_number: string | null }
 export interface Device { id: string; name: string; last_seen: string; current: boolean }
 export interface Me { user: UserInfo; totp: boolean; org_recovery: boolean }
@@ -63,7 +76,7 @@ export interface NewChannel {
 
 // ---- Administration ----
 export interface Settings {
-  display_name: string | null; registration: 'invite' | 'newcomer' | 'member' | null; newcomer_days: number | null; default_groups: string[];
+  display_name: string | null; brand_color: string | null; registration: 'invite' | 'newcomer' | 'member' | null; newcomer_days: number | null; default_groups: string[];
   teams_by_admins: boolean | null; channels_by_admins: boolean | null; retention_days: number | null; max_upload_mb: number | null; session_days: number | null;
   imprint_url: string | null; privacy_url: string | null; email_notices: boolean | null; email_reset: boolean | null;
 }

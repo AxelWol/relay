@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { a11y, pdf, person, PNG, startChat, video, write, test } from './help';
+import { a11y, entry, pdf, person, PNG, startChat, test, video, write } from './help';
 
 // The trace recorder reads blob URLs itself, which the policy of the page rightly blocks.
 test.use({ trace: 'off' });
@@ -113,7 +113,7 @@ test('pictures, videos and PDF pages: thumbnails and a preview window', async ({
   await expect(thumb('Open PDF: vertrag.pdf')).toBeFocused();
 
   // The other side gets the same.
-  await ben.page.getByRole('button', { name: /Anna/ }).click();
+  await entry(ben.page, /Anna/).click();
   await expect.poll(() => ben.page.getByRole('button', { name: 'Open PDF: vertrag.pdf' }).locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(400);
   anna.check();
   ben.check();

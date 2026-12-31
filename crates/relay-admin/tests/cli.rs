@@ -158,12 +158,22 @@ async fn groups_settings_and_channels() {
     ok(&["settings", "set", "registration", "newcomer"]).await;
     let v = json(&s, &["settings", "show"]).await;
     assert_eq!((&v["settings"]["registration"], &v["effective"]["session_days"], &v["settings"]["session_days"]), (&"newcomer".into(), &30.into(), &Value::Null));
-    for bad in [["registration", "everybody"], ["session_days", "0"], ["colour", "red"], ["imprint_url", "javascript:x"], ["teams_by_admins", "maybe"], ["default_groups", "Nobody"]] {
+    for bad in [["registration", "everybody"], ["session_days", "0"], ["colour", "red"], ["brand_color", "red"], ["imprint_url", "javascript:x"], ["teams_by_admins", "maybe"], ["default_groups", "Nobody"]] {
         assert!(admin(&s, &["settings", "set", bad[0], bad[1]], "").await.is_err(), "{bad:?}");
     }
     tokio::time::timeout(std::time::Duration::from_secs(10), async { while s.app.registration() != Registration::Newcomer { tokio::time::sleep(std::time::Duration::from_millis(50)).await; } }).await.expect("the server hears about it");
     let eve = register(&s, "eve", None, false).await.unwrap();
     assert_eq!(eve.snapshot().await.me.role, ServerRole::Newcomer);
+
+    let picture = std::env::temp_dir().join(format!("relay-logo-{}.png", std::process::id()));
+    std::fs::write(&picture, b"\x89PNG\r\n\x1a\nlogo").unwrap();
+    ok(&["settings", "logo", picture.to_str().unwrap()]).await;
+    ok(&["settings", "set", "brand_color", "#0b5c6b"]).await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async { while s.app.info().colors.is_none() || s.app.info().logo.is_none() { tokio::time::sleep(std::time::Duration::from_millis(50)).await; } }).await.expect("the look arrives");
+    admin(&s, &["settings", "logo", "-"], "RIFF\0\0\0\0WEBPVP8 ").await.unwrap();
+    assert!(admin(&s, &["settings", "logo", "-"], &"x".repeat(200_000)).await.is_err());
+    ok(&["settings", "logo"]).await;
+    std::fs::remove_file(&picture).unwrap();
 
     ok(&["group", "create", "Vertrieb Nord", "--description", "Alle im Norden"]).await;
     ok(&["settings", "set", "default_groups", "Vertrieb Nord"]).await;

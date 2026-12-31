@@ -3,7 +3,10 @@ use axum::{extract::{ConnectInfo, FromRequest, FromRequestParts, Request}, http:
 use relay_proto::ErrorCode;
 use relay_store::{Actor, Session, StoreError};
 use serde::de::DeserializeOwned;
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
+
+/// How long the server holds back somebody who is too fast, before it refuses.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The `__Host-` prefix makes browsers insist on HTTPS and on this exact host.
 pub const COOKIE: &str = "__Host-relay";
@@ -35,8 +38,12 @@ impl FromRequestParts<Shared> for Auth {
             StoreError::NotFound => denied(),
             e => e.into(),
         })?;
-        if !app.limits.allow(format!("user {}", s.user.id), app.cfg.requests_per_minute, app.cfg.requests_per_minute / 4.0) {
-            return Err(fail(ErrorCode::RateLimited, "too many requests; please wait a moment"));
+        // Every device on its own: a new one that fetches the whole history must not block the others.
+        let who = format!("device {} {:?}", s.user.id, s.device);
+        match app.limits.wait(who, app.cfg.requests_per_minute, app.cfg.requests_per_minute / 4.0, PATIENCE) {
+            Some(d) if d.is_zero() => {}
+            Some(d) => tokio::time::sleep(d).await,
+            None => return Err(fail(ErrorCode::RateLimited, "too many requests; please wait a moment")),
         }
         Ok(Self(s))
     }

@@ -2,7 +2,7 @@
 //! here gives access to messages.
 
 use crate::{App, Shared, auth::{Auth, Input}, error::{Answer, fail}, routes::{Confirm, DONE, Done, confirm}};
-use axum::{Json, Router, extract::{Path, Query, State}, routing::{get, patch, post}};
+use axum::{Json, Router, extract::{DefaultBodyLimit, Path, Query, State}, routing::{get, patch, post, put}};
 use relay_proto::*;
 use relay_store::{AuditEntry, ChannelRow, Effective, Letter, ManageChannel, TeamRow, User};
 use serde::Deserialize;
@@ -23,6 +23,7 @@ pub fn router() -> Router<Shared> {
         .route("/v1/admin/channels/{id}", patch(manage_channel))
         .route("/v1/admin/channels/{id}/delete", post(delete_channel))
         .route("/v1/admin/audit", get(audit))
+        .route("/v1/admin/logo", put(set_logo).layer(DefaultBodyLimit::max(1024 * 1024)))
         .route("/v1/admin/mail-test", post(mail_test))
 }
 
@@ -30,6 +31,10 @@ impl App {
     /// The settings that apply now, with every gap filled from the environment or the defaults.
     pub fn effective(&self) -> ServerSettings {
         self.store.settings().with(&self.cfg)
+    }
+    /// What the organisation calls this server.
+    pub fn name(&self) -> String {
+        self.effective().display_name.unwrap_or_default()
     }
     pub fn max_upload(&self) -> u64 {
         self.store.settings().max_upload_mb.map_or(self.cfg.max_upload, |m| m as u64 * 1024 * 1024)
@@ -96,6 +101,18 @@ async fn change_settings(State(app): S, a: Admin, Input(n): Input<ServerSettings
     let changed: serde_json::Map<String, Value> = new.as_object().into_iter().flatten().filter(|(k, v)| old.get(k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
     a.log(&app, "settings.changed", "server", Value::Object(changed)).await?;
     Ok(Json(json!({ "settings": n, "effective": app.effective() })))
+}
+
+#[derive(Deserialize)]
+struct NewLogo {
+    /// Nothing takes the logo away.
+    data: Option<B64>,
+}
+async fn set_logo(State(app): S, a: Admin, Input(n): Input<NewLogo>) -> Answer<Json<Value>> {
+    app.store.set_logo(n.data.map(|d| d.0)).await?;
+    let logo = app.store.logo().map(|l| l.hash.clone());
+    a.log(&app, "settings.changed", "server", json!({ "logo": logo })).await?;
+    Ok(Json(json!({ "logo": logo })))
 }
 
 async fn accounts(State(app): S, _: Admin, Query(f): Query<Filter>) -> Answer<Json<Page<AccountInfo>>> {
@@ -200,6 +217,6 @@ async fn mail_test(State(app): S, a: Admin, Input(t): Input<Test>) -> Done {
         return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a moment"));
     }
     // Administrators need the real reason to repair it. It contains no password.
-    mail.test(&Letter { address: t.address, language: t.language, name: a.0.info.display_name.clone() }).await.map_err(|e| fail(ErrorCode::BadRequest, format!("not sent: {e}")))?;
+    mail.test(&app.name(), &Letter { address: t.address, language: t.language, name: a.0.info.display_name.clone() }).await.map_err(|e| fail(ErrorCode::BadRequest, format!("not sent: {e}")))?;
     DONE
 }
