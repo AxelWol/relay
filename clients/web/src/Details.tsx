@@ -6,9 +6,8 @@ import { Avatar } from './Avatar';
 import { GroupAccess, More, usePages } from './Lists';
 import { often } from './Settings';
 import type { ChannelView, Member, Notify, Role } from './types';
-import { Check, Copy, Field, Form, Problem, Select, useAsk, useChoices, useTask } from './ui';
+import { Check, Copy, Field, Form, LevelText, Problem, Select, useAsk, useChoices, useTask } from './ui';
 import { AddPeople, PersonPicker, short } from './People';
-import { LevelText } from './Sidebar';
 
 export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () => void; onPerson: (user: string, name: string) => void }) {
   const { snapshot } = useRelay();

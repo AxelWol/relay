@@ -32,7 +32,7 @@ The level of a channel can never be changed, not even by the server. Direct chat
 ## What it can do
 
 * **Chat:** teams; private, team and public channels; direct chats with up to 10 people, to which more can be added; threads, reactions, mentions, editing, deleting for everybody. Buttons for bold, italic, headings and lists, and emojis.
-* **Your own order:** the latest unread at the top, favourites, categories, groups that fold, and an archive that can be searched, restored, saved to a file or deleted for good.
+* **Your own order:** the latest unread at the top, favourites, categories, groups that fold, a menu at each conversation, and an archive that can be searched, restored, saved to a file or deleted for good.
 * **All your devices at once:** computers, phones and browsers show the same history, settings and order. Settings are encrypted, too.
 * **Faces:** a photo, a drawn face or initials next to each name.
 * **Files:** pictures, videos and PDF files appear as thumbnails. A click opens a window that does not block the conversation, can be moved and resized, and leads through all media and pages.

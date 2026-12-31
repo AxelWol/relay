@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { readdirSync, readFileSync } from 'node:fs';
-import { type Browser, type BrowserContext, expect, type Page, test as base } from '@playwright/test';
+import { type Browser, type BrowserContext, expect, type Locator, type Page, test as base } from '@playwright/test';
 
 const windows: BrowserContext[] = [];
 /** Closes the windows of `person` after each test, so they do not slow down the next ones. */
@@ -73,9 +73,11 @@ export async function startChat(page: Page, user: string) {
   await expect(page.getByRole('dialog')).toHaveCount(0); // Until then, the conversation before is still there.
   await expect(page.getByRole('textbox', { name: /^Message to/ })).toBeVisible();
 }
-export async function a11y(page: Page, what: string) {
+export async function a11y(page: Page, what: string, part?: string) {
   await page.waitForTimeout(250); // opening animation of dialogs
-  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+  const axe = new AxeBuilder({ page });
+  if (part) axe.include(part);
+  const r = await axe.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
   expect(r.violations.map((v) => `${what}: ${v.id} ${v.nodes.map((x) => x.target.join(' ')).join(' | ')}`)).toEqual([]);
 }
 
@@ -112,7 +114,9 @@ export async function video(page: Page): Promise<Buffer> {
 }
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
 /** A conversation in the list. New ones are there twice: at the top and at their usual place. */
-export const entry = (page: Page, name: string | RegExp) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('button', { name }).last();
+/** Conversations in the list or in a part of it, without the buttons of their menus. */
+export const entries = (within: Locator, name?: string | RegExp) => within.getByRole('button', name === undefined ? {} : { name }).and(within.page().locator('.entry'));
+export const entry = (page: Page, name: string | RegExp) => entries(page.getByRole('navigation', { name: 'Conversations' }), name).last();
 /** The same account on one more device. */
 export async function device(browser: Browser, user: string) {
   const context = await browser.newContext();

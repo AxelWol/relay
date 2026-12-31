@@ -72,7 +72,18 @@ mod write {
     }
 }
 #[cfg(target_arch = "wasm32")]
-pub use {js::*, media::*, write::*};
+mod menu {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(module = "/src/menu.js")]
+    extern "C" {
+        pub fn relay_menu_open(id: &str, button: &str);
+        pub fn relay_menu_page(id: &str);
+        pub fn relay_menu_closed();
+        pub fn relay_menu_back();
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub use {js::*, media::*, menu::*, write::*};
 
 #[cfg(not(target_arch = "wasm32"))]
 macro_rules! page {
@@ -110,6 +121,10 @@ page! {
     relay_write(id, what, text);
     relay_complete(id, value);
     relay_write_keys();
+    relay_menu_open(id, button);
+    relay_menu_page(id);
+    relay_menu_closed();
+    relay_menu_back();
 }
 /// The only function of the page that answers.
 #[cfg(not(target_arch = "wasm32"))]
@@ -122,7 +137,7 @@ pub async fn relay_shrink(data: &str, what: &str) -> Option<String> {
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile", test)))]
 pub fn script() -> String {
     // Each file keeps its own names to itself, as it would as a module.
-    [include_str!("dom.js"), include_str!("media.js"), include_str!("write.js")].map(|s| {
+    [include_str!("dom.js"), include_str!("media.js"), include_str!("menu.js"), include_str!("write.js")].map(|s| {
         let names: Vec<_> = s.lines().filter_map(|l| l.strip_prefix("export ")?.trim_start_matches("async ").strip_prefix("function ")?.split('(').next()).collect();
         format!("(() => {{\n{}\nObject.assign(globalThis, {{ {} }});\n}})();\n", s.replace("\nexport ", "\n"), names.join(", "))
     }).concat()

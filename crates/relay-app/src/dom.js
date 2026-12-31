@@ -19,6 +19,8 @@ export function relay_closed() {
 }
 /** What the back gesture of a phone does. Says whether there was anything to go back from. */
 export function relay_back() {
+  const menu = document.querySelector('.menu');
+  if (menu) { menu.dispatchEvent(new Event('cancel')); return true; }
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
   const button = dialog
     ? dialog.querySelector('[data-do="close"], header > button')

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
-import { a11y, device, entry, newChannel, person, settings, startChat, test, write } from './help';
+import { a11y, device, entries, entry, newChannel, person, settings, startChat, test, write } from './help';
 
 const part = (page: Page, name: string) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name, exact: true });
 
@@ -49,6 +49,121 @@ test('groups fold and stay so, on all devices', async ({ browser }) => {
   await expect(head(other.page, 'People')).toHaveAttribute('aria-expanded', 'false');
 });
 
+test('the menu at a conversation in the list', async ({ browser }) => {
+  test.slow();
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  const { page } = anna;
+  await startChat(page, ben.user);
+  await write(page, 'Hallo Ben');
+  await newChannel(page, 'Garten');
+  await newChannel(page, 'Keller');
+  const dots = (name: string, group?: string) => (group ? part(page, group) : page.getByRole('navigation', { name: 'Conversations' })).getByRole('button', { name: `Actions for ${name}` }).last();
+  const menu = page.getByRole('menu');
+  const pick = (name: string | RegExp) => menu.getByRole('menuitem', { name }).click();
+
+  // Out of the way until the mouse or the keyboard comes near. One menu at a time.
+  await page.getByRole('textbox', { name: /^Message to/ }).hover();
+  await expect(dots('Garten')).toHaveCSS('opacity', '0');
+  await entry(page, /Garten/).hover();
+  await expect(dots('Garten')).toHaveCSS('opacity', '1');
+  await dots('Garten').click();
+  await expect(menu).toHaveAccessibleName('Actions for Garten');
+  await expect(dots('Garten')).toHaveAttribute('aria-expanded', 'true');
+  await a11y(page, 'menu of a channel');
+  await dots('Keller').click();
+  await expect(menu).toHaveAccessibleName('Actions for Keller');
+  await dots('Keller').click();
+  await expect(menu).toHaveCount(0);
+  await dots('Garten').click();
+  await page.getByRole('heading', { name: 'Keller', level: 1 }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Keller', level: 1 })).toBeVisible();
+
+  // With the keyboard, into a second page and back.
+  await dots('Garten').focus();
+  await page.keyboard.press('Enter');
+  await expect(menu.getByRole('menuitem', { name: 'Quick info' })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(menu.getByRole('menuitem', { name: 'Leave …' })).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem', { name: 'Category' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(menu.getByRole('menuitem', { name: 'Back' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(menu.getByRole('menuitem', { name: 'Quick info' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(dots('Garten')).toBeFocused();
+
+  // The entry moves to another group, and the focus goes with it.
+  await page.keyboard.press('Enter');
+  await pick('Add to favourites');
+  await expect(entries(part(page, 'Favourites'), /Garten/)).toBeVisible();
+  await expect(dots('Garten', 'Favourites')).toBeFocused();
+  await dots('Garten').click();
+  await pick('Remove from favourites');
+  await expect(part(page, 'Favourites')).toHaveCount(0);
+
+  await dots('Garten').click();
+  await pick('Category');
+  await pick('New category …');
+  await page.getByRole('dialog').getByLabel('Name of the category').fill('Verein');
+  await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+  await expect(entries(part(page, 'Verein'), /Garten/)).toBeVisible();
+  await dots('Keller').click();
+  await pick('Category');
+  await menu.getByRole('menuitemradio', { name: 'Verein' }).click();
+  await expect(entries(part(page, 'Verein'), /Keller/)).toBeVisible();
+  await dots('Garten').click();
+  await pick(/Category.*Verein/);
+  await expect(menu.getByRole('menuitemradio', { name: 'Verein' })).toHaveAttribute('aria-checked', 'true');
+  await a11y(page, 'menu of categories');
+  await pick('Take out of the category');
+  await expect(entries(part(page, 'Channels'), /Garten/)).toBeVisible();
+
+  await dots('Garten').click();
+  await pick('Notifications');
+  await menu.getByRole('menuitemradio', { name: 'Never' }).click();
+  await dots('Garten').click();
+  await pick('Notifications');
+  await expect(menu.getByRole('menuitemradio', { name: 'Never' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
+  // Read without opening it.
+  await entry(ben.page, /Anna/).click();
+  await write(ben.page, 'Hallo Anna');
+  await expect(entry(page, /Ben.*1 unread/)).toBeVisible();
+  await dots('Ben').click();
+  await expect(menu.getByRole('menuitem', { name: 'Leave …' })).toHaveCount(0);
+  await pick('Mark as read');
+  await expect(entry(page, /Ben.*unread/)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Keller', level: 1 })).toBeVisible();
+
+  await dots('Garten').click();
+  await pick('Quick info');
+  const info = page.getByRole('dialog', { name: 'Garten' });
+  await expect(info).toContainText('People (1)');
+  await a11y(page, 'quick info');
+  await info.getByRole('button', { name: 'Close' }).click();
+  await expect(dots('Garten')).toBeFocused();
+  await dots('Garten').click();
+  await pick('Add people …');
+  await page.getByRole('dialog', { name: 'Add people' }).getByRole('button', { name: 'Close' }).click();
+
+  await dots('Ben').click();
+  await pick('Move to my archive');
+  await expect(entry(page, /Ben/)).toHaveCount(0);
+  await dots('Garten').click();
+  await pick('Leave …');
+  await page.getByRole('dialog').getByRole('button', { name: 'Leave' }).click();
+  await expect(entry(page, /Garten/)).toHaveCount(0);
+  // The other conversation stays open.
+  await expect(page.getByRole('heading', { name: 'Keller', level: 1 })).toBeVisible();
+  anna.check();
+});
+
 test('favourites, categories and the newest at the top, the same on all devices', async ({ browser }) => {
   const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
   const { page } = anna;
@@ -59,9 +174,9 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await expect(entry(other.page, /Garten/)).toBeVisible();
 
   await page.getByRole('button', { name: 'Make Garten a favourite' }).click();
-  await expect(part(page, 'Favourites').getByRole('button', { name: /Garten/ })).toBeVisible();
+  await expect(entries(part(page, 'Favourites'), /Garten/)).toBeVisible();
   await expect(part(page, 'Channels')).toHaveCount(0);
-  await expect(part(other.page, 'Favourites').getByRole('button', { name: /Garten/ })).toBeVisible();
+  await expect(entries(part(other.page, 'Favourites'), /Garten/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Garten is a favourite. Remove it' })).toHaveAttribute('aria-pressed', 'true');
 
   // A category of one's own, made on the other device.
@@ -71,9 +186,9 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await place.getByLabel('Category').selectOption({ label: 'New category …' });
   await place.getByLabel('Name of the category').fill('Nachbarn');
   await place.getByRole('button', { name: 'Create' }).click();
-  await expect(part(page, 'Nachbarn').getByRole('button', { name: /Ben/ })).toBeVisible();
+  await expect(entries(part(page, 'Nachbarn'), /Ben/)).toBeVisible();
   // A favourite in a category stands in both places.
-  const both = (n: number) => expect(page.getByRole('navigation', { name: 'Conversations' }).getByRole('button', { name: /Ben/ })).toHaveCount(n);
+  const both = (n: number) => expect(entries(page.getByRole('navigation', { name: 'Conversations' }), /Ben/)).toHaveCount(n);
   await both(1);
   await place.getByLabel('Favourite').click();
   await both(2);
@@ -85,7 +200,7 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await entry(other.page, /Garten/).click();
   await entry(ben.page, /Anna/).click();
   await write(ben.page, 'Hallo Anna');
-  const news = part(page, 'Latest unread').getByRole('button', { name: /Ben.*1 unread/ });
+  const news = entries(part(page, 'Latest unread'), /Ben.*1 unread/);
   await expect(news).toBeVisible();
   expect(await page.getByRole('navigation', { name: 'Conversations' }).getByRole('region').first().getAttribute('aria-label')).toBe('Latest unread');
   await news.click();
@@ -168,7 +283,7 @@ test('threads, and more people for a conversation', async ({ browser }) => {
   await entry(anna.page, /^Ben$/).click();
   await expect(anna.page.locator('.body', { hasText: 'Etwas ganz anderes' })).toBeVisible();
   await add('Add them to this conversation');
-  const people = part(kim.page, 'People').getByRole('listitem').getByRole('button');
+  const people = entries(part(kim.page, 'People'));
   await expect(people).toHaveCount(2);
   await people.nth(0).click();
   if (await kim.page.locator('.body', { hasText: 'Zu dritt' }).count()) await people.nth(1).click();
@@ -223,7 +338,7 @@ test('the archive: put away, search, save, restore, delete', async ({ browser })
   await b.getByRole('button', { name: 'Close' }).click();
 
   await d.getByRole('button', { name: /^Restore Ben/ }).click();
-  await expect(part(page, 'People').getByRole('button', { name: /Ben/ })).toBeVisible();
+  await expect(entries(part(page, 'People'), /Ben/)).toBeVisible();
   await d.getByRole('button', { name: 'Delete forever: Umzug 2019' }).click();
   await page.getByRole('dialog', { name: 'Delete forever' }).getByRole('button', { name: 'Delete forever' }).click();
   await expect(d.getByText('The archive is empty.')).toBeVisible();

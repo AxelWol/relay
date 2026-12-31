@@ -1,6 +1,6 @@
 //! List of conversations, new channels, teams, search.
 
-use crate::{admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
+use crate::{admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, menu::{ListMenu, Menu, MenuButton}, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{prefs::Change, view::{ChannelView, SearchResult}};
 use relay_proto::*;
@@ -23,7 +23,7 @@ fn Unread(n: usize, mentions: usize) -> Element {
 
 /// A folded group still shows the open conversation, and how much is unread in the hidden ones.
 #[component]
-fn Group(name: String, list: Vec<ChannelView>, twins: HashSet<String>, folded: bool, onfold: EventHandler<()>) -> Element {
+fn Group(name: String, list: Vec<ChannelView>, twins: HashSet<String>, folded: bool, onfold: EventHandler<()>, menu: Menu) -> Element {
     let current = CURRENT();
     let (shown, hidden): (Vec<_>, Vec<_>) = list.into_iter().partition(|c| !folded || Some(c.id) == current);
     rsx! {
@@ -35,13 +35,13 @@ fn Group(name: String, list: Vec<ChannelView>, twins: HashSet<String>, folded: b
                     Unread { n: hidden.iter().map(|c| c.unread).sum::<usize>(), mentions: hidden.iter().map(|c| c.mentions).sum::<usize>() }
                 }
             }
-            if !shown.is_empty() { ul { for c in shown { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twins.contains(&c.title), c } } } }
+            if !shown.is_empty() { ul { for c in shown { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twins.contains(&c.title), menu, c } } } }
         }
     }
 }
 
 #[component]
-fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
+fn Entry(c: ChannelView, current: bool, twin: bool, menu: Menu) -> Element {
     let level = word(c.info.level);
     let channel = c.info.kind == ChannelKind::Channel;
     // One person: their picture. Several: letters of the names.
@@ -49,7 +49,7 @@ fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
     let others: Vec<_> = c.info.members.iter().filter(|m| own.as_ref() != Some(&m.user)).collect();
     let (user, avatar) = match others.as_slice() { [m] => (m.user.to_string(), m.avatar.clone()), _ => (c.id.to_string(), None) };
     rsx! {
-        li {
+        li { class: "item",
             button { class: "entry", aria_current: if current { "page" }, onclick: move |_| go(open(Some(c.id))),
                 if channel { LevelIcon { level: level.clone() } } else { Face { user, name: c.title.clone(), avatar, size: "small" } }
                 span { class: "grow", "{c.title}"
@@ -59,6 +59,7 @@ fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
                 }
                 Unread { n: c.unread, mentions: c.mentions }
             }
+            MenuButton { channel: c.id, name: c.title.clone(), menu }
         }
     }
 }
@@ -66,6 +67,7 @@ fn Entry(c: ChannelView, current: bool, twin: bool) -> Element {
 #[component]
 pub fn Sidebar() -> Element {
     let mut dialog = use_signal(|| None::<Open>);
+    let menu: Menu = use_signal(|| None);
     let mut again = use_signal(|| 0);
     // What was just clicked, until it is stored: the list must not wait for the server.
     let mut clicked = use_signal(HashMap::<String, bool>::new);
@@ -113,10 +115,11 @@ pub fn Sidebar() -> Element {
             }
             if may { button { class: "primary new", onclick: move |_| dialog.set(Some(Open::Message)), {t("side.new_message")} } }
             div { class: "lists",
+                ListMenu { menu, teams: list.clone() }
                 if newcomer { p { class: "hint", {t("side.newcomer")} } }
                 else if s.channels.is_empty() { p { {t("side.empty")} } }
                 for (folded, id, name, list) in groups {
-                    Group { key: "{id}", name, list, twins: twins.clone(), folded, onfold: move |()| fold(id.clone(), !folded) }
+                    Group { key: "{id}", name, list, twins: twins.clone(), folded, onfold: move |()| fold(id.clone(), !folded), menu }
                 }
                 {
                     rsx! { ul { class: "more",

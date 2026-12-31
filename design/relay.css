@@ -105,13 +105,21 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 .side .lists { position: relative; flex: 1; overflow-y: auto; margin-inline: -0.8rem; padding-inline: 0.8rem; }
 .side section { margin-bottom: 0.6rem; }
 .side h2 { font-size: 0.95rem; }
-.fold { display: flex; align-items: center; gap: 0.4rem; width: 100%; min-height: 2.2rem; background: none; border: 0; padding: 0.2rem 0.6rem; color: var(--quiet); font-weight: 600; text-align: start; }
+.fold { display: flex; align-items: center; gap: 0.4rem; width: 100%; min-height: 2.2rem; background: none; border: 0; padding: 0.2rem 2.6rem 0.2rem 0.6rem; color: var(--quiet); font-weight: 600; text-align: start; }
 .fold:hover { background: var(--fold); color: var(--ink); }
 .fold svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-@media (pointer: coarse) { .fold { min-height: 2.75rem; } }
-.entry { display: flex; align-items: center; gap: 0.6rem; width: 100%; background: none; border: 0; padding: 0.4rem 0.6rem; text-align: start; }
-.entry:hover { background: var(--fold); }
-.entry[aria-current] { background: var(--paper); font-weight: 600; box-shadow: inset 4px 0 0 var(--petrol); }
+@media (pointer: coarse) { .fold, .menu button { min-height: 2.75rem; } }
+/* At the right of each entry there is room for its menu. */
+.item { position: relative; }
+.item .toggle { position: absolute; inset-block: 0; inset-inline-end: 0; min-height: 0; padding: 0 0.6rem; }
+.menu { position: fixed; inset: auto; margin: 0; padding: 0.35rem; width: max-content; min-width: 13rem; max-width: min(21rem, calc(100vw - 1rem)); max-height: calc(100dvh - 1rem); overflow-y: auto; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 0.5rem 1.5rem rgb(11 18 30 / 0.3); }
+.menu button { display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 2.4rem; background: none; border: 0; padding: 0.3rem 0.7rem; text-align: start; }
+.menu button:hover, .menu button:focus { background: var(--fold); }
+.menu button:focus-visible { outline-offset: -3px; }
+.menu .tick { flex: none; width: 1rem; font-weight: 700; }
+.entry { display: flex; align-items: center; gap: 0.6rem; width: 100%; background: none; border: 0; padding: 0.4rem 2.6rem 0.4rem 0.6rem; text-align: start; }
+.entry:hover, .item:hover .entry { background: var(--fold); }
+.entry[aria-current], .item:hover .entry[aria-current] { background: var(--paper); font-weight: 600; box-shadow: inset 4px 0 0 var(--petrol); }
 /* Like the stamp on a letter: small, straight edges. */
 .face { flex: none; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 4px; overflow: hidden; font-size: 0.85rem; font-weight: 700; line-height: 1; color: #fff; background: #1b5e93; user-select: none; }
 .face img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -183,8 +191,8 @@ input.color:not([type='checkbox']) { flex: none; width: 4rem; padding: 0.2rem; c
 .actions .toggle { position: absolute; top: 0; inset-inline-end: 0; min-height: 1.9rem; padding: 0 0.5rem; }
 .actions .buttons { margin: 0.4rem 0; gap: 0.35rem; }
 @media (hover: hover) {
-  .actions .toggle { opacity: 0; }
-  .message:hover .toggle, .message:focus-within .toggle, .toggle[aria-expanded='true'] { opacity: 1; }
+  .actions .toggle, .item .toggle { opacity: 0; }
+  .message:hover .toggle, .message:focus-within .toggle, .item:hover .toggle, .item:focus-within .toggle, .toggle[aria-expanded='true'] { opacity: 1; }
 }
 /* Above the field for writing, however high that is; takes no room of its own. */
 .to-end { position: relative; flex: none; align-self: flex-end; height: 2.75rem; margin: -3.25rem 1.5rem 0.5rem; }

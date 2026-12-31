@@ -1,6 +1,7 @@
 // Small building blocks: fields, dialogs, announcements.
 import { createContext, type FormEvent, type ReactNode, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { errorText, t } from './i18n';
+import type { Level } from './types';
 
 /** Tells screen readers about something without moving the focus. */
 export function announce(text: string) {
@@ -208,6 +209,7 @@ export function IconButton(p: { icon: keyof typeof ICONS; label: string; onClick
   return <button type="button" className="icon-button" aria-label={p.label} title={p.label} aria-pressed={p.pressed} onClick={p.onClick}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={ICONS[p.icon]} /></svg></button>;
 }
 
+export const LevelText = ({ level }: { level: Level }) => <><LevelIcon level={level} /> <strong>{t(`level.${level}`)}</strong> – {t(`level.${level}_short`)}</>;
 /** Postcard, letter, sealed letter: the shape differs, not only the colour. */
 export function LevelIcon({ level }: { level: string }) {
   return (

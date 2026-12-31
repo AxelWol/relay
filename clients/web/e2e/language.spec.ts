@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { a11y, PASSWORD, person, START, settings, startChat, strict, test, write } from './help';
+import { a11y, entries, PASSWORD, person, START, settings, startChat, strict, test, write } from './help';
 
 test('a language chosen before signing in or in the settings, on all devices of the person', async ({ browser }) => {
   const [ola, ben] = await Promise.all([person(browser, 'Ola'), person(browser, 'Ben')]);
@@ -27,7 +27,7 @@ test('a language chosen before signing in or in the settings, on all devices of 
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
 
   // Emojis have names in the language, too.
-  await page.getByRole('navigation', { name: 'Rozmowy' }).getByRole('button', { name: /Ben/ }).click();
+  await entries(page.getByRole('navigation', { name: 'Rozmowy' }), /Ben/).click();
   await page.getByRole('button', { name: 'Wstaw emoji' }).click();
   await page.getByLabel('Szukaj emoji').fill('słońce');
   await expect(page.getByRole('dialog').getByRole('button', { name: 'słońce', exact: true })).toBeVisible();

@@ -12,6 +12,7 @@ mod dom;
 mod face;
 mod lists;
 mod media;
+mod menu;
 mod people;
 mod platform;
 mod secret;

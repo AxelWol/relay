@@ -27,10 +27,10 @@ for (const scheme of ['light', 'dark'] as const) {
     await write(page, '```\nlange zeile\n```', 'lange zeile');
     await a11y(page, 'conversation');
     await page.locator('.message').first().hover();
-    await page.getByRole('button', { name: /^Actions for/ }).first().click();
+    await page.getByRole('button', { name: /^Actions for the message/ }).first().click();
     await page.getByRole('button', { name: 'React with 🎉' }).click();
     await expect(page.getByRole('button', { name: /🎉, 1 person/ })).toBeVisible();
-    await page.getByRole('button', { name: /^Actions for/ }).first().click();
+    await page.getByRole('button', { name: /^Actions for the message/ }).first().click();
     await page.getByRole('button', { name: /^Letter/ }).click();
     await a11y(page, 'details');
     await page.getByRole('complementary').getByRole('button', { name: 'Ben' }).click();

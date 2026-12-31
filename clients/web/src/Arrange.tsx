@@ -3,15 +3,16 @@ import { useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, prefer, useRelay } from './relay';
 import type { ChannelView } from './types';
-import { Check, Dialog, Field, Form, LevelIcon, Problem, saveText, Select, useAsk, useTask } from './ui';
+import { Check, Dialog, Field, Form, LevelIcon, Problem, saveText, Select, type Task, useAsk, useTask } from './ui';
 
 /** What this person may do to bring a conversation out of the archive, or to get rid of it. */
 const closed = (c: ChannelView) => c.info.archived;
 export const mayDelete = (c: ChannelView) => c.info.kind === 'direct' || c.can.settings;
 
-export function useArchive(c: ChannelView) {
+export function useArchive(c: ChannelView, given?: Task) {
   const ask = useAsk();
-  const task = useTask();
+  const own = useTask();
+  const task = given ?? own;
   const { run } = task;
   const { snapshot } = useRelay();
   const mine = !!snapshot?.prefs.archived.includes(c.id);

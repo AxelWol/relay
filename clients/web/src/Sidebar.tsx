@@ -3,11 +3,12 @@ import { t } from './i18n';
 import { act, core, open, prefer, useRelay } from './relay';
 import { logo } from './theme';
 import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
-import { Check, Choice, Dialog, Field, Form, LevelIcon, Problem, Select, useAsk, useTask } from './ui';
+import { Check, Choice, Dialog, Field, Form, LevelIcon, LevelText, Problem, Select, useAsk, useTask } from './ui';
 import { ArchiveDialog, ArrangeDialog } from './Arrange';
 import { Avatar } from './Avatar';
 import { NewMessage, PersonPicker, short } from './People';
 import { Admin } from './Admin';
+import { ListMenu, type MenuAt, MenuButton } from './ListMenu';
 import { GroupAccess, More, usePages } from './Lists';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
@@ -31,13 +32,15 @@ function Unread({ n, mentions }: { n: number; mentions: number }) {
   );
 }
 
-function Entry({ c, current, twin }: { c: ChannelView; current: boolean; twin: boolean }) {
+interface WithMenu { menu: MenuAt | undefined; onMenu: (at?: MenuAt) => void }
+
+function Entry({ c, current, twin, menu, onMenu }: { c: ChannelView; current: boolean; twin: boolean } & WithMenu) {
   const { snapshot } = useRelay();
   const others = c.info.members.filter((m) => m.user !== snapshot?.me.user);
   // One person: their picture. Several: letters of the first names.
   const one = others.length === 1 ? others[0] : undefined;
   return (
-    <li>
+    <li className="item">
       <button className="entry" aria-current={current ? 'page' : undefined} onClick={() => void open(c.id)}>
         {c.info.kind === 'channel' ? <LevelIcon level={c.info.level} /> : <Avatar user={one?.user ?? c.id} name={c.title} avatar={one?.avatar} size="small" />}
         <span className="grow">
@@ -48,12 +51,13 @@ function Entry({ c, current, twin }: { c: ChannelView; current: boolean; twin: b
         </span>
         <Unread n={c.unread} mentions={c.mentions} />
       </button>
+      <MenuButton c={c} at={menu} onMenu={onMenu} />
     </li>
   );
 }
 
 /** A folded group still shows the open conversation, and how much is unread in the hidden ones. */
-function Group({ name, list, current, twin, folded, onFold }: { name: string; list: ChannelView[]; current?: string; twin: (c: ChannelView) => boolean; folded: boolean; onFold: () => void }) {
+function Group({ name, list, current, twin, folded, onFold, ...menu }: { name: string; list: ChannelView[]; current?: string; twin: (c: ChannelView) => boolean; folded: boolean; onFold: () => void } & WithMenu) {
   const hidden = folded ? list.filter((c) => c.id !== current) : [];
   const shown = list.filter((c) => !hidden.includes(c));
   const sum = (f: (c: ChannelView) => number) => hidden.reduce((n, c) => n + f(c), 0);
@@ -66,7 +70,7 @@ function Group({ name, list, current, twin, folded, onFold }: { name: string; li
           <Unread n={sum((c) => c.unread)} mentions={sum((c) => c.mentions)} />
         </button>
       </h2>
-      {shown.length > 0 && <ul>{shown.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={twin(c)} />)}</ul>}
+      {shown.length > 0 && <ul>{shown.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={twin(c)} {...menu} />)}</ul>}
     </section>
   );
 }
@@ -74,6 +78,7 @@ function Group({ name, list, current, twin, folded, onFold }: { name: string; li
 export function Sidebar() {
   const { snapshot, current, me } = useRelay();
   const [dialog, setDialog] = useState<Open>();
+  const [menu, setMenu] = useState<MenuAt>();
   const { teams, load } = useTeams();
   // What was just clicked, until it is stored: the list must not wait for the server.
   const [clicked, setClicked] = useState<Record<string, boolean>>({});
@@ -124,10 +129,11 @@ export function Sidebar() {
       </header>
       {may && <button className="primary new" onClick={() => setDialog('message')}>{t('side.new_message')}</button>}
       <div className="lists">
+        <ListMenu at={menu} teams={teams} onClose={() => setMenu(undefined)} />
         {newcomer && <p className="hint">{t('side.newcomer')}</p>}
         {!newcomer && !snapshot.channels.length && <p>{t('side.empty')}</p>}
         {groups.filter((g) => g[2].length).map(([id, name, list]) => (
-          <Group key={id} name={name} list={list} current={current} twin={(c) => (names.get(c.title)?.size ?? 0) > 1} folded={isFolded(id)} onFold={() => void fold(id)} />
+          <Group key={id} name={name} list={list} current={current} twin={(c) => (names.get(c.title)?.size ?? 0) > 1} folded={isFolded(id)} onFold={() => void fold(id)} menu={menu} onMenu={setMenu} />
         ))}
         {(
           <ul className="more">
@@ -159,7 +165,6 @@ export function Sidebar() {
   );
 }
 
-export const LevelText = ({ level }: { level: Level }) => <><LevelIcon level={level} /> <strong>{t(`level.${level}`)}</strong> – {t(`level.${level}_short`)}</>;
 
 function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () => void }) {
   const [name, setName] = useState('');
