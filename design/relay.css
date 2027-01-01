@@ -1,4 +1,4 @@
-/* Ink on paper, petrol for what can be done, stamp yellow for what is new, wax red for sealed. */
+/* Ink on paper, petrol for what can be done, stamp yellow for what is new, purple wax for sealed. Red is only for problems and for what cannot be undone. */
 :root {
   color-scheme: light dark;
   --ink: light-dark(#14213a, #e8edf4);
@@ -12,8 +12,9 @@
   --stamp: #f2b705;
   --on-stamp: #14213a;
   --stamp-edge: light-dark(#8a6400, #f2b705);
-  --wax: light-dark(#a3243b, #ff9aab);
-  --on-wax: light-dark(#ffffff, #2a0810);
+  --seal: light-dark(#6a2c9c, #c79bff);
+  --alarm: light-dark(#a3243b, #ff9aab);
+  --on-alarm: light-dark(#ffffff, #2a0810);
   font: 1rem/1.5 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
   color: var(--ink);
   background: var(--mist);
@@ -47,7 +48,7 @@ button, .button { font: inherit; color: var(--ink); background: var(--paper); bo
 .button:focus-within { outline: 3px solid var(--petrol); outline-offset: 2px; }
 button:hover, .button:hover { border-color: var(--ink); }
 .primary { color: var(--on-petrol); background: var(--petrol); border-color: var(--petrol); font-weight: 600; }
-.danger { color: var(--on-wax); background: var(--wax); border-color: var(--wax); font-weight: 600; }
+.danger { color: var(--on-alarm); background: var(--alarm); border-color: var(--alarm); font-weight: 600; }
 .plain { background: none; border-color: transparent; color: var(--petrol); padding-inline: 0.6rem; }
 .link { background: none; border: 0; padding: 0.1rem 0; min-height: 1.75rem; color: var(--petrol); text-decoration: underline; text-underline-offset: 0.2em; text-align: start; }
 button:disabled, button[aria-disabled='true'] { opacity: 0.65; cursor: default; }
@@ -64,8 +65,8 @@ input:not([type='checkbox'], [type='radio'], [type='file']), select, textarea { 
 .check .hint { grid-column: 2; }
 fieldset { border: 0; padding: 0; margin: 1.2rem 0 0; min-width: 0; }
 legend { font-weight: 600; padding: 0; }
-.problem { color: var(--wax); font-weight: 600; margin-top: 0.8rem; }
-.warning { border-inline-start: 6px solid var(--wax); padding: 0.5rem 0.9rem; margin-block: 0.6rem; display: grid; gap: 0.6rem; justify-items: start; }
+.problem { color: var(--alarm); font-weight: 600; margin-top: 0.8rem; }
+.warning { border-inline-start: 6px solid var(--alarm); padding: 0.5rem 0.9rem; margin-block: 0.6rem; display: grid; gap: 0.6rem; justify-items: start; }
 .tag { font-size: 0.8rem; border: 1px solid var(--line); border-radius: 3px; padding: 0 0.35rem; white-space: nowrap; }
 .code { font-size: 1.15rem; letter-spacing: 0.04em; background: var(--mist); border: 1px dashed var(--line); padding: 0.8rem 1rem; margin-block: 0.8rem; overflow-wrap: anywhere; user-select: all; }
 .code.small { font-size: 0.9rem; }
@@ -79,7 +80,7 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 /* The three kinds of mail. */
 .level { flex: none; vertical-align: -0.3em; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .level rect { fill: var(--paper); }
-.level.confidential circle { fill: var(--wax); stroke: var(--wax); }
+.level.confidential circle { fill: var(--seal); stroke: var(--seal); }
 
 /* Start pages */
 .start { max-width: 27rem; margin: 0 auto; padding: 6vh 1rem 3rem; display: grid; gap: 2rem; }
@@ -209,11 +210,12 @@ input.color:not([type='checkbox']) { flex: none; width: 4rem; padding: 0.2rem; c
 .composer { margin: 0 1.2rem 1rem; }
 form.composer { border: 2px solid var(--line); border-radius: 6px; padding: 0.5rem; }
 form.composer.open { border-style: dashed; }
-form.composer.confidential { border: 5px double var(--wax); }
+form.composer.confidential { border: 5px double var(--seal); }
 form.composer:focus-within { border-color: var(--petrol); }
-form.composer.confidential:focus-within { border-color: var(--wax); }
+form.composer.confidential:focus-within { border-color: var(--seal); }
 .composer textarea { border: 0; resize: none; margin: 0; max-height: 40vh; field-sizing: content; }
 .composer textarea:focus-visible { outline: 2px solid var(--petrol); outline-offset: 0; }
+.composer.confidential textarea:focus-visible { outline-color: var(--seal); }
 .composer .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .format { display: flex; flex-wrap: wrap; gap: 0.1rem; }
 .format button { display: grid; place-items: center; min-width: 2.25rem; min-height: 2.25rem; padding: 0; background: none; border-color: transparent; color: var(--quiet); font-weight: 700; }

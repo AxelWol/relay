@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { entry, person, PNG, startChat, strict, test, write } from './help';
+import { a11y, contrast, entry, person, PNG, startChat, strict, test, write } from './help';
 
 
 test('two people write, answer, react, edit, delete, send a picture and search', async ({ browser }) => {
@@ -68,6 +68,36 @@ test('two people write, answer, react, edit, delete, send a picture and search',
   await expect(anna.page.getByText('You checked this person')).toBeVisible();
   anna.check();
   ben.check();
+});
+
+test('sealed letters are purple, and only problems are red', async ({ browser }) => {
+  const { page, check } = await person(browser, 'Anna');
+  await page.getByRole('button', { name: 'New channel' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Vorstand');
+  await page.getByLabel(/Sealed letter/).check();
+  await page.getByRole('button', { name: 'Create channel' }).click();
+  const field = page.getByRole('textbox', { name: /^Message to Vorstand/ });
+  await expect(field).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await field.focus();
+    const tint = await page.evaluate(() => {
+      const of = (s: string) => { const e = document.querySelector(s); if (!e) throw new Error(s); return getComputedStyle(e); };
+      const red = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'problem' }));
+      const r = { seal: of('.level.confidential circle').fill, letter: of('.level.confidential rect').fill, frame: of('form.composer').borderTopColor, field: of('form.composer textarea').outlineColor, problem: getComputedStyle(red).color, paper: of('main').backgroundColor, list: getComputedStyle(document.documentElement).backgroundColor };
+      red.remove();
+      return r;
+    });
+    expect([tint.frame, tint.field], colorScheme).toEqual([tint.seal, tint.seal]);
+    // Purple: more blue than red, and least green. A problem has more red than blue.
+    const [r = 0, g = 0, b = 0] = (tint.seal.match(/\d+/g) ?? []).map(Number);
+    expect(b > r && r > g, `${colorScheme}: ${tint.seal}`).toBe(true);
+    const [pr = 0, , pb = 0] = (tint.problem.match(/\d+/g) ?? []).map(Number);
+    expect(pr, `${colorScheme}: ${tint.problem}`).toBeGreaterThan(pb);
+    for (const behind of [tint.letter, tint.paper, tint.list]) expect(contrast(tint.seal, behind), `${colorScheme}: ${tint.seal} on ${behind}`).toBeGreaterThan(4.5);
+    await a11y(page, `sealed letter, ${colorScheme}`);
+  }
+  check();
 });
 
 test('channels with levels, members, a public channel and a reload', async ({ browser }) => {

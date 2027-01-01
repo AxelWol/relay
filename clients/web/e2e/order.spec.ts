@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { a11y, device, entries, entry, newChannel, person, settings, startChat, test, write } from './help';
+import { a11y, contrast, device, entries, entry, newChannel, person, settings, startChat, test, write } from './help';
 
 const part = (page: Page, name: string) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name, exact: true });
 
@@ -93,14 +93,9 @@ test('the number of unread messages, at each conversation and at folded groups',
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light dark');
-    const [text, edge] = await people.locator('.badge').evaluate((b) => {
-      const light = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => Number(v) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
-      const contrast = (x: string, y: string) => { const [a, c] = [light(x), light(y)]; return (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05); };
-      const s = getComputedStyle(b);
-      return [contrast(s.color, s.backgroundColor), contrast(s.borderTopColor, getComputedStyle(document.documentElement).backgroundColor)];
-    });
-    expect(text, `${colorScheme}: number`).toBeGreaterThan(7);
-    expect(edge, `${colorScheme}: edge`).toBeGreaterThan(3);
+    const tint = await people.locator('.badge').evaluate((b) => { const s = getComputedStyle(b); return { text: s.color, paper: s.backgroundColor, edge: s.borderTopColor, around: getComputedStyle(document.documentElement).backgroundColor }; });
+    expect(contrast(tint.text, tint.paper), `${colorScheme}: number`).toBeGreaterThan(7);
+    expect(contrast(tint.edge, tint.around), `${colorScheme}: edge`).toBeGreaterThan(3);
     await a11y(page, `unread, ${colorScheme}`);
   }
 
