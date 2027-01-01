@@ -2,9 +2,9 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type Format, relay_write } from '../../../crates/relay-app/src/write.js';
 import { language, t } from './i18n';
-import { core } from './relay';
+import { askBot, core, useRelay } from './relay';
 import type { ChannelView } from './types';
-import { Dialog, Field } from './ui';
+import { Dialog, Field, Problem, useTask } from './ui';
 
 export interface Command { name: string; help: string }
 /** The emoji, its name in the language of the person, and more words to search for. */
@@ -97,6 +97,8 @@ const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
 );
 export function Help({ c, commands, onClose }: { c: ChannelView; commands: Command[]; onClose: () => void }) {
   const x = t('help.sample');
+  const server = useRelay().snapshot?.server;
+  const task = useTask();
   return (
     <Dialog title={t('write.help')} onClose={onClose} look="wide">
       <section>
@@ -118,6 +120,8 @@ export function Help({ c, commands, onClose }: { c: ChannelView; commands: Comma
       <section>
         <h3>{t('help.bots')}</h3>
         <p>{t('help.bots_text')}</p>
+        {server?.welcome_bot && !c.bot && <div className="buttons"><button onClick={() => void task.run(async () => { await askBot(); onClose(); })}>{t('help.ask_bot')}</button></div>}
+        <Problem text={task.error} />
       </section>
       <section>
         <h3>{t('help.keys')}</h3>
@@ -128,9 +132,10 @@ export function Help({ c, commands, onClose }: { c: ChannelView; commands: Comma
   );
 }
 
-/** Help, and what the server offers in postcards. */
-export function useCommands(open: boolean): Command[] {
+/** What the server offers in this conversation. It can only read postcards. */
+export function useCommands({ id, info: { level } }: ChannelView): Command[] {
+  const open = level === 'open';
   const [commands, setCommands] = useState<Command[]>([]);
-  useEffect(() => { if (open) core.api('GET', '/v1/commands', undefined).then((v) => setCommands((v as Command[]).filter((c) => c.name !== 'help')), () => {}); }, [open]);
+  useEffect(() => { if (open) core.api('GET', `/v1/commands?channel=${id}`, undefined).then((v) => setCommands((v as Command[]).filter((c) => c.name !== 'help')), () => {}); }, [open, id]);
   return open ? commands : [];
 }

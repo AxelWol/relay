@@ -3,11 +3,12 @@ import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { relay_menu_back, relay_menu_closed, relay_menu_open, relay_menu_page } from '../../../crates/relay-app/src/menu.js';
 import { useArchive } from './Arrange';
 import { Avatar } from './Avatar';
+import { CardOf } from './Cards';
 import { t } from './i18n';
 import { AddPeople } from './People';
 import { act, core, get, open, prefer, useRelay } from './relay';
 import { often } from './Settings';
-import type { ChannelView, Notify, TeamInfo } from './types';
+import { type ChannelView, isChat, type Notify, type TeamInfo } from './types';
 import { Dialog, Field, Form, LevelText, Problem, type Task, useAsk, useTask } from './ui';
 
 /** The conversation, and the button that opened its menu: one conversation can stand in the list twice. */
@@ -115,7 +116,7 @@ function Menu({ c, button, task, onClose, onDialog }: { c: ChannelView; button: 
           <Item more onClick={() => turn('notify')}>{t('set.notices')}</Item>
           {c.can.add && !c.info.archived && <Item onClick={() => onDialog('add')}>{t('add.title')} …</Item>}
           <Item onClick={() => { onClose(); void done(archive.put()); }}>{t('archive.put')}</Item>
-          {c.info.kind === 'channel' && <Item onClick={() => void leave()}>{t('details.leave')} …</Item>}
+          {!isChat(c) && <Item onClick={() => void leave()}>{t('details.leave')} …</Item>}
         </>
       )}
     </div>
@@ -129,6 +130,8 @@ function Info({ c, teams, onClose }: { c: ChannelView; teams: TeamInfo[]; onClos
   const category = snapshot?.prefs.categories.find((x) => x.channels.includes(c.id));
   const some = c.info.members.slice(0, 8);
   const rest = c.info.member_count - some.length;
+  const others = c.info.kind === 'direct' ? c.info.members.filter((m) => m.user !== snapshot?.me.user) : [];
+  const one = others.length === 1 ? others[0] : undefined;
   return (
     <Dialog title={c.title} onClose={onClose}>
       {c.info.topic && <p>{c.info.topic}</p>}
@@ -141,6 +144,7 @@ function Info({ c, teams, onClose }: { c: ChannelView; teams: TeamInfo[]; onClos
       {c.other_servers.length > 0 && <p className="hint">{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
       <h3>{t('details.people')} ({c.info.member_count})</h3>
       <ul className="plain-list">{some.map((m) => <li key={m.user} className="row"><Avatar user={m.user} name={m.display_name} avatar={m.avatar} size="small" /><span className="grow">{m.display_name}</span></li>)}</ul>
+      {one && <CardOf user={one.user} name={one.display_name} />}
       {rest > 0 && <p className="quiet">+ {t('details.group_people', { n: rest })}</p>}
     </Dialog>
   );

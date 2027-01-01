@@ -24,7 +24,7 @@ pub fn Admin(onclose: EventHandler<()>) -> Element {
         Panes { title: t("admin.title"), areas, area, onclose,
             match area() {
                 "overview" => rsx! { OverviewArea { ongo: move |(a, new): (&'static str, bool)| { waiting.set(new); area.set(a) } } },
-                "settings" => rsx! { SettingsArea {} },
+                "settings" => rsx! { SettingsArea { onclose } },
                 "accounts" => rsx! { Accounts { waiting: *waiting.peek() } },
                 "groups" => rsx! { Groups {} },
                 "teams" => rsx! { TeamsArea {} },
@@ -96,7 +96,7 @@ fn OverviewArea(ongo: EventHandler<(&'static str, bool)>) -> Element {
 struct Now { settings: ServerSettings, effective: ServerSettings }
 
 #[component]
-fn SettingsArea() -> Element {
+fn SettingsArea(onclose: EventHandler<()>) -> Element {
     let mut now = use_signal(|| None::<(Now, Vec<GroupInfo>)>);
     let task = use_task();
     use_hook(move || task.run(async move {
@@ -114,7 +114,7 @@ fn SettingsArea() -> Element {
         Ok(())
     }));
     match now() {
-        Some((n, groups)) => rsx! { SettingsForm { settings: n.settings, effective: n.effective, chosen: groups } },
+        Some((n, groups)) => rsx! { SettingsForm { settings: n.settings, effective: n.effective, chosen: groups, onclose } },
         None => rsx! { Problem { text: (task.error)() } },
     }
 }
@@ -128,7 +128,7 @@ fn text(before: &str, after: &str, own: Option<String>) -> Option<String> {
 }
 
 #[component]
-fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec<GroupInfo>) -> Element {
+fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec<GroupInfo>, onclose: EventHandler<()>) -> Element {
     let shown = {
         let (s, e) = (settings.clone(), effective);
         let number = |v: Option<u32>| v.map(|v| v.to_string()).unwrap_or_default();
@@ -136,6 +136,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
             name: s.display_name.or(e.display_name).unwrap_or_default(), imprint: s.imprint_url.or(e.imprint_url).unwrap_or_default(), privacy: s.privacy_url.or(e.privacy_url).unwrap_or_default(),
             joining: s.registration.or(e.registration).unwrap_or(Registration::Invite), teams: s.teams_by_admins.or(e.teams_by_admins).unwrap_or(false), channels: s.channels_by_admins.or(e.channels_by_admins).unwrap_or(false),
             notices: s.email_notices.or(e.email_notices).unwrap_or(false), reset: s.email_reset.or(e.email_reset).unwrap_or(false),
+            cards: s.cards.or(e.cards).unwrap_or(true), bot: s.welcome_bot.or(e.welcome_bot).unwrap_or(false), hello: s.welcome_message.unwrap_or_default(),
             color: s.brand_color.unwrap_or_default(), days: number(s.newcomer_days), keep: number(s.retention_days), upload: number(s.max_upload_mb.or(e.max_upload_mb)), session: number(s.session_days.or(e.session_days)),
         }
     };
@@ -154,6 +155,10 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
     let mut channels = use_signal(|| shown.channels);
     let mut notices = use_signal(|| shown.notices);
     let mut reset = use_signal(|| shown.reset);
+    let mut bot = use_signal(|| shown.bot);
+    let mut cards = use_signal(|| shown.cards);
+    let hello = use_signal(|| shown.hello.clone());
+    let show = use_task();
     let mut groups = use_signal(|| chosen);
     let mut saved = use_signal(|| false);
     let task = use_task();
@@ -167,11 +172,12 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
             teams_by_admins: changed(&f.teams, val(teams), o.teams_by_admins), channels_by_admins: changed(&f.channels, val(channels), o.channels_by_admins), retention_days: number(keep),
             max_upload_mb: if *upload.peek() == f.upload { o.max_upload_mb } else { number(upload) }, session_days: if *session.peek() == f.session { o.session_days } else { number(session) },
             email_notices: changed(&f.notices, val(notices), o.email_notices), email_reset: changed(&f.reset, val(reset), o.email_reset),
+            cards: changed(&f.cards, val(cards), o.cards), welcome_bot: changed(&f.bot, val(bot), o.welcome_bot), welcome_message: Some(hello.peek().trim().to_owned()).filter(|h| !h.is_empty()),
         };
         api("PUT", "/v1/admin/settings", json!(s)).await?;
         let (mut own, mut first) = (own, first);
         first.set(Shown {
-            name: val(name), imprint: val(imprint), privacy: val(privacy), joining: val(joining), teams: val(teams), channels: val(channels), notices: val(notices), reset: val(reset),
+            name: val(name), imprint: val(imprint), privacy: val(privacy), joining: val(joining), teams: val(teams), channels: val(channels), notices: val(notices), reset: val(reset), bot: val(bot), cards: val(cards), hello: val(hello),
             color: val(color), days: val(days), keep: val(keep), upload: val(upload), session: val(session),
         });
         own.set(s);
@@ -209,6 +215,16 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
                     GroupPicker { label: t("admin.s_groups"), exclude: groups.read().iter().map(|g| g.id).collect::<Vec<_>>(), onpick: move |g| groups.write().push(g) }
                 }
             }
+            Group { title: t("admin.s_welcome"),
+                Check { label: t("admin.s_welcome_bot"), hint: t("admin.s_welcome_bot_hint"), checked: bot(), onchange: move |v| bot.set(v) }
+                if bot() { LongField { label: t("admin.s_welcome_message"), hint: t("admin.s_welcome_message_hint"), value: hello, max: 4000 } }
+                // Only what is stored can be shown.
+                if bot() && first.read().bot && first.read().hello == hello() {
+                    div { class: "buttons", button { r#type: "button", onclick: move |_| show.run(async move { ask_bot(true).await?; onclose.call(()); Ok(()) }), {t("admin.s_welcome_try")} } }
+                }
+                Problem { text: (show.error)() }
+            }
+            Group { title: t("card.community"), Check { label: t("admin.s_cards"), hint: t("admin.s_cards_hint"), checked: cards(), onchange: move |v| cards.set(v) } }
             Group { title: t("admin.s_rights"),
                 Check { label: t("admin.s_teams"), checked: teams(), onchange: move |v| teams.set(v) }
                 Check { label: t("admin.s_channels"), hint: t("admin.s_channels_hint"), checked: channels(), onchange: move |v| channels.set(v) }
@@ -262,7 +278,7 @@ fn LogoField() -> Element {
 }
 #[derive(Clone, PartialEq)]
 struct Shown {
-    name: String, imprint: String, privacy: String, joining: Registration, teams: bool, channels: bool, notices: bool, reset: bool, color: String, days: String, keep: String, upload: String, session: String,
+    name: String, imprint: String, privacy: String, joining: Registration, teams: bool, channels: bool, notices: bool, reset: bool, bot: bool, cards: bool, hello: String, color: String, days: String, keep: String, upload: String, session: String,
 }
 
 const ROLES: [&str; 5] = ["newcomer", "member", "guest", "bot", "admin"];

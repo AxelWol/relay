@@ -7070,6 +7070,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "lettre",
+ "relay-client",
  "relay-crypto",
  "relay-federation",
  "relay-plugin-host",

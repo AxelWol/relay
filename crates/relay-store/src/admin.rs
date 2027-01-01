@@ -187,21 +187,7 @@ impl Store {
     }
     /// Posts as the integration itself, so nobody can mistake it for a person.
     pub async fn post_as_integration(&self, channel: ChannelId, name: &str, body: &str) -> Result<Event> {
-        let content = Content::text(body);
-        content.validate().map_err(StoreError::invalid)?;
-        let mut tx = self.pool.begin().await?;
-        let r = sqlx::query("SELECT level, hub, archived FROM channels WHERE id = $1 FOR UPDATE").bind(channel.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
-        if r.try_get::<&str, _>("level")? != "open" || r.try_get::<&str, _>("hub")? != self.server || r.try_get("archived")? {
-            return Err(StoreError::Forbidden("integrations can only post in open channels of this server"));
-        }
-        let mut payload = serde_json::to_value(&content)?;
-        payload["via"] = json!(name);
-        let seq: i64 = sqlx::query_scalar("UPDATE channels SET last_seq = last_seq + 1, message_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq").bind(channel.0).fetch_one(&mut *tx).await?;
-        let e = Event { id: EventId::new(), channel, seq, kind: EventKind::Message, sender: self.addr("relay.integration")?, device: None, at: Utc::now(), payload };
-        insert_event(&mut tx, &e, Some(body)).await?;
-        notify(&mut tx, channel).await?;
-        tx.commit().await?;
-        Ok(e)
+        self.post(channel, self.system()?, Some(name), body).await
     }
     pub async fn webhook(&self, token: &str) -> Result<(ChannelId, String)> {
         let r = sqlx::query("SELECT channel_id,name FROM webhooks WHERE token_hash = $1").bind(token_hash(token)).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;

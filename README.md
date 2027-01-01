@@ -43,6 +43,7 @@ The level of a channel can never be changed, not even by the server. Direct chat
 * **Security for accounts:** passkeys, second factor, device list, safety numbers.
 * **Ways back in:** recovery code, key file for the safe, a new password by e-mail that cannot open old messages, and optional recovery by several administrators together, only for those who agree.
 * **For thousands of people:** groups that open teams and channels, changes for many accounts at once, sign-up with few rights for new people.
+* **A good start:** a bot greets new people with a message of the administrators and answers questions from the user manual, without AI.
 * **Administration:** in the app and with one command line tool; tamper-evident audit log, storage periods, one encrypted file as backup.
 * **Data protection:** e-mail addresses only if somebody wants them, no telemetry, export and erasure, templates for the GDPR.
 * **For everybody:** built for WCAG 2.2 AA, keyboard, screen readers, light and dark.
@@ -128,7 +129,7 @@ The most important limits: no external audit, the web client has to trust the se
 
 | For | |
 |---|---|
-| People who chat | [Using Relay](docs/user-guide.md), [Relay benutzen](docs/de/benutzerhandbuch.md) |
+| People who chat | Using Relay: [English](docs/user-guide.md), [Dansk](docs/da/user-guide.md), [Deutsch](docs/de/benutzerhandbuch.md), [Español](docs/es/user-guide.md), [Français](docs/fr/user-guide.md), [Italiano](docs/it/user-guide.md), [Nederlands](docs/nl/user-guide.md), [Polski](docs/pl/user-guide.md), [Português](docs/pt/user-guide.md) |
 | Administrators | [Administration](docs/admin-guide.md), [Data protection](docs/privacy/gdpr.md), [Accessibility](docs/accessibility.md) |
 | Developers of other clients | [API and encryption](docs/api.md), with [test vectors](docs/api-vectors.json) and a [small client](docs/examples/first-client.mjs) |
 | Developers | [Architecture](docs/architecture.md), [Development](docs/development.md), [Plugins and bots](docs/plugins.md), [Features compared](docs/features.md) |

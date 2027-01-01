@@ -226,7 +226,7 @@ async fn value(c: &Ctx, key: &str, text: &str) -> Res<Value> {
             }
             json!(ids)
         }
-        "display_name" | "brand_color" | "registration" | "imprint_url" | "privacy_url" => text.into(),
+        "display_name" | "brand_color" | "registration" | "imprint_url" | "privacy_url" | "welcome_message" => text.into(),
         _ => serde_json::from_str(match text { "yes" | "on" => "true", "no" | "off" => "false", t => t }).unwrap_or(Value::String(text.into())),
     })
 }

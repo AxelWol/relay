@@ -7,6 +7,7 @@
 pub mod avatar;
 pub mod backup;
 pub mod client;
+mod cards;
 pub mod channel;
 pub mod format;
 pub mod http;
@@ -40,6 +41,9 @@ pub enum Error {
     Waiting,
     #[error("{1}")]
     Invalid(&'static str, &'static str),
+    /// Something on a card does not belong there. Contains the entry.
+    #[error("{1}")]
+    Card(&'static str, String),
     #[error("this device could not save its data: {0}")]
     Storage(String),
 }
@@ -53,7 +57,7 @@ impl Error {
             Self::Crypto(_) => "crypto".into(),
             Self::IdentityChanged(_) => "identity_changed".into(),
             Self::Waiting => "waiting".into(),
-            Self::Invalid(c, _) => (*c).into(),
+            Self::Invalid(c, _) | Self::Card(c, _) => (*c).into(),
             Self::Storage(_) => "storage".into(),
         }
     }

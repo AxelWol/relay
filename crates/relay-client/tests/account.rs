@@ -15,7 +15,7 @@ fn mem() -> Arc<MemoryStorage> {
 }
 async fn register(s: &TestServer, name: &str, role: ServerRole) -> Registered {
     let invite = Some(s.app.store.create_invite("test", role, None, None, 1, 1).await.unwrap().0);
-    let r = Register { username: name.into(), display_name: name[..1].to_uppercase() + &name[1..], password: PW.into(), invite, device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    let r = Register { username: name.into(), display_name: name[..1].to_uppercase() + &name[1..], password: PW.into(), invite, language: None, device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
     Client::register(&s.url, mem(), r).await.unwrap()
 }
 async fn new(s: &TestServer, name: &str) -> Client {
@@ -387,5 +387,68 @@ async fn consent_to_recovery_can_be_taken_back() {
     s.app.store.set_setting::<OrgRecoveryInfo>("org_recovery", None).await.unwrap();
     anna.allow_org_recovery(false).await.unwrap();
     assert_eq!(me().await, false);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn the_welcome_bot_in_a_real_client() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    assert!(anna.welcome("en", false).await.is_err(), "off at first");
+    s.app.store.change_settings(&ServerSettings { welcome_bot: Some(true), ..Default::default() }).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async { while !s.app.info().welcome_bot { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+
+    // Somebody new finds the conversation at once, in the language of their client.
+    let invite = Some(s.app.store.create_invite("test", ServerRole::Member, None, None, 1, 1).await.unwrap().0);
+    let r = Register { username: "ben".into(), display_name: "Ben".into(), password: PW.into(), invite, language: Some("de".into()), device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    let ben = Client::register(&s.url, mem(), r).await.unwrap().client;
+    let v = ben.snapshot().await.channels.into_iter().next().unwrap();
+    assert!(v.bot && v.is_chat() && v.can.post && !v.can.add && !v.can.settings && !v.can.remove);
+    assert_eq!((v.title.as_str(), v.unread), ("Willkommens-Bot", 2));
+    assert!(texts(&ben, v.id).await[0].starts_with("Hallo Ben, willkommen bei "));
+
+    // Who was there before opens it on request. The choice of a language reaches the bot.
+    let ch = anna.welcome("en", false).await.unwrap();
+    assert_eq!(anna.welcome("en", false).await.unwrap(), ch);
+    assert_eq!(texts(&anna, ch).await.len(), 2);
+    anna.change_prefs(Change::Language { language: "de".into() }).await.unwrap();
+    anna.send(ch, Content::text("Passwort vergessen")).await.unwrap();
+    let answer = async |n: usize| {
+        tokio::time::timeout(Duration::from_secs(15), async { loop { let t = texts(&anna, ch).await; if t.len() >= n { return t[n - 1].clone(); } tokio::time::sleep(Duration::from_millis(30)).await; } }).await.expect("an answer")
+    };
+    assert!(answer(4).await.contains("Wiederherstellungscode"));
+    // "Delete" erases it, like a private conversation.
+    anna.delete_channel(ch).await.unwrap();
+    assert!(anna.snapshot().await.channels.is_empty());
+    assert_ne!(anna.welcome("de", false).await.unwrap(), ch);
+    s.stop().await;
+}
+
+/// Cards in a real client: writing, finding, and the channel that shows them.
+#[tokio::test(flavor = "multi_thread")]
+async fn cards_in_a_real_client() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben) = (new(&s, "anna").await, new(&s, "ben").await);
+    let a: UserAddr = "@anna:a.test".parse().unwrap();
+    assert!(anna.my_card().await.unwrap().is_none());
+    // The client names the wrong entry itself, in the language of the person.
+    let wrong = Card { contacts: vec![Contact { kind: ContactKind::Web, private: false, value: "no address".into() }], ..Default::default() };
+    assert!(matches!(anna.save_card(&wrong, false).await, Err(Error::Card("card_web", e)) if e == "no address"));
+    assert!(matches!(anna.save_card(&Card::default(), true).await, Err(Error::Card("card_empty", _))));
+    let card = Card { headline: " Builds bridges ".into(), city: "Cologne".into(), skills: vec!["Statics".into()], ..Default::default() };
+    assert!(!anna.save_card(&card, false).await.unwrap().published);
+    assert_eq!(ben.card_of(&a).await.unwrap(), None);
+    assert_eq!(anna.save_card(&card, true).await.unwrap().card.headline, "Builds bridges");
+    assert!(ben.card_of(&a).await.unwrap().unwrap().to_vcard().contains("FN:Anna"));
+    let found = ben.cards(&CardFilter { q: "stat".into(), ..Default::default() }, 0).await.unwrap();
+    assert_eq!((found.total, &found.items[0].user), (1, &a));
+    assert_eq!(ben.card_filters().await.unwrap().places[0].value, "Cologne");
+    let ch = ben.community().await.unwrap();
+    let v = view(&ben, ch).await;
+    assert!(v.community && v.title == "Community" && !v.can.post && !v.can.settings && !v.can.add, "{v:?}");
+    assert!(texts(&ben, ch).await.iter().any(|t| t.contains("Builds bridges")));
+    assert!(ben.send(ch, Content::text("hello")).await.is_err(), "only the server writes here");
+    anna.delete_card().await.unwrap();
+    assert_eq!(ben.cards(&CardFilter::default(), 0).await.unwrap().total, 0);
     s.stop().await;
 }

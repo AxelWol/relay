@@ -3,9 +3,10 @@ import { t } from './i18n';
 import { act, core, open, useRelay } from './relay';
 import { Place } from './Arrange';
 import { Avatar } from './Avatar';
+import { FaceButton } from './Cards';
 import { GroupAccess, More, usePages } from './Lists';
 import { often } from './Settings';
-import type { ChannelView, Member, Notify, Role } from './types';
+import { type ChannelView, isChat, type Member, type Notify, type Role } from './types';
 import { Check, CloseButton, Copy, Field, Form, IconButton, LevelText, Problem, Select, useAsk, useChoices, useTask } from './ui';
 import { AddPeople, PersonPicker, short } from './People';
 
@@ -32,7 +33,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
   const word = q.trim().toLowerCase();
   const known = c.info.members.filter((m) => !word || m.display_name.toLowerCase().includes(word) || m.user.includes(word));
   const list = large ? paged : { ...paged, items: known.slice(0, many), total: known.length, loaded: true, more: async () => setMany(many + 50) };
-  const channel = c.info.kind === 'channel';
+  const channel = !isChat(c);
   const [adding, setAdding] = useState(false);
   const change = (f: () => Promise<unknown>) => task.run(async () => { await act(f()); if (large) await paged.reload(); });
   return (
@@ -47,7 +48,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
       <ul className="plain-list">
         {list.items.map((m) => (
           <li key={m.user} className="row">
-            <Avatar user={m.user} name={m.display_name} avatar={m.avatar} />
+            <FaceButton onClick={() => onPerson(m.user, m.display_name)}><Avatar user={m.user} name={m.display_name} avatar={m.avatar} /></FaceButton>
             <button className="link grow" onClick={() => onPerson(m.user, m.display_name)}>{m.display_name}{m.user === me && ` (${t('common.you')})`}<br /><span className="quiet small">{short(m.user)}</span></button>
             {m.bot && <span className="tag">{t('role.bot')}</span>}{m.guest && <span className="tag">{t('role.guest')}</span>}
             {channel && (c.can.settings && m.user !== me

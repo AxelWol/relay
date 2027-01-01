@@ -3,16 +3,21 @@
 pub mod admin;
 pub mod auth;
 pub mod blobs;
+mod card_talk;
+mod cards;
 pub mod error;
 pub mod federation;
 pub mod jobs;
 pub mod limit;
 pub mod mail;
+mod manual;
 pub mod plugins;
 pub mod routes;
 pub mod sync;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod texts;
+mod welcome;
 
 use relay_federation::{Client, Guard, ServerKey};
 use relay_proto::*;
@@ -102,6 +107,8 @@ impl App {
             starts_as_newcomer: self.registration() == Registration::Newcomer,
             email_notices: self.email_notices(),
             email_reset: self.email_reset(),
+            welcome_bot: e.welcome_bot == Some(true),
+            cards: e.cards == Some(true),
             teams_by_admins: e.teams_by_admins == Some(true),
             channels_by_admins: e.channels_by_admins == Some(true),
             retention_days: e.retention_days,

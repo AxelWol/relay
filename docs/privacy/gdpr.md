@@ -16,11 +16,13 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Devices, last use | Security | yes | signed out, unused for 30 days (adjustable) or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |
 | E-mail address, only if somebody enters one | Notices, new password | **no** in the database (sealed with the master key); yes for whoever controls the running server | removed by the person, or erasure |
-| Choice of notifications, language | Notices | yes | erasure |
+| Choice of notifications, language | Notices, welcome bot | yes | erasure |
 | Keys from before a new start | Open earlier messages | no | removed by the person, or erasure |
+| Card about oneself, only if somebody writes one: work, place, languages, skills, interests, contacts | Finding and reaching each other | **yes**; published cards also for all members of this server, never for other servers | deletion by the person, erasure |
 | Groups and their members | Access rights | yes | deletion |
 | Teams, members, names and topics of channels | Organisation | yes | deletion |
 | Messages and files in *Postcard* channels | Communication | **yes** | deletion or storage period |
+| Questions to the welcome bot and its answers, only if you [switch it on](../admin-guide.md#welcome-new-people) | Help | **yes** | deletion by the person, erasure or storage period |
 | Messages and files in *Letter* and *Sealed letter* channels | Communication | no; sender, time and size: yes | deletion or storage period |
 | Reports | Moderation | yes | by you |
 | Audit log | Proof | yes | 365 days, `RELAY_AUDIT_DAYS` |

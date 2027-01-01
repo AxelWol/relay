@@ -116,7 +116,7 @@ async fn fill(dir: PathBuf, urls: Vec<String>) -> Result<()> {
         let (url, (username, display_name)) = (u[i / PEOPLE].clone(), names(i));
         async move {
             let state = Arc::new(MemoryStorage::default());
-            let r = Register { username, display_name, password: PASSWORD.into(), invite: None, device_name: "Load test".into(), allow_org_recovery: false, cookie: false };
+            let r = Register { username, display_name, password: PASSWORD.into(), invite: None, language: None, device_name: "Load test".into(), allow_org_recovery: false, cookie: false };
             Client::register(&url, state.clone(), r).await.map(|r| Person { c: r.client, state })
         }
     }).await;

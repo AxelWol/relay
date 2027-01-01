@@ -1,10 +1,10 @@
 //! The menu "•••" at each conversation in the list. Its place, its keys and the focus are in
 //! `menu.js`, which both clients share.
 
-use crate::{dom, face::Face, people::AddPeople, settings::often, store::*, texts::{t, tn, tv}, ui::*};
+use crate::{cards::CardOf, dom, face::Face, people::AddPeople, settings::often, store::*, texts::{t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{prefs::Change, view::ChannelView};
-use relay_proto::{CategoryId, ChannelId, ChannelKind, ChannelNotify, TeamInfo};
+use relay_proto::{CategoryId, ChannelId, ChannelNotify, TeamInfo};
 use serde_json::json;
 
 /// The conversation, and the button that opened its menu: one conversation can stand in the list twice.
@@ -124,7 +124,7 @@ fn OpenMenu(c: ChannelView, button: String, task: Task, onclose: EventHandler<()
                     Entry { more: true, onclick: move |()| page.set(Page::Notify), {t("set.notices")} }
                     if c.can.add && !c.info.archived { Entry { onclick: move |()| ondialog.call(What::Add), {t("add.title")} " …" } }
                     Entry { onclick: move |()| run(Box::pin(prefer(Change::Archive { channel: ch, on: true }))), {t("archive.put")} }
-                    if c.info.kind == ChannelKind::Channel { Entry { onclick: move |()| onleave.call(()), {t("details.leave")} " …" } }
+                    if !c.is_chat() { Entry { onclick: move |()| onleave.call(()), {t("details.leave")} " …" } }
                 },
             }
         }
@@ -139,6 +139,9 @@ fn Info(c: ChannelView, teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let category = SNAPSHOT.read().as_ref().and_then(|s| s.prefs.categories.iter().find(|x| x.channels.contains(&c.id)).map(|x| x.name.clone()));
     let some: Vec<_> = c.info.members.iter().take(8).cloned().collect();
     let rest = (c.info.member_count as usize).saturating_sub(some.len());
+    let own = me();
+    let others: Vec<_> = c.info.members.iter().filter(|m| c.info.kind == relay_proto::ChannelKind::Direct && own.as_ref() != Some(&m.user)).cloned().collect();
+    let one = if others.len() == 1 { others.into_iter().next() } else { None };
     let keep = c.info.retention_days.map_or_else(|| t("details.forever"), |d| tv("details.days", &[("n", &d)]));
     rsx! {
         Dialog { title: c.title.clone(), onclose,
@@ -154,6 +157,7 @@ fn Info(c: ChannelView, teams: Vec<TeamInfo>, onclose: Later) -> Element {
             ul { class: "plain-list",
                 for m in some { li { key: "{m.user}", class: "row", Face { user: m.user.to_string(), name: m.display_name.clone(), avatar: m.avatar.clone(), size: "small" } span { class: "grow", "{m.display_name}" } } }
             }
+            if let Some(m) = one { CardOf { user: m.user, name: m.display_name } }
             if rest > 0 { p { class: "quiet", "+ " {tn("details.group_people", rest, &[])} } }
         }
     }

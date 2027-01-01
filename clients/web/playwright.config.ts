@@ -24,8 +24,10 @@ export default defineConfig({
   reporter: [['list']],
   use: { actionTimeout: 20_000, baseURL: url ?? 'http://localhost:4173', ignoreHTTPSErrors: !!url, locale: 'en-GB', trace: 'retain-on-failure', permissions: ['clipboard-read', 'clipboard-write'], ...(channel === 'chromium' ? {} : { channel }) },
   projects: [
-    { name: 'desktop', use: { viewport: { width: 1280, height: 800 } }, testIgnore: /mobile/ },
+    { name: 'desktop', use: { viewport: { width: 1280, height: 800 } }, testIgnore: /mobile|bot/ },
     { name: 'mobile', use: { ...devices['Pixel 7'], defaultBrowserType: 'chromium' }, testMatch: /mobile/ },
+    // The bot greets everybody who joins meanwhile, so it must not run beside other tests.
+    { name: 'bot', use: { viewport: { width: 1280, height: 800 } }, testMatch: /bot/, dependencies: ['desktop', 'mobile'] },
   ],
   ...(url ? {} : { webServer: [
     { command: 'cargo run -q -p relay-server --features testing --example dev', cwd: '../..', url: `${api}/healthz`, env: { RELAY_LISTEN: new URL(api).host, RELAY_DEV_PEOPLE: '5000' }, timeout: 300_000, reuseExistingServer: !process.env.CI },

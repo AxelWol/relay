@@ -101,6 +101,19 @@ pub fn Field(
         }
     }
 }
+/// For a text of several lines.
+#[component]
+pub fn LongField(label: String, #[props(default)] hint: Option<String>, value: Signal<String>, max: i64, #[props(default = true)] optional: bool) -> Element {
+    let id = use_id();
+    let mut text = use_typed(id, value);
+    rsx! {
+        div { class: "field",
+            label { r#for: "{id}", "{label}" if optional { span { class: "quiet", " (", {t("common.optional")}, ")" } } }
+            if let Some(h) = &hint { p { class: "hint", id: "{id}h", "{h}" } }
+            textarea { id: "{id}", rows: 5, maxlength: max, initial_value: "{text.first}", oninput: move |e| text.typed(e.value(), false), aria_describedby: hint.as_ref().map(|_| format!("{id}h")) }
+        }
+    }
+}
 #[component]
 pub fn FileField(label: String, hint: String, accept: &'static str, onchange: EventHandler<Option<dioxus::html::FileData>>) -> Element {
     let id = use_id();
@@ -142,12 +155,12 @@ pub fn Choice<T: Clone + Copy + PartialEq + 'static>(label: String, value: T, op
     }
 }
 #[component]
-pub fn Select(label: String, value: String, options: Vec<(String, String)>, onchange: EventHandler<String>, #[props(default)] hide_label: bool) -> Element {
+pub fn Select(label: String, value: String, options: Vec<(String, String)>, onchange: EventHandler<String>, #[props(default)] hide_label: bool, #[props(default)] focus: bool) -> Element {
     let id = use_id();
     rsx! {
         div { class: "field",
             label { r#for: "{id}", class: if hide_label { "sr" }, "{label}" }
-            select { id: "{id}", value: "{value}", onchange: move |e| onchange.call(e.value()),
+            select { id: "{id}", value: "{value}", onchange: move |e| onchange.call(e.value()), onmounted: move |_| if focus { dom::relay_focus(&id.peek()) },
                 for (v, l) in options { option { key: "{v}", value: "{v}", selected: v == value, "{l}" } }
             }
         }

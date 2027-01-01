@@ -60,7 +60,7 @@ impl axum::extract::FromRequestParts<Shared> for Admin {
     }
 }
 impl Admin {
-    async fn log(&self, app: &App, action: &str, target: impl ToString, detail: Value) -> Answer<()> {
+    pub async fn log(&self, app: &App, action: &str, target: impl ToString, detail: Value) -> Answer<()> {
         Ok(app.store.audit(&self.0.info.user.to_string(), action, &target.to_string(), detail).await?)
     }
 }

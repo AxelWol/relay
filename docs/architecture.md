@@ -184,6 +184,12 @@ takes too long. Only pictures and text come out. HTML and SVG files are never sh
 * A **webhook** is a secret address with which a web service posts into an open channel.
 * A **bot** is an account with a role of its own that runs `relay-client`. In a protected channel it is a visible
   member with its own keys. That is the honest way to have a bot in an encrypted channel.
+* The **welcome bot** is a part of the server and has no account, so nobody can sign in as it. Each person has
+  a private open channel with it. It looks for words in the user manual, which is built into the server in all
+  nine languages, and has no model and no connection to anything else.
+* **Cards** are rows of their own, and each published one is also a message in the open channel *Community*. Only
+  the server writes there, in the name of the person. So apps learn of changes as of any other message, and the
+  search finds cards. The server searches and filters the rows, not the messages.
 
 See [plugins](plugins.md).
 

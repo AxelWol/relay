@@ -2,7 +2,7 @@
 
 All of them work only where people can see them.
 
-People find the commands of all plugins when they type `/` in an open channel, and with `/help`. The name `help` belongs to Relay, so choose another one.
+People find the commands of all plugins when they type `/` in an open channel, and with `/help`. The name `help` belongs to Relay, so choose another one. In the conversation with the [welcome bot](user-guide.md#the-welcome-bot) only its own commands work, and plugins see nothing of it.
 
 ## Webhook: a service posts into a channel
 

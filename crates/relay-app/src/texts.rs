@@ -72,10 +72,11 @@ pub fn tn(key: &str, n: usize, vars: &[(&str, &dyn Display)]) -> String {
 fn form_of(l: Lang, key: &str, n: usize) -> &str {
     find(l, &format!("{key}_{}", l.form(n))).or_else(|| find(l, &format!("{key}_other"))).or_else(|| find(l, key)).unwrap_or(key)
 }
-pub fn error(e: &relay_client::Error) -> String {
+pub fn error(e: &relay_client::Error) -> String { error_in(LANG(), e) }
+fn error_in(l: Lang, e: &relay_client::Error) -> String {
     let code = e.code();
     let key = format!("error.{}", if code == "insecure_server" { "insecure" } else { &code });
-    if find(Lang::En, &key).is_some() { t(&key) } else { tv("error.unknown", &[("message", e)]) }
+    fill(find(l, &key).or_else(|| find(l, "error.unknown")).unwrap_or(&key), &[("message", e)])
 }
 
 fn date(lang: Lang, d: NaiveDate) -> String {
@@ -130,6 +131,13 @@ mod tests {
         assert_eq!((size_in(Lang::Fr, 2_500_000).as_str(), size_in(Lang::Pl, 2_500_000).as_str()), ("2,5 Mo", "2,5 MB"));
         assert!(ABOUT.iter().all(|(_, _, m, d)| m.split(' ').count() == 12 && d.split(' ').count() == 7));
         assert_eq!((size_in(Lang::De, 2_500_000).as_str(), size_in(Lang::En, 999).as_str()), ("2,5 MB", "999 byte"));
+    }
+    #[test]
+    fn errors_say_what_is_wrong() {
+        let of = |l, e| error_in(l, &e);
+        assert_eq!(of(Lang::En, relay_client::Error::Card("card_email", "anna".into())), "This is not an e-mail address: anna");
+        assert_eq!(of(Lang::En, relay_client::Error::Invalid("nobody knows this", "what happened")), "That did not work: what happened");
+        for l in Lang::ALL { assert!(!of(l, relay_client::Error::Card("card_web", "x.y".into())).contains('{')); }
     }
     #[test]
     fn plural_forms() {

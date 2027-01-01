@@ -8,10 +8,11 @@ import type { Device, EarlierKeys, MailSettings, Notify, SecretKind } from './ty
 import { type Area, Copy, Field, Form, Group, IconButton, Line, Panes, Problem, saveText, Select, useAsk, useChoices, useTask } from './ui';
 import { RecoveryCode } from './Auth';
 import { AvatarSettings } from './Avatar';
+import { MyCardForm } from './Cards';
 import { GroupChoice } from './Lists';
 import { applyTheme, theme, type Theme } from './theme';
 
-export type SettingsArea = 'profile' | 'look' | 'notices' | 'security' | 'devices' | 'data';
+export type SettingsArea = 'profile' | 'card' | 'look' | 'notices' | 'security' | 'devices' | 'data';
 
 export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClose: () => void }) {
   const { snapshot } = useRelay();
@@ -20,12 +21,13 @@ export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClo
   useEffect(() => { void loadMe(); core.api('GET', '/v1/me/mail', undefined).then((v) => setMail(v as MailSettings), () => {}); }, []);
   if (!snapshot) return null;
   const areas: Area<SettingsArea>[] = [
-    { id: 'profile', label: t('set.profile') }, { id: 'look', label: t('set.look') }, { id: 'notices', label: t('set.notices') },
+    { id: 'profile', label: t('set.profile') }, ...(snapshot.server.cards ? [{ id: 'card' as const, label: t('set.card') }] : []), { id: 'look', label: t('set.look') }, { id: 'notices', label: t('set.notices') },
     { id: 'security', label: t('set.security'), apart: true }, { id: 'devices', label: t('set.devices') }, { id: 'data', label: t('set.data') },
   ];
   return (
     <Panes title={t('set.title')} areas={areas} area={area} onArea={setArea} onClose={onClose}>
       {area === 'profile' && <Profile />}
+      {area === 'card' && <MyCardForm />}
       {area === 'look' && <Look />}
       {area === 'notices' && <><Notices mail={mail} /><MailAddress mail={mail} setMail={setMail} /></>}
       {area === 'security' && <><Security mail={mail} onMail={() => setArea('notices')} /><Earlier /></>}

@@ -4,6 +4,7 @@ import { look, type Mark } from './mark';
 import { act, core, discard, open, openAt, post, prefer, useRelay } from './relay';
 import type { Message } from './types';
 import { announce, IconButton, LevelIcon, Problem, useTask } from './ui';
+import { Community } from './Cards';
 import { Composer } from './Composer';
 import { Details } from './Details';
 import { gather, Viewer } from './Media';
@@ -110,7 +111,8 @@ export function Conversation() {
             <LevelIcon level={c.info.level} /><span>{t(`level.${c.info.level}`)}</span><span className="sr">, {t('chat.details')}</span>
           </button>
         </header>
-        <div ref={list} className="scroll" role="region" aria-label={t('chat.messages', { name: c.title })} tabIndex={0}
+        {c.community && <Community key={c.id} c={c} onPerson={onPerson} />}
+        {!c.community && <div ref={list} className="scroll" role="region" aria-label={t('chat.messages', { name: c.title })} tabIndex={0}
           onScroll={(e) => { const l = e.currentTarget; const end = l.scrollHeight - l.scrollTop - l.clientHeight < 60; if (end !== atEnd) setAtEnd(end); }}>
           {timeline?.has_older && <button aria-disabled={older.busy} onClick={more}>{older.busy ? t('common.working') : t('chat.older')}</button>}
           {timeline && !messages.length && !pending.length && <p className="quiet">{t('chat.empty')}</p>}
@@ -136,8 +138,8 @@ export function Conversation() {
               </li>
             ))}
           </ol>
-        </div>
-        {!atEnd && <button className="to-end" onClick={() => setAtEnd(true)}>{t('chat.to_end')}</button>}
+        </div>}
+        {!atEnd && !c.community && <button className="to-end" onClick={() => setAtEnd(true)}>{t('chat.to_end')}</button>}
         {c.new_keys.map((u) => {
           const name = c.info.members.find((m) => m.user === u)?.display_name ?? u;
           return <div key={u} className="note warning"><p>{t('chat.new_keys', { name })}</p>{c.can.readmit && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.readmit(c.id, u))); }}>{t('chat.readmit', { name })}</button>}</div>;
@@ -148,7 +150,7 @@ export function Conversation() {
           <details className="note"><summary>{t('chat.no_access', { n: locked.length, names: locked.map((m) => m.display_name).join(', ') })}</summary><p>{t('chat.no_access_text')}</p></details>
         )}
         <p className="typing quiet small">{c.typing.length > 0 && t('chat.typing', { n: c.typing.length, names: c.typing.join(', ') })}</p>
-        <Composer key={c.id} c={c} reply={reply} edit={edit} onDone={done} onEdit={onEdit} />
+        {!c.community && <Composer key={c.id} c={c} reply={reply} edit={edit} onDone={done} onEdit={onEdit} />}
       </main>
       {details && <Details key={c.id} c={c} onClose={() => { setDetails(false); heading.current?.focus(); }} onPerson={onPerson} />}
       {thread && <Thread key={thread} c={c} id={thread} onClose={() => { setThread(undefined); heading.current?.focus(); }} onPerson={onPerson} onMedia={onMedia} />}

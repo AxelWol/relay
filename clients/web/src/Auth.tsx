@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { errorText, type Lang, language, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
-import { base, core, deviceName, get, set, signedIn } from './relay';
+import { base, core, deviceName, get, open, set, signedIn } from './relay';
 import type { SecretKind, ServerInfo } from './types';
 import { applyBrand, logo, title } from './theme';
 import { useSecret } from './Secret';
@@ -160,9 +160,12 @@ function SignUp({ server, invite: given }: { server: ServerInfo; invite: string 
   const [org, setOrg] = useState(false);
   const task = useTask();
   const go = async () => {
-    const code = await core.register(base(), name, display.trim() || name, password, invite.trim() || undefined, deviceName(), org);
+    const code = await core.register(base(), name, display.trim() || name, password, invite.trim() || undefined, deviceName(), org, language());
     set({ code });
     await signedIn();
+    // What a new person sees first.
+    const bot = get().snapshot?.channels.find((c) => c.bot);
+    if (bot) await open(bot.id);
   };
   return (
     <>

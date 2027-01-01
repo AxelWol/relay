@@ -36,6 +36,17 @@ export function Field(p: {
     </div>
   );
 }
+/** For a text of several lines. */
+export function LongField(p: { label: string; hint?: string; value: string; onChange: (v: string) => void; optional?: boolean; max: number }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{p.label}{p.optional && <span className="quiet"> ({t('common.optional')})</span>}</label>
+      {p.hint && <p className="hint" id={`${id}h`}>{p.hint}</p>}
+      <textarea id={id} rows={5} value={p.value} maxLength={p.max} onChange={(e) => p.onChange(e.target.value)} aria-describedby={p.hint ? `${id}h` : undefined} />
+    </div>
+  );
+}
 export function FileField(p: { label: string; hint?: string; accept?: string; onChange: (f: File | undefined) => void }) {
   const id = useId();
   return (

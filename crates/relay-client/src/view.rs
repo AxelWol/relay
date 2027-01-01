@@ -43,8 +43,16 @@ pub struct ChannelView {
     pub can: Can,
     /// Belongs in the archive: closed for everybody, or put away by this person.
     pub archived: bool,
+    /// The conversation with the welcome bot.
+    pub bot: bool,
+    /// The channel with everybody's cards. Apps show a list to search instead of messages.
+    pub community: bool,
     /// Servers other than our own that receive this channel.
     pub other_servers: Vec<String>,
+}
+impl ChannelView {
+    /// A conversation with people or with the welcome bot. Everything else is a channel.
+    pub fn is_chat(&self) -> bool { self.bot || self.info.kind == ChannelKind::Direct }
 }
 /// What this person may do in a channel. Buttons for anything else are not shown.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -209,7 +217,7 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
         can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
         id, title: full_title(st, ch, &info), my_role: info.role_of(me), unread: news.len(), mentions,
         archived: info.archived || (st.prefs.now.archived.contains(&id) && !calls),
-        has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, other_servers: other,
+        has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, bot: info.is_welcome(me.server()), community: info.is_community(me.server()), other_servers: other,
         typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(ch), &t.user)).collect(),
         can_read: if info.level.is_e2ee() { st.device.people(id).unwrap_or_default() } else { info.members.iter().map(|m| m.user.clone()).collect() },
         info,

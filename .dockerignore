@@ -8,6 +8,16 @@ deploy/.env
 deploy/secrets
 deploy/backups
 docs
+# The welcome bot answers from these.
+!docs/user-guide.md
+!docs/de/benutzerhandbuch.md
+!docs/da/user-guide.md
+!docs/es/user-guide.md
+!docs/fr/user-guide.md
+!docs/it/user-guide.md
+!docs/nl/user-guide.md
+!docs/pl/user-guide.md
+!docs/pt/user-guide.md
 crates/relay-app/assets
 clients/web/src/wasm
 clients/web/public/pdf/relay_pdf*

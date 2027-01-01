@@ -44,6 +44,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 testing = ["relay-store/testing"]
 
 [dev-dependencies]
+relay-client = { path = "../relay-client" }
 relay-server = { path = ".", features = ["testing"] }
 relay-store = { path = "../relay-store", features = ["testing"] }
 reqwest.workspace = true

@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use relay_client::{prefs::Change, view::ChannelView};
 use relay_proto::{CategoryId, ChannelKind, UpdateChannel};
 
-fn may_delete(c: &ChannelView) -> bool { c.info.kind == ChannelKind::Direct || c.can.settings }
+fn may_delete(c: &ChannelView) -> bool { c.is_chat() || c.can.settings }
 fn put_away(c: &ChannelView) -> bool { SNAPSHOT.read().as_ref().is_some_and(|s| s.prefs.archived.contains(&c.id)) }
 fn put(c: &ChannelView, task: Task) {
     let channel = c.id;
@@ -21,8 +21,8 @@ fn restore(c: &ChannelView, task: Task) {
     });
 }
 fn remove(c: &ChannelView, task: Task) {
-    let (id, direct, closed) = (c.id, c.info.kind == ChannelKind::Direct, c.info.archived);
-    ask(tv(if direct { "archive.delete_chat" } else { "archive.delete_channel" }, &[("name", &c.title)]), t("archive.delete"), move |()| task.run(async move {
+    let (id, direct, closed) = (c.id, c.is_chat(), c.info.archived);
+    ask(tv(if c.bot { "archive.delete_bot" } else if direct { "archive.delete_chat" } else { "archive.delete_channel" }, &[("name", &c.title)]), t("archive.delete"), move |()| task.run(async move {
         let c = client()?;
         // Closed first, so that nobody writes into something that is about to go.
         if !direct && !closed { c.update_channel(id, &UpdateChannel { archived: Some(true), ..Default::default() }).await?; }
@@ -70,7 +70,7 @@ pub fn Place(c: ChannelView) -> Element {
                 Line { text: t(if c.info.archived { "archive.closed" } else { "archive.mine" }), action: rsx! { button { onclick: { let c = c.clone(); move |_| restore(&c, archive) }, {t("archive.back")} } } }
             }
             Line { text: t("backup.text"), action: rsx! { button { onclick: move |_| backup.set(true), {t("backup.title")} " …" } } }
-            if may_delete(&c) && (c.archived || c.info.kind == ChannelKind::Direct) { div { button { class: "with-icon final", onclick: { let c = c.clone(); move |_| remove(&c, archive) }, Icon { name: "bin" } {t("archive.delete")} } } }
+            if may_delete(&c) && (c.archived || c.is_chat()) { div { button { class: "with-icon final", onclick: { let c = c.clone(); move |_| remove(&c, archive) }, Icon { name: "bin" } {t("archive.delete")} } } }
             Problem { text: (archive.error)() }
             if backup() { BackupDialog { c, onclose: move |()| backup.set(false) } }
         }

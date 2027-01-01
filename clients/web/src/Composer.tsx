@@ -54,7 +54,7 @@ export function Composer({ c, thread, reply, edit, onDone, onEdit }: { c: Channe
   const box = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
   const id = useId();
-  const commands = useCommands(c.info.level === 'open');
+  const commands = useCommands(c);
   useEffect(() => { if (edit) setText(edit.body); if (edit || reply) box.current?.focus(); }, [edit, reply]);
   useEffect(() => { if (!edit) drafts.set(draft, text); }, [draft, text, edit]);
   useEffect(() => {

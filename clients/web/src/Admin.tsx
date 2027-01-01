@@ -5,12 +5,12 @@ import { shrinkLogo } from './Avatar';
 import { dateTime, language, size, t } from './i18n';
 import { GroupChoice, GroupPicker, More, usePages } from './Lists';
 import { PersonPicker, short } from './People';
-import { core, useRelay } from './relay';
+import { askBot, core, useRelay } from './relay';
 import { Invite } from './Settings';
 import { TeamMembers } from './Sidebar';
 import { logo } from './theme';
 import type { Account, AuditEntry, ChannelRow, GroupInfo, Overview, ServerRole, Settings, TeamRow } from './types';
-import { Adder, type Area as Place, Check, Choice, Field, Form, Group, Icon, IconButton, Panes, Problem, Select, useAsk, useTask } from './ui';
+import { Adder, type Area as Place, Check, Choice, Field, Form, Group, Icon, IconButton, LongField, Panes, Problem, Select, useAsk, useTask } from './ui';
 
 // People and what they share, then the server itself.
 const AREAS = ['overview', 'accounts', 'groups', 'teams', 'channels', 'settings', 'log'] as const;
@@ -24,7 +24,7 @@ export function Admin({ onClose }: { onClose: () => void }) {
   return (
     <Panes title={t('admin.title')} areas={areas} area={area} onArea={go} onClose={onClose}>
       {area === 'overview' && <OverviewArea onGo={go} />}
-      {area === 'settings' && <SettingsArea />}
+      {area === 'settings' && <SettingsArea onClose={onClose} />}
       {area === 'accounts' && <Accounts waiting={waiting} />}
       {area === 'groups' && <Groups />}
       {area === 'teams' && <TeamsArea />}
@@ -77,11 +77,13 @@ function OverviewArea({ onGo }: { onGo: (a: Area, newcomers?: boolean) => void }
   );
 }
 
-function SettingsArea() {
+function SettingsArea({ onClose }: { onClose: () => void }) {
   const [now, setNow] = useState<{ settings: Settings; effective: Settings }>();
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [saved, setSaved] = useState(false);
+  const [stored, setStored] = useState<Settings>();
   const task = useTask();
+  const show = useTask();
   const { run } = task;
   useEffect(() => void run(async () => {
     const s = await core.api('GET', '/v1/admin/settings', undefined) as NonNullable<typeof now>;
@@ -96,6 +98,7 @@ function SettingsArea() {
       setGroups(all);
     }
     setNow(s);
+    setStored(s.settings);
   }), [run]);
   if (!now) return <Problem text={task.error} />;
   const { settings: s, effective: e } = now;
@@ -103,9 +106,11 @@ function SettingsArea() {
   const put = (c: Partial<Settings>) => { setSaved(false); setNow({ ...now, settings: { ...s, ...c } }); };
   const text = (k: 'display_name' | 'brand_color' | 'imprint_url' | 'privacy_url') => (x: string) => put({ [k]: x || null });
   const number = (k: 'newcomer_days' | 'retention_days' | 'max_upload_mb' | 'session_days') => (x: string) => put({ [k]: x ? Number(x) : null });
-  const yes = (k: 'teams_by_admins' | 'channels_by_admins' | 'email_notices' | 'email_reset') => (x: boolean) => put({ [k]: x });
+  const yes = (k: 'teams_by_admins' | 'channels_by_admins' | 'email_notices' | 'email_reset' | 'welcome_bot' | 'cards') => (x: boolean) => put({ [k]: x });
   const save = async () => {
-    setNow(await core.api('PUT', '/v1/admin/settings', { ...s, default_groups: groups.map((g) => g.id) }) as typeof now);
+    const n = await core.api('PUT', '/v1/admin/settings', { ...s, welcome_message: s.welcome_message?.trim() || null, default_groups: groups.map((g) => g.id) }) as NonNullable<typeof now>;
+    setNow(n);
+    setStored(n.settings);
     setSaved(true);
   };
   return (
@@ -134,6 +139,16 @@ function SettingsArea() {
           <GroupPicker label={t('admin.s_groups')} exclude={groups.map((g) => g.id)} onPick={(g) => { setSaved(false); setGroups([...groups, g]); }} />
         </div>
       </Group>
+      <Group title={t('admin.s_welcome')}>
+        <Check label={t('admin.s_welcome_bot')} hint={t('admin.s_welcome_bot_hint')} checked={!!v('welcome_bot')} onChange={yes('welcome_bot')} />
+        {v('welcome_bot') && <LongField label={t('admin.s_welcome_message')} hint={t('admin.s_welcome_message_hint')} value={s.welcome_message ?? ''} onChange={(x) => put({ welcome_message: x || null })} max={4000} optional />}
+        {/* Only what is stored can be shown. */}
+        {v('welcome_bot') && stored?.welcome_bot && stored.welcome_message === s.welcome_message && (
+          <div className="buttons"><button type="button" onClick={() => void show.run(async () => { await askBot(true); onClose(); })}>{t('admin.s_welcome_try')}</button></div>
+        )}
+        <Problem text={show.error} />
+      </Group>
+      <Group title={t('card.community')}><Check label={t('admin.s_cards')} hint={t('admin.s_cards_hint')} checked={v('cards') !== false} onChange={yes('cards')} /></Group>
       <Group title={t('admin.s_rights')}>
         <Check label={t('admin.s_teams')} checked={!!v('teams_by_admins')} onChange={yes('teams_by_admins')} />
         <Check label={t('admin.s_channels')} hint={t('admin.s_channels_hint')} checked={!!v('channels_by_admins')} onChange={yes('channels_by_admins')} />

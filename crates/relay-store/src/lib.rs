@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod admin;
 pub mod avatars;
 pub mod backup;
+pub mod cards;
 pub mod channels;
 pub mod config;
 pub mod files;
@@ -18,6 +19,7 @@ pub mod peers;
 pub mod privacy;
 pub mod recover;
 pub mod teams;
+pub mod welcome;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -134,7 +136,12 @@ impl Store {
         for g in &s.default_groups {
             self.group(*g).await?;
         }
-        self.set_setting("server", Some(s)).await
+        // From before the name was reserved. The person would be part of every conversation with the bot.
+        if s.welcome_bot == Some(true) && sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)").bind(relay_proto::WELCOME_BOT).fetch_one(&self.pool).await? {
+            return Err(StoreError::Conflict(format!("somebody has the user name {}, which the bot needs", relay_proto::WELCOME_BOT)));
+        }
+        self.set_setting("server", Some(s)).await?;
+        self.switch_community(s.cards != Some(false)).await
     }
     pub(crate) fn session_days(&self) -> i32 {
         self.settings().session_days.map_or(SESSION_DAYS, |d| d as i32)

@@ -9,7 +9,7 @@ use std::{sync::Arc, time::{Duration, Instant}};
 const PW: &str = "korrekt pferd batterie";
 
 async fn register(s: &TestServer, name: &str) -> (Client, String) {
-    let r = Register { username: name.into(), display_name: name[..1].to_uppercase() + &name[1..], password: PW.into(), invite: None, device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    let r = Register { username: name.into(), display_name: name[..1].to_uppercase() + &name[1..], password: PW.into(), invite: None, language: None, device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
     let r = Client::register(&s.url, Arc::new(MemoryStorage::default()), r).await.unwrap();
     (r.client, r.recovery_code)
 }
@@ -242,7 +242,7 @@ async fn restart_lost_devices_and_late_arrivals() {
     let s = TestServer::start("a.test").await;
     let dir = std::env::temp_dir().join(format!("relay-client-{}", DeviceId::new()));
     let file = || Arc::new(storage::FileStorage { path: dir.join("state"), key: relay_crypto::Key::from_slice(&[5; 32]).unwrap() });
-    let reg = Register { username: "anna".into(), display_name: "Anna".into(), password: PW.into(), invite: None, device_name: "PC".into(), allow_org_recovery: false, cookie: false };
+    let reg = Register { username: "anna".into(), display_name: "Anna".into(), password: PW.into(), invite: None, language: None, device_name: "PC".into(), allow_org_recovery: false, cookie: false };
     let anna = Client::register(&s.url, file(), reg).await.unwrap().client;
     let (ben, carl) = (new(&s, "ben").await, new(&s, "carl").await);
     let ch = anna.create_channel(channel("Team", SecurityLevel::Protected)).await.unwrap();

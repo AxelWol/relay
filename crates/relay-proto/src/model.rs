@@ -279,6 +279,15 @@ impl ChannelInfo {
     pub fn is_partial(&self) -> bool {
         self.member_count > self.members.len() as i64
     }
+    /// The conversation of somebody with the welcome bot of this server. Another server could give
+    /// its bot the same name, but ours is the only one that greets our people.
+    pub fn is_welcome(&self, server: &str) -> bool {
+        self.created_by.name() == WELCOME_BOT && self.created_by.server() == server && self.hub == server
+    }
+    /// The channel with everybody's cards. The server made it and is the only one that writes there.
+    pub fn is_community(&self, server: &str) -> bool {
+        self.created_by.name() == SYSTEM && self.created_by.server() == server && self.hub == server
+    }
     pub fn role_of(&self, user: &UserAddr) -> Option<Role> {
         self.members.iter().find(|m| &m.user == user).map(|m| m.role)
     }

@@ -1,7 +1,7 @@
 //! Helps for writing: the buttons below the message field, emojis and the help page. What they do
 //! to the text is in `write.js`, which both clients share.
 
-use crate::{dom, texts::{LANG, Lang, t, tn}, ui::*};
+use crate::{dom, store::*, texts::{LANG, Lang, t, tn}, ui::*};
 use dioxus::prelude::*;
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -113,8 +113,10 @@ fn Facts(rows: Vec<(String, Element)>) -> Element {
     rsx! { dl { class: "facts", for (k, v) in rows { div { key: "{k}", dt { code { "{k}" } } dd { {v} } } } } }
 }
 #[component]
-pub fn Help(postcard: bool, commands: Vec<Command>, onclose: EventHandler<()>) -> Element {
+pub fn Help(postcard: bool, bot: bool, commands: Vec<Command>, onclose: EventHandler<()>) -> Element {
     let x = t("help.sample");
+    let offered = !bot && SNAPSHOT.read().as_ref().is_some_and(|s| s.server.welcome_bot);
+    let task = use_task();
     let text = |key: &str| { let s = t(key); rsx! { "{s}" } };
     let formats = vec![
         (format!("**{x}**"), rsx! { strong { {t("write.bold")} } }), (format!("*{x}*"), rsx! { em { {t("write.italic")} } }), (format!("# {x}"), text("write.heading")), (format!("## {x}"), text("write.subheading")),
@@ -143,6 +145,8 @@ pub fn Help(postcard: bool, commands: Vec<Command>, onclose: EventHandler<()>) -
             section {
                 h3 { {t("help.bots")} }
                 p { {t("help.bots_text")} }
+                if offered { div { class: "buttons", button { onclick: move |_| task.run(async move { ask_bot(false).await?; onclose.call(()); Ok(()) }), {t("help.ask_bot")} } } }
+                Problem { text: (task.error)() }
             }
             section {
                 h3 { {t("help.keys")} }

@@ -1,6 +1,6 @@
 # Relay benutzen
 
-[English](../user-guide.md)
+[Dansk](../da/user-guide.md) · [English](../user-guide.md) · [Español](../es/user-guide.md) · [Français](../fr/user-guide.md) · [Italiano](../it/user-guide.md) · [Nederlands](../nl/user-guide.md) · [Polski](../pl/user-guide.md) · [Português](../pt/user-guide.md)
 
 Mit Relay schreiben Sie Kolleginnen, Kollegen und Partnern. Sie brauchen die Adresse Ihres Servers und meist eine Einladung Ihrer Administration.
 
@@ -9,7 +9,7 @@ Mit Relay schreiben Sie Kolleginnen, Kollegen und Partnern. Sie brauchen die Adr
 1. Öffnen Sie den Einladungslink. Auf manchen Servern geht es auch ohne.
 2. Geben Sie Ihren Namen, einen Benutzernamen und ein Passwort mit mindestens 12 Zeichen ein. Vier zufällige Wörter sind sicher und leicht zu merken.
 3. **Schreiben Sie den Wiederherstellungscode auf.** Wenn Sie Ihr Passwort vergessen, öffnet dieser Code Ihre Nachrichten wieder. Bewahren Sie ihn wie einen Ersatzschlüssel auf, auf Papier und nicht als Foto.
-4. Beginnen Sie zu chatten.
+4. Beginnen Sie zu chatten. Auf manchen Servern begrüßt Sie der [Willkommens-Bot](#der-willkommens-bot).
 
 **Ohne Einladung** beginnen Sie vielleicht als *neues Mitglied*. Dann finden Sie nur Kanäle, die für neue Personen offen sind, bis Ihre Administration Ihnen mehr gibt.
 
@@ -56,7 +56,7 @@ Die Schaltflächen unter dem Textfeld nehmen Ihnen das alles ab. Oder Sie tippen
 | Überschrift, Zwischenüberschrift | großes H, kleines H | `# Text`, `## Text` |
 | Aufzählung | • | `- Text`. Umschalt+Enter beginnt den nächsten Eintrag, zweimal beendet die Liste |
 | Nummerierte Liste | 1. | `1. Text` |
-| Code | | `` `Text` ``, oder drei solche Zeichen um mehrere Zeilen |
+| Code | | `` ` `` vor und nach dem Text, oder drei solche Zeichen um mehrere Zeilen |
 | Emoji | das Gesicht | `:` und den Anfang eines Wortes, zum Beispiel `:herz` |
 | Jemanden erwähnen | @ | `@` und den Anfang des Namens |
 | Hilfe | ? | `/help` |
@@ -65,7 +65,7 @@ Auf einem Mac nehmen Sie ⌘ statt Strg. Die Tab-Taste übernimmt den ersten Vor
 
 * **Eine Erwähnung** wie `@anna` wirkt bei Mitgliedern der Unterhaltung. Anna sieht die Nachricht markiert und ein @ neben der Zahl der neuen Nachrichten.
 * **Reagieren** Sie auf eine Nachricht mit •••. Das **+** dort bietet alle Emojis an.
-* **Befehle** beginnen mit `/` am Anfang einer Nachricht. `/help` gibt es überall, und es wird nicht gesendet. Andere kommen von Erweiterungen, zum Beispiel `/poll` für Umfragen. Sie wirken nur in Postkarten, weil der Server Briefe nicht lesen kann. `/help` zeigt, welche Ihr Server hat.
+* **Befehle** beginnen mit `/` am Anfang einer Nachricht. `/help` gibt es überall, und es wird nicht gesendet. Andere kommen von Erweiterungen, zum Beispiel `/poll` für Umfragen, oder vom [Willkommens-Bot](#der-willkommens-bot). Sie wirken nur in Postkarten, weil der Server Briefe nicht lesen kann. `/help` zeigt, welche Ihr Server hat.
 * **Bots** sind Mitglieder mit dem Zeichen *Bot*. Schreiben Sie ihnen wie einem Menschen: Erwähnen Sie sie, oder beginnen Sie eine Unterhaltung.
 
 Konnte eine Nachricht nicht gesendet werden, steht das dabei, mit einem Knopf zum Wiederholen. Lassen Sie Relay offen, bis alles gesendet ist.
@@ -101,6 +101,9 @@ Wie Ihre Liste geordnet ist, sehen nur Sie, und sie ist auf allen Ihren Geräten
 * **Neueste ungelesene:** Was neu ist, steht ganz oben. *Liste ordnen* legt fest, wie viel davon: 5, 10 oder nichts.
 * **Favoriten:** der Stern über einer Unterhaltung.
 * **Eigene Kategorien** für Personen und Kanäle: in den Details einer Unterhaltung unter *In meiner Liste*. Mit *Liste ordnen* benennen und sortieren Sie sie. Ein Favorit mit Kategorie steht an beiden Stellen.
+* **Gruppen zuklappen:** Ein Klick auf die Überschrift, zum Beispiel *Favoriten*, *Kanäle*, *Personen* oder eine Kategorie. Der Pfeil zeigt nach unten, solange die Gruppe offen ist, und nach oben, wenn sie zu ist. Die geöffnete Unterhaltung bleibt auch in einer zugeklappten Gruppe sichtbar.
+* **Die gelbe Zahl** an einem Kanal oder einer Person sagt, wie viele Nachrichten Sie noch nicht gelesen haben; so lange ist der Name fett. Ein *@* bedeutet, dass Sie jemand erwähnt hat. Die Überschrift einer zugeklappten Gruppe zeigt die Summe.
+* **Das Menü •••** rechts an jedem Kanal und jeder Person enthält das Wichtigste an einer Stelle: Infos, als gelesen markieren, Favorit, Kategorie, Benachrichtigungen, Personen aufnehmen, archivieren und verlassen. Es erscheint, wenn die Maus über dem Eintrag ist, auf Telefonen immer. Mit der Tastatur erreichen Sie es mit Tab und gehen darin mit den Pfeiltasten.
 * **Archiv:** *In mein Archiv legen* räumt eine Unterhaltung weg, nur für Sie. Eine private Unterhaltung kommt zurück, sobald jemand schreibt. Administratoren eines Kanals können ihn auch für alle schließen.
 
 *Archiv* in der Liste zeigt, was darin liegt. Sie können es öffnen, zurückholen, sichern oder **für immer löschen**. Löschen Sie eine private Unterhaltung, verlassen Sie sie; die anderen behalten ihren Teil. Löschen Sie einen Kanal, ist er für alle und auf allen Servern weg. Das können nur seine Administratoren.
@@ -110,6 +113,26 @@ Wie Ihre Liste geordnet ist, sehen nur Sie, und sie ist auf allen Ihren Geräten
 ## Ihr Bild
 
 Ohne Bild zeigt Relay Ihre Initialen. In den Einstellungen unter *Profil* verwenden Sie ein Foto oder wählen eines der gezeichneten Gesichter. Alle, mit denen Sie schreiben, sehen es. Es ist nicht Ende-zu-Ende-verschlüsselt.
+
+## Ihre Karte
+
+Mit einer Karte stellen Sie sich vor: was Sie tun, wo Sie arbeiten und wie man Sie erreicht. Ob Sie eine haben und was darauf steht, entscheiden Sie.
+
+* **Schreiben** unter *Einstellungen → Meine Karte*. Alles ist freiwillig: ein Satz über Sie, Pronomen, Position, Abteilung, Organisation, Ort und Land, Sprachen, Fähigkeiten, Interessen, wofür Sie offen sind, einige Zeilen über Sie sowie E-Mail-Adressen, Telefonnummern und Webseiten. *Privat* bei einem Kontakt sagt, dass er nicht dienstlich ist. Andere sehen ihn trotzdem.
+* **Veröffentlichen:** *Veröffentlichen* zeigt die Karte im Kanal *Community*. Mit *Als Entwurf speichern* bleibt sie bei Ihnen.
+* **Ändern** können Sie sie jederzeit an derselben Stelle. Eine veröffentlichte Karte ändert sich sofort für alle.
+* **Zurückziehen:** Die Karte verschwindet aus *Community* und ist wieder ein Entwurf.
+* **Karte löschen** entfernt sie endgültig.
+
+All das kann auch der [Willkommens-Bot](#der-willkommens-bot). Schreiben Sie ihm `/card`.
+
+### Community
+
+Der Kanal *Community* sammelt die veröffentlichten Karten. Durchsuchen Sie sie, oder filtern Sie nach Organisation, Ort, Fähigkeit oder Interesse, Sprache und danach, wofür jemand offen ist. Wählen Sie einen Namen, um die ganze Karte zu sehen.
+
+Die Karte einer Person sehen Sie auch, wenn Sie auf ihr Bild oder ihren Namen klicken, an einer Nachricht oder in der Liste der Mitglieder. *Als vCard speichern* bringt sie in Ihr Adressbuch, mit jedem Programm, das vCards lesen kann.
+
+Alle Mitglieder Ihres Servers sehen die Karten. Gäste, neue Mitglieder und andere Server sehen sie nicht, Gäste und neue Mitglieder dürfen aber selbst eine veröffentlichen. Karten sind Postkarten: Der Betreiber des Servers kann sie lesen. Ihre Administration kann eine Karte aus *Community* nehmen; Sie behalten sie dann als Entwurf.
 
 ## Kanäle und Teams
 
@@ -172,11 +195,12 @@ Relay funktioniert mit Tastatur und Screenreader, in hellen und dunklen Farben u
 
 ## Einstellungen
 
-Die *Einstellungen* unten in der Liste haben sechs Bereiche. Am Computer stehen ihre Namen links, auf dem Telefon hinter der Taste ☰ oben.
+Die *Einstellungen* unten in der Liste haben sieben Bereiche. Am Computer stehen ihre Namen links, auf dem Telefon hinter der Taste ☰ oben.
 
 | Bereich | Was Sie dort tun |
 |---|---|
 | Profil | Bild und Name, Ihre Adresse für Menschen auf anderen Servern, abmelden |
+| Meine Karte | Sich den anderen vorstellen |
 | Darstellung | Sprache und Farben |
 | Benachrichtigungen | Auf Ihren Geräten und per E-Mail, Ihre E-Mail-Adresse |
 | Anmeldung und Sicherheit | Passwort, zweiter Faktor, Passkey, Wiederherstellungscode, Schlüsseldatei |
@@ -195,6 +219,21 @@ Die *Einstellungen* unten in der Liste haben sechs Bereiche. Am Computer stehen 
 | Relay ist in einem anderen Tab offen | Nur ein Tab kann die Schlüssel benutzen. Holen Sie Relay hierher |
 | Telefon mit dem zweiten Faktor verloren | Ihre Administration kann ihn entfernen |
 | Keine Meldungen, wenn Relay geschlossen ist | Schalten Sie Benachrichtigungen per E-Mail ein |
+
+### Der Willkommens-Bot
+
+Wenn Ihr Server einen hat, ist beim ersten Mal eine Unterhaltung mit dem *Willkommens-Bot* offen. Er zeigt eine Nachricht Ihrer Administration und beantwortet Fragen aus diesem Handbuch. Er ist ein Programm ohne künstliche Intelligenz: Er sucht Ihre Wörter im Handbuch und zeigt den passenden Teil. Schreiben Sie ein paar Wörter, zum Beispiel `Passwort vergessen`, oder nutzen Sie einen Befehl:
+
+| Befehl | Das bekommen Sie |
+|---|---|
+| `/start` | Die ersten Schritte |
+| `/guide` | Alle Themen. `/guide 3` zeigt das dritte, `/guide Suche` das mit diesem Namen |
+| `/ask` und eine Frage | Eine Antwort. Ohne `/ask` geht es auch |
+| `/card` | Ihre Karte. Darunter können Sie in derselben Nachricht Zeilen zum Ändern schreiben, zum Beispiel `Ort: Berlin`. `/card publish` veröffentlicht sie, `/card hide` zieht sie zurück, `/card delete` löscht sie, `/card help` erklärt alles |
+| `/cards` und Wörter | Menschen, deren Karten passen, zum Beispiel `/cards Schach` |
+| `/welcome` | Die Begrüßung noch einmal |
+
+Die Unterhaltung ist eine *Postkarte*, der Betreiber des Servers kann sie also lesen. Sonst ist niemand darin. *Für immer löschen* in den Details entfernt sie. *Den Willkommens-Bot fragen* in Ihrer Liste oder in der Hilfe (`/help`) öffnet sie wieder.
 
 ## Ihre Daten
 

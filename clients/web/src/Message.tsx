@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useState } from 'react';
 import { Avatar } from './Avatar';
+import { FaceButton } from './Cards';
 import { errorText, size, t, time, when } from './i18n';
 import { blobUrl, kindOf, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
@@ -80,7 +81,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
   const status = { deleted: 'msg.deleted', no_key: 'msg.no_key', forged: 'msg.forged' }[m.state as string];
   return (
     <li id={`${pre}-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${fresh ? ' fresh' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
-      {head && <Avatar user={m.via ? m.via : m.sender} name={m.via ?? by} avatar={m.via ? null : m.sender_avatar} />}
+      {head && <FaceButton onClick={() => onPerson(m.sender, by)}><Avatar user={m.via ? m.via : m.sender} name={m.via ?? by} avatar={m.via ? null : m.sender_avatar} /></FaceButton>}
       {head
         ? (
           <p className="by">

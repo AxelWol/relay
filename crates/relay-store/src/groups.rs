@@ -88,7 +88,7 @@ impl Store {
     }
     /// Stands for the server itself where a sender is needed.
     pub fn system(&self) -> Result<UserAddr> {
-        self.addr("relay.integration")
+        self.addr(SYSTEM)
     }
 
     async fn sync_linked(&self, c: &mut PgConnection, groups: &[Uuid], by: &UserAddr) -> Result<()> {

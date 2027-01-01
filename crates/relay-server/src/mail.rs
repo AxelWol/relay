@@ -1,28 +1,12 @@
-//! Sends e-mail: codes and notices. Texts come from the same language files as the clients' texts.
+//! Sends e-mail: codes and notices.
 //!
 //! An e-mail is a postcard. It never contains a message, a sender or the name of an encrypted
 //! conversation, and nothing in it is loaded from elsewhere or tracks who reads it.
 
-use crate::Shared;
+use crate::{Shared, texts::text};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message::{Mailbox, Message, header}};
 use relay_store::{CODE_MINUTES, Config, DueNotice, Letter};
-use std::{collections::HashMap, sync::LazyLock, time::Duration};
-
-static TEXTS: LazyLock<HashMap<&str, HashMap<String, String>>> = LazyLock::new(|| {
-    let read = |s: &str| serde_json::from_str(s).expect("checked by a test");
-    macro_rules! all { ($($l:literal)*) => { [$(($l, read(include_str!(concat!("../../../locales/", $l, ".json"))))),*].into() } }
-    all!("da" "de" "en" "es" "fr" "it" "nl" "pl" "pt")
-});
-
-/// Text in the person's language, or in English.
-fn text(language: &str, key: &str, values: &[(&str, &str)]) -> String {
-    let l = TEXTS.get(language.split('-').next().unwrap_or("en")).unwrap_or(&TEXTS["en"]);
-    let mut s = l.get(key).or_else(|| TEXTS["en"].get(key)).cloned().unwrap_or_else(|| key.into());
-    for (k, v) in values {
-        s = s.replace(&format!("{{{k}}}"), v);
-    }
-    s
-}
+use std::time::Duration;
 
 pub struct Mailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -118,19 +102,5 @@ mod tests {
         assert!(secure_url("smtp://localhost.evil.org").unwrap().ends_with("tls=required"));
         assert!(secure_url("smtp://mail.example.org?tls=opportunistic").is_err());
         assert!(secure_url("http://mail.example.org").is_err());
-    }
-
-    #[test]
-    fn every_text_exists_in_all_languages() {
-        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
-        let languages: Vec<_> = files.filter_map(|f| f.strip_suffix(".json").filter(|l| l.len() == 2).map(str::to_owned)).collect();
-        assert_eq!(languages.len(), TEXTS.len());
-        for l in languages.iter().map(String::as_str) {
-            for k in ["hello", "end", "address", "address_subject", "password", "password_subject", "test", "test_subject", "news", "news_subject", "news_channel", "news_encrypted"] {
-                assert!(TEXTS[l].contains_key(&format!("mail.{k}")), "{l}: mail.{k}");
-            }
-        }
-        assert_eq!(text("fr-CA", "mail.hello", &[("name", "Zoé")]), "Bonjour Zoé,");
-        assert_eq!(text("ja", "mail.hello", &[("name", "Zoé")]), text("en", "mail.hello", &[("name", "Zoé")]));
     }
 }

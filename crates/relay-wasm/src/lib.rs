@@ -66,8 +66,8 @@ pub struct RelayClient(Client);
 #[allow(clippy::too_many_arguments)]
 impl RelayClient {
     /// Resolves to `[client, recoveryCode]`.
-    pub async fn register(base: String, username: String, display_name: String, password: String, invite: Option<String>, device_name: String, allow_org_recovery: bool) -> Js<js_sys::Array> {
-        let r = Client::register(&base, Arc::new(WebStorage), Register { username, display_name, password, invite, device_name, allow_org_recovery, cookie: true }).await.map_err(err)?;
+    pub async fn register(base: String, username: String, display_name: String, password: String, invite: Option<String>, device_name: String, allow_org_recovery: bool, language: String) -> Js<js_sys::Array> {
+        let r = Client::register(&base, Arc::new(WebStorage), Register { username, display_name, password, invite, language: Some(language), device_name, allow_org_recovery, cookie: true }).await.map_err(err)?;
         Ok(js_sys::Array::of2(&Self(r.client).into(), &r.recovery_code.into()))
     }
     pub async fn login(base: String, username: String, kind: String, value: JsValue, totp: Option<String>, device_name: String) -> Js<RelayClient> {
@@ -167,6 +167,31 @@ impl RelayClient {
     }
     pub async fn join(&self, channel: String, hub: String) -> Js<()> {
         self.0.join(id(&channel)?, &hub).await.map_err(err)
+    }
+    /// The conversation with the welcome bot.
+    pub async fn welcome(&self, language: String, again: bool) -> Js<String> {
+        self.0.welcome(&language, again).await.map(|c| c.to_string()).map_err(err)
+    }
+    pub async fn my_card(&self) -> Js {
+        self.0.my_card().await.map_err(err)?.map_or(Ok(JsValue::UNDEFINED), |c| out(&c))
+    }
+    pub async fn save_card(&self, card: JsValue, published: bool) -> Js {
+        out(&self.0.save_card(&input(card)?, published).await.map_err(err)?)
+    }
+    pub async fn delete_card(&self) -> Js<()> {
+        self.0.delete_card().await.map_err(err)
+    }
+    pub async fn card_of(&self, user: String) -> Js {
+        self.0.card_of(&id(&user)?).await.map_err(err)?.map_or(Ok(JsValue::UNDEFINED), |c| out(&c))
+    }
+    /// `{ name, text }`, a file for address books.
+    pub async fn vcard(&self, card: JsValue) -> Js {
+        let c: relay_proto::CardEntry = input(card)?;
+        out(&serde_json::json!({ "name": c.file_name(), "text": c.to_vcard() }))
+    }
+    /// The channel with the cards of everybody.
+    pub async fn community(&self) -> Js<String> {
+        self.0.community().await.map(|c| c.to_string()).map_err(err)
     }
     pub async fn delete_channel(&self, channel: String) -> Js<()> {
         self.0.delete_channel(id(&channel)?).await.map_err(err)

@@ -235,3 +235,173 @@ async fn letters() {
     assert_eq!(post.all().len(), 4);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn the_welcome_bot_greets_and_answers() {
+    let s = TestServer::with("a.test", |c| c.registration = Registration::Newcomer).await;
+    let root = Me::new(&s, "root", ServerRole::Admin).await;
+    let texts = async |u: &Me, ch: &str| -> Vec<String> {
+        let v = u.get(&format!("/v1/channels/{ch}/events")).await;
+        v.as_array().unwrap().iter().filter(|e| e["sender"] == "@welcome-bot:a.test").filter_map(|e| e["payload"]["body"].as_str().map(str::to_owned)).collect()
+    };
+    let arrives = async |u: &Me, ch: &str, n: usize| -> String {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let t = texts(u, ch).await;
+            if t.len() >= n { return t[n - 1].clone(); }
+            assert!(Instant::now() < end, "no answer {n}: {t:?}");
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    };
+
+    // Off until an administrator wants it.
+    assert!(!s.app.info().welcome_bot);
+    assert_eq!(root.call(Method::POST, "/v1/welcome", json!({})).await.0, 404);
+    assert!(root.get("/v1/sync?wait=0").await["channels"].as_array().is_none_or(Vec::is_empty));
+    for bad in [json!({ "welcome_message": "" }), json!({ "welcome_message": "x".repeat(4001) })] {
+        assert_eq!(root.call(Method::PUT, "/v1/admin/settings", bad).await.0, 400);
+    }
+    root.ok(Method::PUT, "/v1/admin/settings", json!({ "welcome_bot": true, "welcome_message": "# Hi {name}\n\nThis is **{server}**. {other}" })).await;
+    assert!(s.app.info().welcome_bot);
+
+    // The message is there as soon as somebody has an account, also for newcomers and guests.
+    let (anna, neu, gast) = (Me::new(&s, "anna", ServerRole::Member).await, Me::new(&s, "neu", ServerRole::Newcomer).await, Me::new(&s, "gast", ServerRole::Guest).await);
+    for u in [&anna, &neu, &gast] {
+        let ch = u.ok(Method::POST, "/v1/welcome", json!({})).await["channel"].as_str().unwrap().to_owned();
+        let t = texts(u, &ch).await;
+        assert_eq!(t.len(), 2, "{t:?}");
+        let (name, server) = (u.get("/v1/me").await["user"]["display_name"].as_str().unwrap().to_owned(), s.app.name());
+        assert_eq!(t[0], format!("# Hi {name}\n\nThis is **{server}**. {{other}}"));
+        assert!(t[1].contains("not a person") && t[1].contains("`/start`"), "{}", t[1]);
+    }
+
+    let ch = anna.ok(Method::POST, "/v1/welcome", json!({})).await["channel"].as_str().unwrap().to_owned();
+    assert!(neu.call(Method::GET, &format!("/v1/channels/{ch}/events"), json!({})).await.0 == 404, "only for this person");
+    let names = async |path: &str| anna.get(path).await.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(&format!("/v1/commands?channel={ch}")).await, ["start", "guide", "ask", "card", "cards", "welcome"]);
+    let other = anna.channel(json!({})).await;
+    assert!(names("/v1/commands").await.is_empty() && names(&format!("/v1/commands?channel={other}")).await.is_empty(), "plugins only");
+    assert_eq!(neu.call(Method::GET, &format!("/v1/commands?channel={ch}"), json!({})).await.0, 404);
+
+    let say = async |t: &str| anna.ok(Method::POST, &format!("/v1/channels/{ch}/events"), json!(message(t))).await;
+    say("How do I mention somebody?").await;
+    assert!(arrives(&anna, &ch, 3).await.contains("@anna"));
+    say("/guide").await;
+    assert!(arrives(&anna, &ch, 4).await.starts_with("# Topics of the manual\n\n1. "));
+    say("/welcome").await;
+    assert!(arrives(&anna, &ch, 5).await.starts_with("# Hi "));
+    arrives(&anna, &ch, 6).await;
+    // Its language is that of the person.
+    anna.ok(Method::PATCH, "/v1/me", json!({ "language": "de" })).await;
+    say("/start").await;
+    assert!(arrives(&anna, &ch, 7).await.contains("Wiederherstellungscode"));
+    assert_eq!(anna.call(Method::PATCH, "/v1/me", json!({ "language": "a language" })).await.0, 400);
+    anna.ok(Method::POST, "/v1/welcome", json!({ "language": "fr", "again": true })).await;
+    assert!(arrives(&anna, &ch, 9).await.contains("Je suis un programme"));
+    // In other conversations it stays silent.
+    anna.ok(Method::POST, &format!("/v1/channels/{other}/events"), json!(message("/start"))).await;
+
+    // Switched off, it says so, and nobody new is greeted.
+    root.ok(Method::PUT, "/v1/admin/settings", json!({})).await;
+    say("Bonjour ?").await;
+    assert!(arrives(&anna, &ch, 10).await.contains("désactivé"));
+    assert!(texts(&anna, &other).await.is_empty());
+    let late = Me::new(&s, "late", ServerRole::Member).await;
+    assert_eq!(late.call(Method::POST, "/v1/welcome", json!({})).await.0, 404);
+    s.stop().await;
+}
+
+/// Everybody can publish a card, members find them, and the channel Community holds them.
+#[tokio::test(flavor = "multi_thread")]
+async fn people_publish_cards_and_find_each_other() {
+    let s = TestServer::with("a.test", |c| c.registration = Registration::Newcomer).await;
+    let root = Me::new(&s, "root", ServerRole::Admin).await;
+    let (anna, ben, neu, gast) = (Me::new(&s, "anna", ServerRole::Member).await, Me::new(&s, "ben", ServerRole::Member).await, Me::new(&s, "neu", ServerRole::Newcomer).await, Me::new(&s, "gast", ServerRole::Guest).await);
+    let save = async |u: &Me, card: Value, published: bool| u.call(Method::PUT, "/v1/me/card", json!({ "card": card, "published": published })).await;
+    let found = async |u: &Me, q: &str| -> Vec<String> { u.get(&format!("/v1/cards{q}")).await["items"].as_array().unwrap().iter().map(|e| e["user"].as_str().unwrap().to_owned()).collect() };
+    assert!(s.app.info().cards);
+    assert!(anna.get("/v1/me/card").await.is_null() && ben.get("/v1/cards/@anna:a.test").await.is_null());
+
+    // A draft is for its owner only.
+    let card = json!({ "headline": "Builds bridges", "organization": "City of Cologne", "city": "Cologne", "country": "Germany", "skills": ["Statics"], "languages": ["de", "en"], "open_to": ["questions"], "contacts": [{ "kind": "email", "value": "anna@example.org" }, { "kind": "phone", "value": "+49 30 23125000", "private": true }] });
+    assert_eq!(save(&anna, card.clone(), false).await.0, 200);
+    assert!(ben.get("/v1/cards/@anna:a.test").await.is_null() && anna.get("/v1/cards/@anna:a.test").await.is_null() && found(&ben, "").await.is_empty());
+    // The message names the wrong entry.
+    for (bad, says, entry) in [
+        (json!({ "contacts": [{ "kind": "web", "value": "javascript:alert(1)" }] }), "web address", "javascript"), (json!({ "contacts": [{ "kind": "email", "value": "nobody" }] }), "e-mail address", "nobody"),
+        (json!({ "languages": ["xx"] }), "language", "xx"), (json!({ "headline": "x".repeat(121) }), "too long", "xxx"),
+    ] {
+        let (status, v) = save(&anna, bad, true).await;
+        assert!(status == 400 && v.to_string().contains(says) && v.to_string().contains(entry), "{v}");
+    }
+    assert_eq!(save(&ben, json!({}), true).await.0, 400, "nothing to show");
+
+    assert_eq!(save(&anna, card.clone(), true).await.0, 200);
+    assert_eq!(save(&neu, json!({ "headline": "New here", "city": "Bonn" }), true).await.0, 200);
+    assert_eq!(save(&gast, json!({ "headline": "Visiting", "city": "Bonn" }), true).await.0, 200);
+    assert_eq!(found(&ben, "?q=bridges%20cologne").await, ["@anna:a.test"]);
+    assert_eq!(found(&ben, "?place=Bonn").await, ["@gast:a.test", "@neu:a.test"]);
+    assert_eq!(found(&ben, "?skill=statics&language=de&open_to=questions").await, ["@anna:a.test"]);
+    assert_eq!(ben.get("/v1/cards?limit=1&offset=1").await["total"], 3);
+    assert_eq!(ben.get("/v1/cards/filters").await["places"][0]["count"], 2);
+    assert_eq!(ben.get("/v1/cards/@anna:a.test").await["card"]["contacts"][1]["private"], true);
+    // Guests and newcomers show themselves and do not see the others.
+    for u in [&neu, &gast] {
+        for path in ["/v1/cards", "/v1/cards/filters"] { assert_eq!(u.call(Method::GET, path, json!({})).await.0, 403); }
+        assert!(u.get("/v1/cards/@anna:a.test").await.is_null());
+        assert_eq!(u.call(Method::POST, "/v1/community", json!({})).await.0, 403);
+    }
+
+    // The channel has the cards as messages. Only the server writes there, and nobody manages it.
+    let ch = ben.ok(Method::POST, "/v1/community", json!({})).await["channel"].as_str().unwrap().to_owned();
+    let bodies = async || ben.get(&format!("/v1/channels/{ch}/events")).await.as_array().unwrap().iter().filter(|e| e["sender"] == "@anna:a.test").filter_map(|e| e["payload"]["body"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+    assert!(bodies().await.iter().any(|b| b.contains("Builds bridges")));
+    for u in [&ben, &root] { assert_eq!(u.call(Method::POST, &format!("/v1/channels/{ch}/events"), json!(message("hello"))).await.0, 403); }
+
+    // The bot does all of this, too.
+    root.ok(Method::PUT, "/v1/admin/settings", json!({ "welcome_bot": true })).await;
+    let bot = anna.ok(Method::POST, "/v1/welcome", json!({ "language": "de" })).await["channel"].as_str().unwrap().to_owned();
+    let ask = async |t: &str| -> String {
+        let all = async || anna.get(&format!("/v1/channels/{bot}/events")).await.as_array().unwrap().iter().filter(|e| e["sender"] == "@welcome-bot:a.test").filter_map(|e| e["payload"]["body"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let before = all().await.len();
+        anna.ok(Method::POST, &format!("/v1/channels/{bot}/events"), json!(message(t))).await;
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(a) = all().await.get(before) { return a.clone(); }
+            assert!(Instant::now() < end, "no answer to {t}");
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    };
+    let a = ask("/card").await;
+    assert!(a.contains("veröffentlicht") && a.contains("- **Ort**: Cologne") && a.contains("- **Sprachen**: Deutsch, Englisch") && a.contains("(privat)"), "{a}");
+    assert!(ask("/card\nOrt: Bonn\nInteressen: Schach, Wandern\nTelefon:").await.starts_with("**Gespeichert.**"));
+    let e = ben.get("/v1/cards/@anna:a.test").await;
+    assert!(e["card"]["city"] == "Bonn" && e["card"]["interests"] == json!(["Schach", "Wandern"]) && e["card"]["contacts"].as_array().unwrap().len() == 1 && e["card"]["headline"] == "Builds bridges", "{e}");
+    assert!(ask("/card\nE-Mail: falsch").await.contains("falsch") && ben.get("/v1/cards/@anna:a.test").await == e, "wrong lines change nothing");
+    let a = ask("/cards bonn").await;
+    assert!(a.contains("Passende Karten: 3") && a.contains("@neu:a.test"), "{a}");
+    assert!(ask("/cards schach").await.contains("- **Interessen**: Schach, Wandern"));
+    assert!(ask("/cards klingonisch").await.starts_with("Keine Karte passt"));
+    ask("/card hide").await;
+    assert!(ben.get("/v1/cards/@anna:a.test").await.is_null() && anna.get("/v1/me/card").await["published"] == false);
+    ask("/card Veröffentlichen").await;
+    assert!(ben.get("/v1/cards/@anna:a.test").await.is_object());
+    assert!(ask("/card delete").await.contains("/card delete yes") && ben.get("/v1/cards/@anna:a.test").await.is_object());
+    ask("/card delete yes").await;
+    assert!(anna.get("/v1/me/card").await.is_null() && bodies().await.is_empty());
+
+    // An administrator takes a card out. Its owner keeps it as a draft.
+    assert_eq!(ben.call(Method::DELETE, "/v1/cards/@neu:a.test", json!({})).await.0, 403);
+    root.ok(Method::DELETE, "/v1/cards/@neu:a.test", json!({})).await;
+    assert!(found(&ben, "").await == ["@gast:a.test"] && neu.get("/v1/me/card").await["published"] == false);
+    assert!(root.get("/v1/admin/audit").await.to_string().contains("card.hidden"));
+
+    // Switched off, nothing is left to see. Switched on again, everything is back.
+    root.ok(Method::PUT, "/v1/admin/settings", json!({ "cards": false, "welcome_bot": true })).await;
+    assert!(!s.app.info().cards);
+    for (m, path) in [(Method::GET, "/v1/me/card"), (Method::GET, "/v1/cards"), (Method::GET, "/v1/cards/@gast:a.test"), (Method::POST, "/v1/community")] { assert_eq!(ben.call(m.clone(), path, json!({})).await.0, 404, "{m} {path}"); }
+    assert!(ask("/card").await.contains("abgeschaltet"));
+    root.ok(Method::PUT, "/v1/admin/settings", json!({})).await;
+    assert_eq!(found(&ben, "").await, ["@gast:a.test"]);
+    s.stop().await;
+}

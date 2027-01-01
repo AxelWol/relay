@@ -30,7 +30,7 @@ async fn json(s: &TestServer, args: &[&str]) -> Value {
     serde_json::from_str(&out).unwrap()
 }
 async fn register(s: &TestServer, name: &str, invite: Option<String>, allow: bool) -> relay_client::Result<Client> {
-    let r = Register { username: name.into(), display_name: name.into(), password: "korrekt pferd batterie".into(), invite, device_name: "PC".into(), allow_org_recovery: allow, cookie: false };
+    let r = Register { username: name.into(), display_name: name.into(), password: "korrekt pferd batterie".into(), invite, language: None, device_name: "PC".into(), allow_org_recovery: allow, cookie: false };
     Ok(Client::register(&s.url, Arc::new(MemoryStorage::default()), r).await?.client)
 }
 
@@ -158,7 +158,7 @@ async fn groups_settings_and_channels() {
     ok(&["settings", "set", "registration", "newcomer"]).await;
     let v = json(&s, &["settings", "show"]).await;
     assert_eq!((&v["settings"]["registration"], &v["effective"]["session_days"], &v["settings"]["session_days"]), (&"newcomer".into(), &30.into(), &Value::Null));
-    for bad in [["registration", "everybody"], ["session_days", "0"], ["colour", "red"], ["brand_color", "red"], ["imprint_url", "javascript:x"], ["teams_by_admins", "maybe"], ["default_groups", "Nobody"]] {
+    for bad in [["registration", "everybody"], ["session_days", "0"], ["colour", "red"], ["brand_color", "red"], ["imprint_url", "javascript:x"], ["teams_by_admins", "maybe"], ["default_groups", "Nobody"], ["welcome_bot", "maybe"]] {
         assert!(admin(&s, &["settings", "set", bad[0], bad[1]], "").await.is_err(), "{bad:?}");
     }
     tokio::time::timeout(std::time::Duration::from_secs(10), async { while s.app.registration() != Registration::Newcomer { tokio::time::sleep(std::time::Duration::from_millis(50)).await; } }).await.expect("the server hears about it");
@@ -174,6 +174,13 @@ async fn groups_settings_and_channels() {
     assert!(admin(&s, &["settings", "logo", "-"], &"x".repeat(200_000)).await.is_err());
     ok(&["settings", "logo"]).await;
     std::fs::remove_file(&picture).unwrap();
+
+    ok(&["settings", "set", "welcome_bot", "true"]).await;
+    ok(&["settings", "set", "cards", "false"]).await;
+    ok(&["settings", "set", "welcome_message", "Hello {name}"]).await;
+    let v = json(&s, &["settings", "show"]).await;
+    assert_eq!((&v["settings"]["welcome_bot"], &v["settings"]["cards"], &v["settings"]["welcome_message"]), (&true.into(), &false.into(), &"Hello {name}".into()));
+    ok(&["settings", "reset", "welcome_bot"]).await;
 
     ok(&["group", "create", "Vertrieb Nord", "--description", "Alle im Norden"]).await;
     ok(&["settings", "set", "default_groups", "Vertrieb Nord"]).await;

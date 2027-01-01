@@ -16,7 +16,7 @@ export interface OrgRecovery { threshold: number; shares: number }
 export interface ServerInfo {
   server: string; display_name: string; crypto_profile: string; open_registration: boolean; max_upload_bytes: number;
   imprint_url: string | null; privacy_url: string | null; org_recovery: OrgRecovery | null;
-  starts_as_newcomer: boolean; email_notices: boolean; email_reset: boolean; teams_by_admins: boolean; channels_by_admins: boolean; retention_days: number | null;
+  starts_as_newcomer: boolean; email_notices: boolean; email_reset: boolean; teams_by_admins: boolean; channels_by_admins: boolean; retention_days: number | null; welcome_bot: boolean; cards: boolean;
   colors?: { light: string; dark: string } | null; logo?: string | null;
 }
 export interface ChannelInfo {
@@ -31,9 +31,15 @@ export interface ChannelView {
   waiting: boolean; can_read: string[]; can: Can; other_servers: string[];
   /** Closed for everybody, or put away by this person. */
   archived: boolean;
+  /** The conversation with the welcome bot. */
+  bot: boolean;
+  /** The channel with the cards of everybody. */
+  community: boolean;
   /** Everything after this position is new. It moves on when somebody reads. */
   read_seq: number; notify: { app: Notify | null; mail: Notify | null }; new_keys: string[];
 }
+/** A conversation with people or with the welcome bot. Everything else is a channel. */
+export const isChat = (c: ChannelView) => c.info.kind === 'direct' || c.bot;
 export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[] }
 export interface Category { id: string; name: string; channels: string[] }
 /** Personal settings, the same on all devices of a person. */
@@ -80,6 +86,9 @@ export interface Settings {
   display_name: string | null; brand_color: string | null; registration: 'invite' | 'newcomer' | 'member' | null; newcomer_days: number | null; default_groups: string[];
   teams_by_admins: boolean | null; channels_by_admins: boolean | null; retention_days: number | null; max_upload_mb: number | null; session_days: number | null;
   imprint_url: string | null; privacy_url: string | null; email_notices: boolean | null; email_reset: boolean | null;
+  welcome_bot: boolean | null; welcome_message: string | null;
+  /** On until somebody switches it off. */
+  cards: boolean | null;
 }
 export interface Account extends UserInfo { created_at: string; last_seen: string | null; totp: boolean; groups: string[] }
 export interface TeamRow { id: string; name: string; description: string; members: number; channels: number }
@@ -96,3 +105,18 @@ export type SecretKind = Method['kind'];
 /** Types that are safe to show inside the page; same list as `is_inline_safe` in relay-proto. */
 export const INLINE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'video/mp4', 'video/webm', 'video/ogg',
   'audio/mpeg', 'audio/ogg', 'audio/mp4', 'audio/webm', 'audio/wav', 'audio/flac']);
+
+export type ContactKind = 'email' | 'phone' | 'web';
+export interface Contact { kind: ContactKind; private?: boolean; value: string }
+export const OPEN_TO = ['questions', 'projects', 'mentoring', 'exchange'] as const;
+/** The same list as in relay-proto: ISO 639 codes, `sgn` is sign language. */
+export const CARD_LANGUAGES = 'ar bg bs cs da de el en es et fa fi fr ga he hi hr hu is it ja ko lt lv mk mt nb nl pl pt ro ru sgn sk sl sq sr sv tr uk ur zh'.split(' ');
+/** What somebody publishes about themselves. What is empty is missing. */
+export interface Card {
+  headline?: string; pronouns?: string; about?: string; organization?: string; unit?: string; position?: string; city?: string; country?: string;
+  skills?: string[]; interests?: string[]; languages?: string[]; open_to?: (typeof OPEN_TO)[number][]; contacts?: Contact[];
+}
+export interface CardEntry { user: string; display_name: string; avatar?: string | null; card: Card; updated_at: string }
+export interface MyCard { card: Card; published: boolean; updated_at: string }
+export interface Count { value: string; count: number }
+export interface CardFilters { organizations: Count[]; places: Count[]; skills: Count[]; languages: Count[]; open_to: Count[] }

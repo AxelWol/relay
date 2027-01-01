@@ -63,6 +63,11 @@ impl UserAddr {
     }
 }
 
+/// The user name of the bot that greets new people. Nobody can register with it.
+pub const WELCOME_BOT: &str = "welcome-bot";
+/// Stands for the server itself where a sender is needed. Nobody can register with it either.
+pub const SYSTEM: &str = "relay.integration";
+
 /// Lowercase ASCII only: look-alike Unicode names would allow impersonation.
 pub fn valid_username(s: &str) -> bool {
     (2..=32).contains(&s.len())

@@ -55,6 +55,7 @@ impl Store {
                 let off = *act == AccountAction::Block;
                 sqlx::query("UPDATE users SET deactivated = $2, failed_logins = 0, locked_until = NULL WHERE id = ANY($1)").bind(&ids).bind(off).execute(&mut *tx).await?;
                 if off {
+                    self.retract_cards(&mut tx, &ids).await?;
                     sqlx::query("DELETE FROM sessions WHERE user_id = ANY($1)").bind(&ids).execute(&mut *tx).await?;
                     sqlx::query("SELECT pg_notify($1, 'people')").bind(NOTIFY).execute(&mut *tx).await?;
                 }
@@ -116,12 +117,14 @@ impl Store {
     }
 
     /// What an administrator may see about channels: names and sizes, never contents. Direct
-    /// conversations are only counted in the statistics; who talks to whom is nobody's business.
+    /// conversations are only counted in the statistics; who talks to whom is nobody's business. The
+    /// same goes for the welcome bot, which would fill the list with one line for each person. The
+    /// channel with the cards has nothing to manage.
     pub async fn all_channels(&self, q: &str, offset: i64, limit: i64) -> Result<Page<ChannelRow>> {
         let rows = sqlx::query("SELECT c.id, c.hub, c.kind, c.name, c.visibility, c.level, c.federated, c.archived, c.newcomers, t.name AS team, (SELECT count(*) FROM channel_members m WHERE m.channel_id = c.id) AS members,
                  (SELECT count(*) FROM channel_members m WHERE m.channel_id = c.id AND m.role = 'admin') AS admins, c.last_seq, count(*) OVER () AS total
-             FROM channels c LEFT JOIN teams t ON t.id = c.team_id WHERE c.kind = 'channel' AND (c.name ILIKE $1 OR t.name ILIKE $1) ORDER BY lower(c.name), c.id OFFSET $2 LIMIT $3")
-            .bind(like(q)).bind(offset.max(0)).bind(limit).fetch_all(&self.pool).await?;
+             FROM channels c LEFT JOIN teams t ON t.id = c.team_id WHERE c.kind = 'channel' AND c.created_by <> ALL($4) AND (c.name ILIKE $1 OR t.name ILIKE $1) ORDER BY lower(c.name), c.id OFFSET $2 LIMIT $3")
+            .bind(like(q)).bind(offset.max(0)).bind(limit).bind(self.own()?.as_slice()).fetch_all(&self.pool).await?;
         page(&rows, |r| Ok(ChannelRow {
             id: ChannelId(r.try_get("id")?), hub: r.try_get("hub")?, kind: r.try_get("kind")?, name: r.try_get("name")?, team: r.try_get("team")?, visibility: r.try_get("visibility")?, level: r.try_get("level")?,
             federated: r.try_get("federated")?, archived: r.try_get("archived")?, newcomers: r.try_get("newcomers")?, members: r.try_get("members")?, admins: r.try_get("admins")?, events: r.try_get("last_seq")?,
@@ -129,8 +132,8 @@ impl Store {
     }
     pub async fn manage_channel(&self, id: ChannelId, m: &ManageChannel, by: &UserAddr) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let r = sqlx::query("SELECT kind, hub, visibility, level FROM channels WHERE id = $1 FOR UPDATE").bind(id.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
-        if r.try_get::<&str, _>("kind")? != "channel" || r.try_get::<&str, _>("hub")? != self.server {
+        let r = sqlx::query("SELECT kind, hub, created_by, visibility, level FROM channels WHERE id = $1 FOR UPDATE").bind(id.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        if r.try_get::<&str, _>("kind")? != "channel" || r.try_get::<&str, _>("hub")? != self.server || self.own()?.contains(&r.try_get("created_by")?) {
             return Err(StoreError::Forbidden("only channels of this server can be managed"));
         }
         if m.newcomers == Some(true) && (r.try_get::<&str, _>("visibility")? != "public" || r.try_get::<&str, _>("level")? != "open") {
@@ -153,8 +156,8 @@ impl Store {
     /// undone.
     pub async fn delete_channel(&self, id: ChannelId) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let r = sqlx::query("SELECT kind, hub FROM channels WHERE id = $1 FOR UPDATE").bind(id.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
-        if r.try_get::<&str, _>("kind")? != "channel" || r.try_get::<&str, _>("hub")? != self.server {
+        let r = sqlx::query("SELECT kind, hub, created_by FROM channels WHERE id = $1 FOR UPDATE").bind(id.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        if r.try_get::<&str, _>("kind")? != "channel" || r.try_get::<&str, _>("hub")? != self.server || self.own()?.contains(&r.try_get("created_by")?) {
             return Err(StoreError::Forbidden("only channels of this server can be managed"));
         }
         erase_channel(&mut tx, id).await?;

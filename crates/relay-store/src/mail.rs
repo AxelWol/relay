@@ -71,6 +71,10 @@ impl Store {
              AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = $2 AND expires_at > now())").bind(s.user.id).bind(&s.token_hash).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         Ok((self.user_row(&r)?, DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? }, r.try_get("preferences_version")?))
     }
+    /// The language for everything the server writes to somebody.
+    pub async fn language(&self, user: Uuid) -> Result<String> {
+        Ok(sqlx::query_scalar("SELECT language FROM users WHERE id = $1").bind(user).fetch_one(&self.pool).await?)
+    }
     pub async fn set_language(&self, user: Uuid, language: &str) -> Result<()> {
         if language.is_empty() || language.len() > 10 || !language.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return Err(StoreError::invalid("unknown language"));

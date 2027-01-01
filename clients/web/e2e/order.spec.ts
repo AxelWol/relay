@@ -253,6 +253,16 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await both(2);
   await place.getByLabel('Favourite').click();
   await both(1);
+  // Two quick clicks on a slow connection: both count.
+  await other.page.route('**/v1/me/preferences', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+  await place.getByLabel('Favourite').click();
+  await expect(place.getByLabel('Favourite')).toBeChecked({ timeout: 500 });
+  await place.getByLabel('Favourite').click();
+  await expect(place.getByLabel('Favourite')).not.toBeChecked({ timeout: 500 });
+  await page.waitForTimeout(3000);
+  await both(1);
+  await expect(place.getByLabel('Favourite')).not.toBeChecked();
+  await other.page.unroute('**/v1/me/preferences');
   await a11y(other.page, 'details with my list');
 
   // News come first, and leave again once they are read on any device.

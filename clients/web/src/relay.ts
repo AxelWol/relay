@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { errorText, isLang, language, setLanguage } from './i18n';
 import { applyBrand, applyTheme, theme } from './theme';
-import type { Attachment, Backup, Change, Content, Device, EarlierKeys, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
+import type { Attachment, Backup, Card, CardEntry, Change, Content, Device, EarlierKeys, MyCard, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
 import type { RelayClient } from './wasm/relay.js';
 import type { Failure, Reply, Request } from './worker';
 // oxlint-disable-next-line import/default
@@ -11,7 +11,7 @@ import workerUrl from './worker?worker&url';
 interface Calls {
   resume(): boolean;
   login(base: string, username: string, kind: SecretKind, value: string | Uint8Array, totp: string | undefined, device: string): boolean;
-  register(base: string, username: string, name: string, password: string, invite: string | undefined, device: string, org: boolean): string;
+  register(base: string, username: string, name: string, password: string, invite: string | undefined, device: string, org: boolean, language: string): string;
   server_info(base: string): ServerInfo;
   sign_in_methods(base: string, username: string): Method[];
   reset_account(base: string, username: string, code: string, totp: string | undefined, password: string, device: string, org: boolean): string;
@@ -24,6 +24,15 @@ interface Calls {
   timeline(channel: string): Timeline;
   send(channel: string, c: Content): string;
   create_channel(c: NewChannel): string;
+  welcome(language: string, again: boolean): string;
+  my_card(): MyCard | undefined;
+  save_card(card: Card, published: boolean): MyCard;
+  delete_card(): void;
+  card_of(user: string): CardEntry | undefined;
+  /** The card as a file for address books. */
+  vcard(card: CardEntry): { name: string; text: string };
+  /** The channel with all cards. Whoever opens it joins it. */
+  community(): string;
   update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null; newcomers: boolean; federated: boolean }>): void;
   upload(channel: string, name: string, mime: string, alt: string | undefined, data: Uint8Array): Attachment;
   download(channel: string, a: Attachment): Uint8Array;
@@ -188,6 +197,8 @@ export async function open(channel: string | undefined) {
   set({ current: channel, timeline: undefined });
   if (channel) await refresh();
 }
+/** Opens the conversation with the welcome bot. `again`: it repeats its first message. */
+export const askBot = async (again = false) => open(await core.welcome(language(), again));
 /** Runs an action and then shows its result. */
 export async function act<T>(p: Promise<T>): Promise<T> {
   const r = await p;

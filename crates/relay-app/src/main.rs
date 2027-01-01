@@ -6,6 +6,7 @@
 mod admin;
 mod arrange;
 mod auth;
+mod cards;
 mod conversation;
 mod details;
 mod dom;

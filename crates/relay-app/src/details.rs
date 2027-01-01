@@ -1,6 +1,6 @@
 //! What a conversation is, who is in it, how long it is kept.
 
-use crate::{arrange::Place, dom, face::Face, lists::*, people::*, settings::often, store::*, texts::{t, tv}, ui::*};
+use crate::{arrange::Place, cards::FaceButton, dom, face::Face, lists::*, people::*, settings::often, store::*, texts::{t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::view::ChannelView;
 use relay_proto::*;
@@ -11,7 +11,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
     let task = use_task();
     let ch = c.id;
     let level = word(c.info.level);
-    let channel = c.info.kind == ChannelKind::Channel;
+    let channel = !c.is_chat();
     let own = me();
     let q = use_signal(String::new);
     let mut many = use_signal(|| 50_usize);
@@ -55,7 +55,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
             ul { class: "plain-list",
                 for m in people {
                     li { key: "{m.user}", class: "row",
-                        Face { user: m.user.to_string(), name: m.display_name.clone(), avatar: m.avatar.clone() }
+                        FaceButton { onclick: { let m = m.clone(); move |()| onperson.call(Someone { user: m.user.clone(), name: m.display_name.clone() }) }, Face { user: m.user.to_string(), name: m.display_name.clone(), avatar: m.avatar.clone() } }
                         button { class: "link grow", onclick: { let m = m.clone(); move |_| onperson.call(Someone { user: m.user.clone(), name: m.display_name.clone() }) },
                             "{m.display_name}" if own.as_ref() == Some(&m.user) { " (" {t("common.you")} ")" } br {} span { class: "quiet small", {short(&m.user)} }
                         }

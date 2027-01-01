@@ -228,12 +228,15 @@ fn SignUp(server: ServerInfo, base: String, given: String, keep: Signal<bool>) -
         task.run(async move {
             let r = Client::register(&base, platform::storage().await?, Register {
                 username: val(name), display_name: Some(val(display).trim().to_owned()).filter(|d| !d.is_empty()).unwrap_or_else(|| val(name)),
-                password: val(password), invite: Some(val(invite).trim().to_owned()).filter(|i| !i.is_empty()),
+                password: val(password), invite: Some(val(invite).trim().to_owned()).filter(|i| !i.is_empty()), language: Some(LANG.peek().code().into()),
                 device_name: platform::device_name(), allow_org_recovery: val(org), cookie: platform::WEB,
             }).await?;
             *CODE.write() = Some(r.recovery_code);
             if !platform::WEB { remember(&base, &val(name), val(keep), None).await; }
             signed_in(r.client).await;
+            // What a new person sees first.
+            let bot = SNAPSHOT.peek().as_ref().and_then(|s| s.channels.iter().find(|c| c.bot)).map(|c| c.id);
+            if bot.is_some() { open(bot).await; }
             Ok(())
         });
     };

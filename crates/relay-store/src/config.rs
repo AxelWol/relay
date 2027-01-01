@@ -92,6 +92,9 @@ impl Effective for relay_proto::ServerSettings {
             session_days: Some(self.session_days.unwrap_or(crate::SESSION_DAYS as u32)),
             imprint_url: self.imprint_url.clone().or_else(|| c.imprint_url.clone()),
             privacy_url: self.privacy_url.clone().or_else(|| c.privacy_url.clone()),
+            welcome_bot: Some(self.welcome_bot.unwrap_or(false)),
+            welcome_message: self.welcome_message.clone(),
+            cards: Some(self.cards.unwrap_or(true)),
             email_notices: Some(mail && self.email_notices.unwrap_or(true)),
             email_reset: Some(mail && self.email_reset.unwrap_or(true)),
         }

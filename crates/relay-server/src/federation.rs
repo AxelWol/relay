@@ -154,7 +154,8 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
         What::Send(ev) => {
             let e = app.store.send(channel, &ev, a).await?;
             if let SendEvent::Message { content, .. } = &ev {
-                app.plugins.notify(app, channel, &a.addr, content);
+                // In the conversation with the welcome bot only the bot answers.
+                if app.store.is_welcome_channel(channel).await? { crate::welcome::answer(app, channel, &a.addr, content) } else { app.plugins.notify(app, channel, &a.addr, content) }
             }
             value(serde_json::to_value(e))
         }

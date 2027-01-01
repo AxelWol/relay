@@ -91,6 +91,8 @@ A client that leaves encryption out must say so where people see it. It can list
   "teams_by_admins": false,
   "channels_by_admins": false,
   "retention_days": null,
+  "welcome_bot": false,
+  "cards": true,
   "colors": null,
   "logo": null
 }
@@ -106,6 +108,8 @@ A client that leaves encryption out must say so where people see it. It can list
 | `email_notices`, `email_reset` | Notices about new messages, and a new password, by e-mail |
 | `teams_by_admins`, `channels_by_admins` | Only administrators create teams or channels. Direct conversations are always possible |
 | `retention_days` | Storage period that new channels start with |
+| `welcome_bot` | A bot of the server greets new people and answers questions, see [The welcome bot](#the-welcome-bot) |
+| `cards` | People can publish [cards](#cards-and-community) about themselves |
 | `colors` | `{"light", "dark"}`: colour of the organisation for light and dark surfaces, for example `#0b5c6b` |
 | `logo` | Fingerprint of a picture at `GET /v1/logo/{logo}`, without sign-in |
 
@@ -220,6 +224,7 @@ Everything secret is made on the device. The server never receives a password, a
   "identity_key": "…",
   "sealed_identity": "…",
   "org_recovery": null,
+  "language": "en",
   "device": {
     "id": "01941f29-7c00-7000-8000-000000000001",
     "name": "My client (Linux)",
@@ -234,6 +239,7 @@ Everything secret is made on the device. The server never receives a password, a
 ```
 
 * `credentials`: 2 to 5, one of them a `recovery_code`. `salt` and `auth_key` have 32 bytes each, new for every method. `label` is empty, except for passkeys.
+* `language`: that of your interface, such as `de`. The server uses it for e-mails and the welcome bot. May be missing.
 * `invite`: what stands after `#invite=` in an invitation link, or the code that somebody passed on.
 
 The answer is a **session**. The same one comes back from signing in and from a new password:
@@ -301,7 +307,7 @@ After removing a device, take it out of all encrypted channels too: [remove it f
 | `deactivated` | Blocked by an administrator |
 | `avatar` | Missing, or `drawn:SEED`, or `image:FINGERPRINT`, see [Pictures](#pictures) |
 
-`PATCH /v1/me` with `{"display_name": "Anna B."}` changes the name.
+`PATCH /v1/me` with `{"display_name": "Anna B."}` changes the name, and with `{"language": "de"}` the language of e-mails and of the welcome bot. Send the language when somebody chooses another one: the server cannot read the settings in which it is stored for the other devices.
 
 Some requests need the person's secret again. `confirm` always looks like this, computed as for signing in (call `/v1/prelogin` for the salt):
 
@@ -697,9 +703,69 @@ SVG and HTML are missing on purpose: they can contain scripts.
 
 `GET /v1/search?q=pond&channel={id}` → `[{"event", "channel_name"}]`, the 100 newest hits. Only open channels, because the server cannot read the others. Search in those on the device. `"exact words"`, `or` and `-without` work.
 
-`GET /v1/commands` → `[{"name", "help", "plugin"}]`: commands of plugins. People use them by writing a message that begins with `/name` in an open channel. Suggest them while somebody types. `/help` belongs to the client.
+`GET /v1/commands?channel={id}` → `[{"name", "help", "plugin"}]`: the commands that work in this channel. In the conversation with the welcome bot these are its own, otherwise those of the plugins, also without `channel`. People use them by writing a message that begins with `/name` in an open channel. Suggest them while somebody types. `/help` belongs to the client.
 
 `POST /v1/reports` with `{"channel", "event", "reason", "excerpt"}` tells the administrators about a message. `excerpt` is the decrypted text. Send it only if the person agrees, and show what will be sent.
+
+### The welcome bot
+
+Only if `welcome_bot` is `true` in the [answer about the server](#connection). When somebody signs up, the server creates a private open channel for them. Its only other member is `@welcome-bot:SERVER`, which has no account, and the bot writes its first messages at once. Open this channel after the sign-up. It is the one whose `created_by` is this address, on your own server.
+
+`POST /v1/welcome` → `{"channel"}` gives the channel, and creates it if there is none yet.
+
+| Field | |
+|---|---|
+| `language` | May be missing. Language of the bot from now on, like in `PATCH /v1/me` |
+| `again` | `true`: the bot repeats its first messages |
+
+The answer is `404` if the server has no welcome bot, and `403` for accounts of bots. People write in the channel as in any other, and every text is a question or a command. Plugins do not see it. Nobody can be added to it, and it is erased when the person leaves it or erases the account. Treat it like a conversation with a person: under the same heading, with *Delete* in place of *Leave*. The bot has no keys and no safety number.
+
+Its own commands are `/start`, `/guide`, `/ask`, `/card`, `/cards` and `/welcome`. The two about cards are missing if `cards` is `false`.
+
+### Cards and Community
+
+Only if `cards` is `true` in the [answer about the server](#connection); otherwise all of this answers `404`. People can write a card about themselves and publish it. Cards are readable for the server, so say that before somebody publishes.
+
+| Request | |
+|---|---|
+| `GET /v1/me/card` | `{"card", "published", "updated_at"}`, or `null` |
+| `PUT /v1/me/card` | `{"card": …, "published": true}` → the same answer. `published: false` stores a draft, and takes a published card back. Bots get `403` |
+| `DELETE /v1/me/card` | Deletes it for good |
+| `GET /v1/cards?q=&offset=0&limit=50` | Published cards by name: `{"items": [CardEntry], "total"}`. Filters: `organization`, `place` (a city or country), `skill` (or an interest), `language`, `open_to`. All of them, and all words of `q`, have to fit |
+| `GET /v1/cards/filters` | What can be filtered by, the most frequent first: `organizations`, `places`, `skills`, `languages`, `open_to`, each a list of `{"value", "count"}` |
+| `GET /v1/cards/{user}` | The published card of a person, or `null`. Show it with what else you show about them |
+| `DELETE /v1/cards/{user}` | A server administrator takes the card out. It becomes a draft again |
+| `POST /v1/community` | `{"channel"}`: joins the channel with the cards, and creates it if needed |
+
+Guests, newcomers and bots get `403` from the lists and `null` instead of a card of others. Guests and newcomers can still publish their own.
+
+A `CardEntry` has `user`, `display_name`, `avatar`, `card` and `updated_at`. The card:
+
+```json
+{
+  "headline": "Ask me about bridges", "pronouns": "she/her", "about": "I build bridges.\nAnd I like tea.",
+  "position": "Engineer", "unit": "Civil engineering", "organization": "City of Bonn", "city": "Bonn", "country": "Germany",
+  "skills": ["Statics", "CAD"], "interests": ["Chess"], "languages": ["de", "en", "sgn"], "open_to": ["questions", "mentoring"],
+  "contacts": [{"kind": "email", "value": "anna@example.org", "private": false}]
+}
+```
+
+| Field | |
+|---|---|
+| `headline`, `organization`, `unit`, `position` | Up to 120 characters |
+| `pronouns` | Up to 40 |
+| `city`, `country` | Up to 80 |
+| `about` | Up to 1000, the only text with several lines |
+| `skills`, `interests` | Up to 20 each, with up to 60 characters |
+| `languages` | Codes of ISO 639, `sgn` for sign language: `ar bg bs cs da de el en es et fa fi fr ga he hi hr hu is it ja ko lt lv mk mt nb nl pl pt ro ru sgn sk sl sq sr sv tr uk ur zh` |
+| `open_to` | `questions`, `projects`, `mentoring`, `exchange` |
+| `contacts` | Up to 10. `kind`: `email`, `phone`, `web`. `private`: not for work; others see it all the same. Web addresses begin with `https://` or `http://` |
+
+Everything is optional, and empty fields are missing in answers. The server removes what is empty, double or invisible, so show what it returns. It refuses wrong entries with `bad_request`, and an empty card cannot be published.
+
+*Community* is a public open channel whose `created_by` is `@relay.integration:SERVER`. Nobody can write in it. Each published card is a message there in the name of its owner, which is edited or deleted with the card. Use these messages to notice changes, and show the cards from `/v1/cards` instead. Who wants to see them opens the channel with `POST /v1/community`.
+
+The fields are those of a vCard 4.0 (RFC 6350, with RFC 6715 for `skills` and `interests` and RFC 9554 for `pronouns`), so that you can offer a file for address books.
 
 ### Webhooks
 
@@ -1132,6 +1198,9 @@ The settings:
 | `session_days` | 1 to 365 |
 | `imprint_url`, `privacy_url` | Web addresses |
 | `email_notices`, `email_reset` | `true`, `false` |
+| `welcome_bot` | `true`, `false`: greet new people. `409` if an account already has the name `welcome-bot` |
+| `welcome_message` | 1 to 4000 characters, with `{name}` and `{server}`. `null`: a short greeting in the language of the person |
+| `cards` | `true`, `false`: people can publish [cards](#cards-and-community). `null`: `true` |
 
 ## Connected servers
 
@@ -1227,6 +1296,9 @@ Everything except the lines marked with ○ needs a session.
 | `PUT` | `/v1/me/notify` |  | When to send e-mails |
 | `PUT` | `/v1/me/avatar` |  | [Picture](#pictures) |
 | `GET` | `/v1/avatars/{user}/{hash}` |  | Picture of a person |
+| `GET` | `/v1/me/card` |  | [My card](#cards-and-community) |
+| `PUT` | `/v1/me/card` |  | Write, publish or take back my card |
+| `DELETE` | `/v1/me/card` |  | Delete my card |
 | `GET` | `/v1/me/preferences` |  | [Settings that follow the person](#settings-that-follow-the-person) |
 | `PUT` | `/v1/me/preferences` |  | Store them |
 | `POST` | `/v1/me/password-code` |  | A code for a new password to the own address |
@@ -1246,6 +1318,11 @@ Everything except the lines marked with ○ needs a session.
 |---|---|---|---|
 | `GET` | `/v1/sync` |  | [What is new](#following-the-news) |
 | `GET` | `/v1/users` |  | [Find people](#people-teams-and-groups) |
+| `GET` | `/v1/cards` |  | [Search the cards](#cards-and-community) of people |
+| `GET` | `/v1/cards/filters` |  | What the cards can be filtered by |
+| `GET` | `/v1/cards/{user}` |  | The card of a person |
+| `DELETE` | `/v1/cards/{user}` |  | Take a card out, only for server administrators |
+| `POST` | `/v1/community` |  | Open the channel with the cards |
 | `GET` | `/v1/groups` |  | [Groups](#groups) |
 | `GET` | `/v1/teams` |  | [Teams](#teams) |
 | `POST` | `/v1/teams` |  | Create a team |
@@ -1288,7 +1365,8 @@ Everything except the lines marked with ○ needs a session.
 | `POST` | `/v1/channels/{id}/files` |  | [Upload a file](#files) |
 | `GET` | `/v1/files/{id}` |  | Download a file |
 | `GET` | `/v1/search` |  | [Search](#search-commands-webhooks-reports) in open channels |
-| `GET` | `/v1/commands` |  | Commands that plugins offer |
+| `GET` | `/v1/commands` |  | Commands that work in a channel |
+| `POST` | `/v1/welcome` |  | [Open the conversation with the welcome bot](#the-welcome-bot) |
 | `POST` | `/v1/reports` |  | Report a message |
 
 **Encryption**

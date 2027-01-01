@@ -45,6 +45,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Keep order | The latest unread at the top; favourites; categories of one's own; groups that fold; the number of unread messages at each conversation and each folded group; an archive that can be searched; a menu with all of it at each conversation |
 | Follow an answer | Threads beside the conversation |
 | Recognise people | A photo, a drawn face or the initials |
+| Find out who can help | A card that people write about themselves, with work, skills and contacts; the channel *Community* with search and filters; a vCard for the address book |
 | Bring somebody in | One button above each conversation, with or without what was written before |
 | Keep a copy | A conversation as a file that opens without Relay |
 | Write to people elsewhere | Same dialog, address `@kim:chat.example.org` |
@@ -72,6 +73,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Set up and keep running | Three containers, one script, automatic certificates, `relay-admin doctor` |
 | Control over federation | Each server is connected by hand, with a fingerprint; can be cut off at once |
 | Thousands of accounts | Groups, changes for many at once, lists that load page by page |
+| Welcome new people | A bot shows a message of the administrators at the first sign-in and answers questions from the user manual in their language, by fixed rules and without AI |
 | Accounts | Invitations, sign-up with few rights, roles, blocking, ending sessions |
 | Look like the organisation | Name, logo and one main colour on all pages, in the apps and as the sender of e-mails. Relay makes the colour lighter or darker until text is readable (WCAG 4.5:1). The signs of the levels keep their colours, because they say who can read along |
 | Work without a command line | The same in the app under *Administration* |

@@ -1,6 +1,6 @@
 # Using Relay
 
-[Deutsch](de/benutzerhandbuch.md)
+[Dansk](da/user-guide.md) · [Deutsch](de/benutzerhandbuch.md) · [Español](es/user-guide.md) · [Français](fr/user-guide.md) · [Italiano](it/user-guide.md) · [Nederlands](nl/user-guide.md) · [Polski](pl/user-guide.md) · [Português](pt/user-guide.md)
 
 Relay is for writing to colleagues and partners. You need the address of your server, and usually an invitation from your administrator.
 
@@ -9,7 +9,7 @@ Relay is for writing to colleagues and partners. You need the address of your se
 1. Open the invitation link. Some servers let you create an account without one.
 2. Enter your name, a user name and a password with at least 12 characters. Four random words are strong and easy to remember.
 3. **Write down the recovery code.** If you forget your password, this code opens your messages again. Keep it like a spare key, on paper and not as a photo.
-4. Choose *Start chatting*.
+4. Choose *Start chatting*. On some servers, the [welcome bot](#the-welcome-bot) greets you.
 
 **Without an invitation** you may start as a *new member*. You then find only the channels that are open to new people, until an administrator gives you more.
 
@@ -56,7 +56,7 @@ The buttons below the message field do all of this for you. Or type the signs yo
 | Heading, subheading | large H, small H | `# text`, `## text` |
 | Bulleted list | • | `- text`. Shift+Enter begins the next entry, twice ends the list |
 | Numbered list | 1. | `1. text` |
-| Code | | `` `text` ``, or three such signs around several lines |
+| Code | | `` ` `` before and after the text, or three such signs around several lines |
 | Emoji | the face | `:` and the beginning of a word, such as `:heart` |
 | Mention somebody | @ | `@` and the beginning of a name |
 | Help | ? | `/help` |
@@ -65,7 +65,7 @@ On a Mac, use ⌘ instead of Ctrl. The Tab key takes the first suggestion.
 
 * **A mention** such as `@anna` works for members of the conversation. Anna sees the message marked, and an @ beside the number of new messages.
 * **React** to a message with •••. The **+** there offers all emojis.
-* **Commands** begin with `/` at the start of a message. `/help` works everywhere and is not sent. Others come from plugins, for example `/poll`. They work only in postcards, because the server cannot read letters. `/help` shows which ones your server has.
+* **Commands** begin with `/` at the start of a message. `/help` works everywhere and is not sent. Others come from plugins, for example `/poll`, or from the [welcome bot](#the-welcome-bot). They work only in postcards, because the server cannot read letters. `/help` shows which ones your server has.
 * **Bots** are members with the sign *Bot*. Write to them as to a person: mention them, or start a conversation.
 
 If a message could not be sent, it says *Not sent* with a button to try again. Keep Relay open until everything is sent.
@@ -113,6 +113,26 @@ Only you see how your list is arranged, and it is the same on all your devices.
 ## Your picture
 
 Without a picture, Relay shows your initials. In *Settings → Profile* you can use a photo, or choose one of the drawn faces. Everybody you talk to sees it. It is not end-to-end encrypted.
+
+## Your card
+
+With a card you introduce yourself: what you do, where you work and how to reach you. It is your decision whether you have one and what it says.
+
+* **Write it** in *Settings → My card*. Everything is optional: a headline, pronouns, position, department, organisation, city and country, languages, skills, interests, what you are open to, a few lines about you, and e-mail addresses, phone numbers and websites. *Private* beside a contact says that it is not for work. Others still see it.
+* **Publish it:** *Publish* shows the card in the channel *Community*. *Save as a draft* keeps it for you alone.
+* **Change it** in the same place, at any time. A published card changes for everybody at once.
+* **Take back:** the card leaves *Community* and becomes a draft again.
+* **Delete card** erases it for good.
+
+The [welcome bot](#the-welcome-bot) does all of this, too. Write `/card` to it.
+
+### Community
+
+The channel *Community* collects the published cards. Search them, or filter by organisation, place, skill or interest, language and what people are open to. Choose a name to see the whole card.
+
+You also see somebody's card when you click their picture or name at a message or in the list of members. *Save as vCard* puts it into your address book, with every program that can read vCards.
+
+All members of your server can see the cards. Guests, new members and other servers cannot, but guests and new members may publish a card of their own. Cards are postcards: the operator of the server can read them. An administrator can take a card out of *Community*; you then keep it as a draft.
 
 ## Channels and teams
 
@@ -175,11 +195,12 @@ Relay works with keyboard and screen readers, in light and dark colours and with
 
 ## Settings
 
-*Settings* at the bottom of the list has six areas. On computers their names are at the left; on phones they are behind the button ☰ at the top.
+*Settings* at the bottom of the list has seven areas. On computers their names are at the left; on phones they are behind the button ☰ at the top.
 
 | Area | What you do there |
 |---|---|
 | Profile | Your picture and name, your address for people on other servers, sign out |
+| My card | Introduce yourself to the others |
 | Display | Language and colours |
 | Notifications | On your devices and by e-mail, your e-mail address |
 | Sign-in and security | Password, second factor, passkey, recovery code, key file |
@@ -198,6 +219,21 @@ Relay works with keyboard and screen readers, in light and dark colours and with
 | *Relay is open in another tab* | Only one tab can use the keys. Choose *Use here* |
 | Phone with the second factor lost | Your administrator can remove it |
 | No news when Relay is closed | Switch on notifications by e-mail |
+
+### The welcome bot
+
+If your server has one, a conversation with the *Welcome bot* is open when you come in for the first time. It shows a message from your administrator and answers questions from this manual. It is a program without artificial intelligence: it looks for your words in the manual and shows the part that fits. Write a few words, such as `forgot password`, or use a command:
+
+| Command | What you get |
+|---|---|
+| `/start` | The first steps |
+| `/guide` | All topics. `/guide 3` shows the third, `/guide search` the one with this name |
+| `/ask` and a question | An answer. Without `/ask` it works as well |
+| `/card` | Your card. Below it, in the same message, you can write lines to change, such as `City: Berlin`. `/card publish`, `/card hide` and `/card delete` do what they say, `/card help` explains it |
+| `/cards` and words | People whose cards fit, such as `/cards chess` |
+| `/welcome` | The welcome message again |
+
+The conversation is a *Postcard*, so the operator of the server can read it. Nobody else is in it. *Delete forever* in its details erases it. *Ask the welcome bot* in your list or in the help (`/help`) opens it again.
 
 ## Your data
 

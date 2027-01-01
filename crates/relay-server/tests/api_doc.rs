@@ -67,7 +67,7 @@ fn every_field_and_value_is_documented() {
         let edge = |c: Option<char>| !c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
         edge(DOC[..i].chars().next_back()) && edge(DOC[i + w.len()..].chars().next())
     });
-    let mut missing: Vec<String> = [include_str!("../../relay-proto/src/api.rs"), include_str!("../../relay-proto/src/model.rs"), include_str!("../../relay-proto/src/content.rs")]
+    let mut missing: Vec<String> = [include_str!("../../relay-proto/src/api.rs"), include_str!("../../relay-proto/src/model.rs"), include_str!("../../relay-proto/src/content.rs"), include_str!("../../relay-proto/src/card.rs")]
         .into_iter().flat_map(names).filter(|n| !has(n)).collect();
     // `snake = "text"` in text_enum!, and the codes of errors and actions.
     for l in include_str!("../../relay-proto/src/model.rs").lines().filter(|l| !l.contains("#[") && !l.contains("macro") && l.contains(" = \"")) {

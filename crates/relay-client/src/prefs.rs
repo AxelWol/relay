@@ -206,7 +206,10 @@ impl Client {
             match self.http.call::<_, ()>(Method::PUT, "/v1/me/preferences", &SealedPreferences { version: base + 1, sealed: Some(sealed) }).await {
                 Ok(()) => {
                     st.prefs.version = Some(base + 1);
+                    let language = st.prefs.waiting.iter().rev().find_map(|c| if let Change::Language { language } = c { Some(language.clone()) } else { None });
                     st.prefs.waiting.clear();
+                    // The server cannot open the settings, but writes e-mails and answers of its bot.
+                    if let Some(l) = language { let _ = self.http.call::<_, ()>(Method::PATCH, "/v1/me", &serde_json::json!({ "language": l })).await; }
                     return Ok(());
                 }
                 // Another device was faster: add our steps to its version.

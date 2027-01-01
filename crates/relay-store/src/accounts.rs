@@ -93,6 +93,9 @@ impl Store {
         if r.device.certificate.user != addr || r.device.certificate.device != r.device.id || r.device.certificate.identity_key != r.identity_key {
             return Err(StoreError::invalid("the device certificate does not match the account"));
         }
+        if [WELCOME_BOT, SYSTEM].contains(&addr.name()) {
+            return Err(StoreError::Conflict("this username is taken".into()));
+        }
         let mut tx = self.pool.begin().await?;
         let (role, team, group) = match &r.invite {
             Some(token) => {

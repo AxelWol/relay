@@ -2,12 +2,12 @@
 import { useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, prefer, useRelay } from './relay';
-import type { ChannelView } from './types';
+import { type ChannelView, isChat } from './types';
 import { Check, Dialog, Field, Form, Group, Icon, IconButton, LevelIcon, Line, Problem, saveText, Select, type Task, useAsk, useTask } from './ui';
 
 /** What this person may do to bring a conversation out of the archive, or to get rid of it. */
 const closed = (c: ChannelView) => c.info.archived;
-export const mayDelete = (c: ChannelView) => c.info.kind === 'direct' || c.can.settings;
+export const mayDelete = (c: ChannelView) => isChat(c) || c.can.settings;
 
 export function useArchive(c: ChannelView, given?: Task) {
   const ask = useAsk();
@@ -25,8 +25,8 @@ export function useArchive(c: ChannelView, given?: Task) {
       if (closed(c) && c.can.settings) await act(core.update_channel(c.id, { archived: false }));
     }),
     remove: async () => {
-      const direct = c.info.kind === 'direct';
-      if (!await ask(t(direct ? 'archive.delete_chat' : 'archive.delete_channel', { name: c.title }), t('archive.delete'))) return;
+      const direct = isChat(c);
+      if (!await ask(t(c.bot ? 'archive.delete_bot' : direct ? 'archive.delete_chat' : 'archive.delete_channel', { name: c.title }), t('archive.delete'))) return;
       await run(async () => {
         // Closed first, so that nobody writes into something that is about to go.
         if (!direct && !closed(c)) await core.update_channel(c.id, { archived: true });
@@ -42,6 +42,8 @@ export function Place({ c }: { c: ChannelView }) {
   const [fresh, setFresh] = useState(false);
   const [name, setName] = useState('');
   const [backup, setBackup] = useState(false);
+  // What was just clicked, until it is stored: a second click in between must count, too.
+  const [star, setStar] = useState<boolean>();
   const task = useTask();
   const archive = useArchive(c);
   if (!snapshot) return null;
@@ -50,7 +52,8 @@ export function Place({ c }: { c: ChannelView }) {
   const sort = (category: string | null) => prefer({ kind: 'sort', channel: c.id, category });
   return (
     <Group top title={t('place.title')} text={t('place.text')}>
-      <Check label={t('place.favourite')} checked={favourites.includes(c.id)} onChange={(on) => void task.run(() => prefer({ kind: 'favourite', channel: c.id, on }))} />
+      <Check label={t('place.favourite')} checked={star ?? favourites.includes(c.id)}
+        onChange={(on) => { setStar(on); void task.run(() => prefer({ kind: 'favourite', channel: c.id, on })).then(() => setStar((s) => (s === on ? undefined : s))); }} />
       <Select label={t('place.category')} value={fresh ? 'new' : now} options={[['', t('place.none')], ...categories.map((x): [string, string] => [x.id, x.name]), ['new', `${t('place.new')} …`]]}
         onChange={(v) => { setFresh(v === 'new'); if (v !== 'new') void task.run(() => sort(v || null)); }} />
       {fresh && (
@@ -68,7 +71,7 @@ export function Place({ c }: { c: ChannelView }) {
       {!c.archived && <Line text={t('archive.put_text')} action={<button onClick={() => void archive.put()}>{t('archive.put')}</button>} />}
       {c.archived && (archive.mine || c.can.settings) && <Line text={t(c.info.archived ? 'archive.closed' : 'archive.mine')} action={<button onClick={() => void archive.restore()}>{t('archive.back')}</button>} />}
       <Line text={t('backup.text')} action={<button onClick={() => setBackup(true)}>{t('backup.title')} …</button>} />
-      {mayDelete(c) && (c.archived || c.info.kind === 'direct') && <div><button className="with-icon final" onClick={() => void archive.remove()}><Icon name="bin" />{t('archive.delete')}</button></div>}
+      {mayDelete(c) && (c.archived || isChat(c)) && <div><button className="with-icon final" onClick={() => void archive.remove()}><Icon name="bin" />{t('archive.delete')}</button></div>}
       <Problem text={archive.task.error} />
       {backup && <BackupDialog c={c} onClose={() => setBackup(false)} />}
     </Group>

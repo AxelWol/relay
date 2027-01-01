@@ -21,14 +21,19 @@ test('phone: no language is wider than the screen', async ({ browser }) => {
     // The list behind it: closed and opened again in this language.
     await page.getByRole('button', { name: texts['common.close'] ?? '', exact: true }).click();
     expect(await wide(), `list in ${l}`).toBeLessThanOrEqual(0);
+    await page.locator('.entry, .more .link').filter({ hasText: 'Community' }).first().click();
+    await expect(page.getByLabel(texts['card.search'] ?? '')).toBeVisible();
+    expect(await wide(), `cards in ${l}`).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: texts['common.back'] ?? '', exact: true }).click();
     await page.getByRole('button', { name: texts['side.new_channel'] ?? '', exact: true }).click();
     expect(await wide(), `new channel in ${l}`).toBeLessThanOrEqual(0);
     await page.getByRole('button', { name: texts['common.close'] ?? '', exact: true }).click();
     await page.getByRole('button', { name: texts['side.settings'] ?? '', exact: true }).click();
     const d = page.getByRole('dialog');
-    for (const name of ['profile', 'notices', 'security', 'devices', 'data', 'look']) {
+    for (const name of ['profile', 'card', 'notices', 'security', 'devices', 'data', 'look']) {
       await d.getByRole('button', { name: texts['admin.areas'] ?? '', exact: true }).click();
       await d.getByRole('navigation').getByRole('button', { name: texts[`set.${name}`] ?? '', exact: true }).click();
+      if (name === 'card') await d.getByRole('button', { name: texts['card.add_contact'] ?? '' }).click();
       expect(await wide(), `${name} in ${l}`).toBeLessThanOrEqual(0);
     }
   }

@@ -1,6 +1,6 @@
 //! Finding people, starting conversations, comparing safety numbers.
 
-use crate::{face::Face, platform, store::*, texts::{t, tn, tv}, ui::*};
+use crate::{cards::CardOf, face::Face, platform, store::*, texts::{t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{Result, view::{ChannelView, MessageState, PersonView}};
 use relay_proto::*;
@@ -146,12 +146,14 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
     let mut changed = use_signal(|| false);
     let task = use_task();
     let user = use_signal(|| who.user.clone());
-    use_hook(move || task.run(async move {
+    // The bot has no account and no keys.
+    let bot = who.user.name() == WELCOME_BOT && SNAPSHOT.peek().as_ref().is_some_and(|s| s.server.server == who.user.server());
+    use_hook(move || if !bot { task.run(async move {
         let v = client()?.person(&val(user)).await?;
         changed.set(TIMELINE.peek().as_ref().is_some_and(|t| t.messages.iter().any(|m| m.sender == *user.peek() && m.state == MessageState::IdentityChanged)));
         p.set(Some(v));
         Ok(())
-    }));
+    }) });
     #[derive(Clone, Copy)]
     enum Do { Accept, Verify(bool) }
     let change = move |what: Do| task.run(async move {
@@ -163,18 +165,21 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
         Ok(())
     });
     let name = who.name.clone();
-    let avatar = SNAPSHOT.read().iter().flat_map(|s| &s.channels).flat_map(|c| &c.info.members).find(|m| m.user == who.user).and_then(|m| m.avatar.clone());
+    let avatar = SNAPSHOT.read().iter().flat_map(|s| &s.channels).flat_map(|c| &c.info.members).find(|m| m.user == who.user).and_then(|m| m.avatar.clone())
+        .or_else(|| SNAPSHOT.read().as_ref().filter(|s| s.me.user == who.user).and_then(|s| s.me.avatar.clone()));
     rsx! {
         Dialog { title: name.clone(), onclose,
             div { class: "with-face",
                 Face { user: who.user.to_string(), name: name.clone(), avatar, size: "large" }
                 div { class: "grow",
                     p { class: "quiet mono", "{who.user}" }
-                    if me().as_ref() != Some(&who.user) {
+                    if bot { p { {tv("person.bot", &[("name", &name)])} } }
+                    if !bot && me().as_ref() != Some(&who.user) {
                         div { class: "buttons", button { class: "primary", onclick: move |_| task.run(async move { write_to(vec![val(user)], onclose).await }), {t("person.write")} } }
                     }
                 }
             }
+            if !bot { CardOf { user: who.user.clone(), name: name.clone() } }
             Problem { text: (task.error)() }
             if changed() {
                 div { class: "warning",

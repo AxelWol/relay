@@ -64,7 +64,7 @@ pub fn registration(server: &str, name: &str, invite: Option<String>) -> Registe
     let cred = |kind, b: u8| CredentialSetup { kind, label: String::new(), salt: B64(vec![b; 32]), kdf: KdfParams::default(), auth_key: B64(vec![b; 32]), sealed_account_key: B64(vec![b; 96]) };
     let (identity_key, id) = (B64(name.as_bytes().to_vec()), DeviceId::new());
     RegisterRequest {
-        username: name.into(), display_name: name.into(), invite, identity_key: identity_key.clone(), sealed_identity: B64(vec![3]), org_recovery: None, cookie: false,
+        username: name.into(), display_name: name.into(), invite, language: None, identity_key: identity_key.clone(), sealed_identity: B64(vec![3]), org_recovery: None, cookie: false,
         credentials: vec![cred(CredentialKind::Password, 1), cred(CredentialKind::RecoveryCode, 2)],
         device: DeviceSetup { id, name: "Laptop".into(), certificate: DeviceCertificate { user, device: id, device_key: B64(vec![9; 32]), identity_key, signature: B64(vec![]) } },
     }

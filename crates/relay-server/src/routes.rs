@@ -1,4 +1,4 @@
-use crate::{Shared, admin::{self, List}, auth::{Auth, COOKIE, From_, Input}, blobs, error::{Answer, fail}, federation::{self, dispatch}, sync};
+use crate::{Shared, admin::{self, List}, auth::{Auth, COOKIE, From_, Input}, blobs, cards, error::{Answer, fail}, federation::{self, dispatch}, sync};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -33,6 +33,11 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/me/mail", get(mail_settings).post(new_address).delete(remove_address))
         .route("/v1/me/mail/confirm", post(confirm_address))
         .route("/v1/me/notify", put(set_notify))
+        .route("/v1/me/card", get(cards::mine).put(cards::save).delete(cards::remove))
+        .route("/v1/cards", get(cards::list))
+        .route("/v1/cards/filters", get(cards::filters))
+        .route("/v1/cards/{user}", get(cards::one).delete(cards::hide))
+        .route("/v1/community", post(cards::community))
         .route("/v1/me/avatar", put(set_avatar).layer(big(1)))
         .route("/v1/avatars/{user}/{hash}", get(blobs::avatar))
         .route("/v1/me/preferences", get(preferences).put(set_preferences).layer(big(1)))
@@ -77,7 +82,8 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/files/{id}", get(blobs::download))
         .route("/v1/sync", get(sync::sync))
         .route("/v1/search", get(search))
-        .route("/v1/commands", get(async |State(a): State<Shared>, _: Auth| Json(a.plugins.commands())))
+        .route("/v1/commands", get(commands))
+        .route("/v1/welcome", post(welcome_bot))
         .route("/v1/reports", post(report))
         .route("/hooks/{token}", post(webhook))
         .route("/fed/v1/push", post(federation::push).layer(big(64)))
@@ -128,8 +134,31 @@ async fn register(State(app): S, from: From_, Input(r): Input<RegisterRequest>) 
     from.limit(&app, "register", app.cfg.sign_ups_per_hour / 60.0, (app.cfg.sign_ups_per_hour / 6.0).max(1.0))?;
     let u = app.store.register(&r, app.registration()).await?;
     app.store.audit(&u.info.user.to_string(), "account.created", &u.id.to_string(), json!({ "role": u.info.role })).await?;
+    // The account exists now. Neither an odd language nor a silent bot is a reason to fail.
+    if let Some(l) = &r.language { let _ = app.store.set_language(u.id, l).await; }
+    if app.effective().welcome_bot == Some(true) && u.info.role != ServerRole::Bot && let Err(e) = crate::welcome::open(&app, &u, false).await { tracing::warn!(error = ?e, "no welcome"); }
     let token = app.store.create_session(u.id, Some(r.device.id), &r.device.name).await?;
     Ok(with_cookie(token, r.cookie, SessionResponse { user: u.info, token: None, sealed_account_key: r.credentials[0].sealed_account_key.clone(), sealed_identity: r.sealed_identity, identity_key: r.identity_key }))
+}
+#[derive(Deserialize)]
+struct Commands { channel: Option<ChannelId> }
+/// The commands that work in a channel.
+async fn commands(State(app): S, a: Auth, Query(q): Query<Commands>) -> Answer<Json<Vec<Value>>> {
+    Ok(Json(match q.channel {
+        Some(c) if app.store.access(c, &a.actor()).await?.is_welcome(&app.cfg.server) => crate::welcome::commands(&app.store.language(a.0.user.id).await?, app.effective().cards == Some(true)),
+        _ => app.plugins.commands(),
+    }))
+}
+#[derive(Deserialize)]
+struct Welcome {
+    language: Option<String>,
+    /// Repeat the welcome message in a conversation that exists.
+    #[serde(default)]
+    again: bool,
+}
+async fn welcome_bot(State(app): S, Auth(s): Auth, Input(w): Input<Welcome>) -> Answer<Json<Value>> {
+    if let Some(l) = &w.language { app.store.set_language(s.user.id, l).await?; }
+    Ok(Json(json!({ "channel": crate::welcome::open(&app, &s.user, w.again).await? })))
 }
 async fn prelogin(State(app): S, from: From_, Input(r): Input<PreloginRequest>) -> Answer<Json<PreloginResponse>> {
     from.limit(&app, "prelogin", 30.0, 60.0)?;
@@ -166,10 +195,12 @@ async fn me(State(app): S, Auth(s): Auth) -> Answer<Json<Value>> {
 }
 #[derive(Deserialize)]
 struct UpdateMe {
-    display_name: String,
+    display_name: Option<String>,
+    language: Option<String>,
 }
 async fn update_me(State(app): S, Auth(s): Auth, Input(u): Input<UpdateMe>) -> Done {
-    app.store.set_display_name(&s.user, &u.display_name).await?;
+    if let Some(l) = &u.language { app.store.set_language(s.user.id, l).await?; }
+    if let Some(n) = &u.display_name { app.store.set_display_name(&s.user, n).await?; }
     DONE
 }
 

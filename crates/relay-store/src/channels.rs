@@ -212,7 +212,7 @@ impl Store {
         let role = self.role_on_server(c, u).await?;
         may_be_member(ch, u, role).map_err(StoreError::Forbidden)
     }
-    async fn upsert_member(&self, c: &mut PgConnection, id: ChannelId, u: &UserAddr, role: Role) -> Result<()> {
+    pub(crate) async fn upsert_member(&self, c: &mut PgConnection, id: ChannelId, u: &UserAddr, role: Role) -> Result<()> {
         let (name, srole, avatar) = match self.local(u) {
             Some(n) => {
                 let r = sqlx::query("SELECT display_name, role, avatar FROM users WHERE username = $1").bind(n).fetch_one(&mut *c).await?;
@@ -380,7 +380,9 @@ impl Store {
                 if ch.kind == ChannelKind::Direct && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM channel_members WHERE channel_id = $1").bind(ch.id.0).fetch_one(&mut *c).await? >= policy::MAX_DIRECT_MEMBERS as i64 {
                     return Err(StoreError::invalid("a private conversation has at most 10 people; create a channel for more"));
                 }
+                let role = if ch.is_community(&self.server) { Role::Reader } else { role };
                 self.upsert_member(c, ch.id, &m.user, role).await?;
+                if ch.is_community(&self.server) { crate::cards::quiet(c, ch.id, &m.user).await?; }
                 if through.is_some_and(|t| t > role as i32) {
                     // A member lets the group in, so this access ends together with the group's.
                     sqlx::query("UPDATE channel_members SET own_role = NULL, role = rank_role($3) WHERE channel_id = $1 AND member = $2").bind(ch.id.0).bind(m.user.to_string()).bind(through).execute(&mut *c).await?;
@@ -440,6 +442,7 @@ impl Store {
         if ch.kind == ChannelKind::Direct && after.member_count == 0 {
             erase_channel(&mut tx, channel).await?;
         }
+        self.erase_left_welcome(&mut tx, channel).await?;
         let ch = after;
         tx.commit().await?;
         Ok(ch)
@@ -626,7 +629,9 @@ pub(crate) async fn apply_edit(c: &mut PgConnection, channel: ChannelId, target:
 
 /// Removes content and files; keeps the position so that numbering has no gaps.
 pub(crate) async fn erase_event(c: &mut PgConnection, channel: ChannelId, id: EventId) -> Result<()> {
-    sqlx::query("UPDATE events SET kind = 'deleted', payload = jsonb_build_object('target', id), search = NULL, device_id = NULL WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(id.0).execute(&mut *c).await?;
+    // An edit contains the text as well.
+    sqlx::query("UPDATE events SET kind = 'deleted', payload = jsonb_build_object('target', id), search = NULL, device_id = NULL WHERE channel_id = $1 AND (id = $2 OR kind = 'message' AND payload->>'type' = 'edit' AND payload->>'target' = $2::text)").bind(channel.0).bind(id.0).execute(&mut *c).await?;
+    sqlx::query("UPDATE cards SET published = false, event_id = NULL WHERE event_id = $1").bind(id.0).execute(&mut *c).await?;
     sqlx::query("DELETE FROM blobs WHERE channel_id = $1 AND event_id = $2").bind(channel.0).bind(id.0).execute(c).await?;
     Ok(())
 }

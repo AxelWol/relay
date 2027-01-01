@@ -43,7 +43,7 @@ People with the role *administrator* find **Administration** on the left, in eve
 | Groups | Create groups, put people in, see what each group opens |
 | Teams | Members and groups of each team |
 | Channels | Archive, open for new members, appoint an administrator, delete. **Never the contents** |
-| Server settings | Name, colour and logo, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
+| Server settings | Name, colour and logo, legal pages, who can sign up, welcome message, who creates teams and channels, storage period, largest file, e-mail |
 | Log | Who changed what |
 
 ![Server settings in the administration.](images/settings.png)
@@ -66,6 +66,36 @@ relay-admin settings set display_name "Example Hospital"
 relay-admin settings set brand_color "#b3123c"
 docker compose -f /opt/relay/deploy/compose.yaml exec -T server relay-admin settings logo - < logo.png
 relay-admin settings logo                    # without a file: removes the logo
+```
+
+### Welcome new people
+
+Under *Server settings → Welcome* you switch on a bot that greets everybody who creates an account, at the first sign-in. It is off until you do.
+
+* **Your message** may have up to 4000 characters and the [formats](user-guide.md#format-emojis-mentions-and-commands) of a postcard. `{name}` and `{server}` become the name of the person and of your server. Without a message of your own, the bot greets briefly in the language of the person. Yours is shown as you wrote it, so write it in the languages that your people need.
+* ***Show it to me*** appears once everything is saved, and shows you the message as new people see it.
+* After your message, the bot explains itself. It [answers questions](user-guide.md#the-welcome-bot) from the user manual, in the language of the person. The server contains the manual in all nine languages. The bot also helps people to write and publish [their card](#cards-and-community). It follows fixed rules, without artificial intelligence, and asks no other service.
+* Each person has a conversation of their own with the bot. Like every postcard, it can be read in the database. The app shows administrators neither these conversations nor their number. The storage period of new channels applies, and the conversation goes when the person deletes it or their account.
+* People who already have an account are not disturbed. They find *Ask the welcome bot* in their list and in the help.
+* Accounts of bots are not greeted. The name `welcome-bot` is reserved. If somebody on your server already has it, the bot cannot be switched on.
+
+```bash
+relay-admin settings set welcome_bot true
+relay-admin settings set welcome_message "Hello {name}, good to have you at {server}."
+relay-admin settings reset welcome_message   # back to the short greeting
+```
+
+### Cards and Community
+
+People can [write a card](user-guide.md#your-card) about themselves, with their work, their organisation and contacts, and publish it. All published cards are in the channel *Community*, where people search and filter them. Nobody has to have a card.
+
+* It is on until you switch it off, under *Server settings → Community*. Then nobody sees *Community* or the cards any more. The server keeps them: switched on again, everything is back.
+* Members and administrators of this server can see the cards. Guests and newcomers cannot, just as they get no list of people, but they may publish a card of their own. Other servers never get them.
+* **An unsuitable card:** open the person by their picture or name and choose *Take out of Community*. The person keeps the card as a draft and can publish it again. The audit log notes who took it out.
+* *Community* appears in the list of each person who opens it or publishes a card. Only the server writes there. It sends no notifications, unless somebody wants them.
+
+```bash
+relay-admin settings set cards false
 ```
 
 ## Who can sign up
@@ -172,7 +202,7 @@ It writes directly to the database, so it also works while the server is stopped
 | Find people | `relay-admin user list kim`, with `--role`, `--group`, `--blocked` |
 | Change the role | `relay-admin user role kim admin` |
 | Change many at once | `relay-admin user change --in-group Interns --block`. Shows how many and asks |
-| Settings | `settings show`, `settings set registration newcomer`, `settings reset registration`, `settings logo FILE` |
+| Settings, also the [welcome message](#welcome-new-people) | `settings show`, `settings set registration newcomer`, `settings reset registration`, `settings logo FILE` |
 | Groups | `group list`, `group create`, `group add`, `group remove`, `group members`, `group link`, `group unlink`, `group delete` |
 | Somebody leaves | `relay-admin user block kim` |
 | Laptop stolen | `relay-admin user sign-out kim` |

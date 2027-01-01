@@ -214,3 +214,29 @@ test('Windows app: remembers what it should, and a key file opens the account', 
     await signIn();
   }, (data) => [`password of ${user} at http://${server} in ${data}`]);
 });
+
+test('Windows app: a card is published, found and seen', async () => {
+  test.setTimeout(90_000);
+  await installed(async (_data, start) => {
+    const page = await start();
+    await join(page, 'Mona', unique('mona'));
+    const d = await settings(page, 'My card');
+    const city = unique('Mainz');
+    await d.getByLabel('Headline').fill('Ask me about tea');
+    await d.getByLabel('City').fill(city);
+    await d.getByRole('button', { name: 'Add a contact' }).click();
+    await d.getByLabel('Number or address').fill('mona@example.org');
+    await d.getByRole('button', { name: 'Publish' }).click();
+    await expect(d.getByText('Your card is published in Community.')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await entry(page, 'Community').click();
+    await page.getByLabel('Place').selectOption(city);
+    const card = page.locator('ul.cards > li');
+    await expect(card).toHaveCount(1);
+    await card.locator('.face').click();
+    const who = page.getByRole('dialog', { name: 'Mona' });
+    await expect(who.getByRole('link', { name: 'mona@example.org' })).toBeVisible();
+    await expect(who.getByRole('button', { name: 'Save as vCard' })).toBeVisible();
+    await a11y(page, 'a card in the Windows app');
+  });
+});

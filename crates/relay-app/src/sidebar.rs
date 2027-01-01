@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Open { Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Security, Admin }
+enum Open { Me, Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Security, Admin }
 
 /// Above 99 the number would only get wider.
 fn capped(n: usize) -> String { if n > 99 { "99+".into() } else { n.to_string() } }
@@ -76,6 +76,8 @@ pub fn Sidebar() -> Element {
     let mut again = use_signal(|| 0);
     // What was just clicked, until it is stored: the list must not wait for the server.
     let mut clicked = use_signal(HashMap::<String, bool>::new);
+    let bot = use_task();
+    let cards = use_task();
     let teams = use_resource(move || async move { again(); get::<Vec<TeamInfo>>("/v1/teams").await.unwrap_or_default() });
     let close = use_later(move |()| { dialog.set(None); again += 1; });
     let reload = use_later(move |()| again += 1);
@@ -86,7 +88,7 @@ pub fn Sidebar() -> Element {
     let by_name = |mut l: Vec<ChannelView>| { l.sort_by_key(|c| c.title.to_lowercase()); l };
     let p = &s.prefs;
     let sorted: HashSet<_> = p.favourites.iter().chain(p.categories.iter().flat_map(|c| &c.channels)).copied().collect();
-    let (direct, channels): (Vec<_>, Vec<_>) = all.iter().filter(|c| !sorted.contains(&c.id)).cloned().partition(|c| c.info.kind == ChannelKind::Direct);
+    let (direct, channels): (Vec<_>, Vec<_>) = all.iter().filter(|c| !sorted.contains(&c.id)).cloned().partition(ChannelView::is_chat);
     let mut groups: Vec<(String, String, Vec<ChannelView>)> = vec![("newest".into(), t("side.newest"), find(&s.newest)), ("favourites".into(), t("side.favourites"), by_name(find(&p.favourites)))];
     groups.extend(p.categories.iter().map(|x| (x.id.to_string(), x.name.clone(), by_name(find(&x.channels)))));
     // Two servers may each have a channel called "News".
@@ -132,18 +134,21 @@ pub fn Sidebar() -> Element {
                         if s.channels.iter().any(|c| c.archived) { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Archive)), {t("side.archive")} } } }
                         if may && (admin || !s.server.channels_by_admins) { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Channel)), {t("side.new_channel")} } } }
                         if may || newcomer { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Discover)), {t("side.discover")} } } }
+                        if may && s.server.cards && !s.channels.iter().any(|c| c.community) { li { button { class: "link", onclick: move |_| cards.run(async { let id = client()?.community().await?; open(Some(id)).await; Ok(()) }), {t("card.community")} } Problem { text: (cards.error)() } } }
                         if may { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Teams)), {t("side.teams")} } } }
+                        if s.server.welcome_bot && !s.channels.iter().any(|c| c.bot) { li { button { class: "link", onclick: move |_| bot.run(ask_bot(false)), {t("help.ask_bot")} } Problem { text: (bot.error)() } } }
                         if admin { li { button { class: "link", onclick: move |_| dialog.set(Some(Open::Admin)), {t("side.admin")} } } }
                     } }
                 }
             }
             footer {
-                Face { user: s.me.user.to_string(), name: s.me.display_name.clone(), avatar: s.me.avatar.clone() }
+                button { class: "face-button", aria_label: "{s.me.display_name}", title: "{s.me.display_name}", onclick: move |_| dialog.set(Some(Open::Me)), Face { user: s.me.user.to_string(), name: s.me.display_name.clone(), avatar: s.me.avatar.clone() } }
                 span { class: "grow", "{s.me.display_name}" br {} span { class: "quiet small", {short(&s.me.user)} } }
                 button { class: "plain", onclick: move |_| dialog.set(Some(Open::Settings)), {t("side.settings")} }
                 if recoverable { button { class: "link small full", onclick: move |_| dialog.set(Some(Open::Security)), {t("side.recoverable")} } }
             }
             match dialog() {
+                Some(Open::Me) => rsx! { PersonDialog { who: Someone { user: s.me.user.clone(), name: s.me.display_name.clone() }, onclose: close } },
                 Some(Open::Archive) => rsx! { ArchiveDialog { onclose: close } },
                 Some(Open::Arrange) => rsx! { ArrangeDialog { onclose: close } },
                 Some(Open::Message) => rsx! { NewMessage { onclose: close } },

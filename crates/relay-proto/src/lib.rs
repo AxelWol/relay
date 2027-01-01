@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod brand;
+pub mod card;
 pub mod content;
 pub mod ids;
 pub mod model;
@@ -11,6 +12,7 @@ pub mod policy;
 
 pub use api::*;
 pub use brand::Colors;
+pub use card::*;
 pub use content::*;
 pub use ids::*;
 pub use model::*;

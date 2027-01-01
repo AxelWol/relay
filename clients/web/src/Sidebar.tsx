@@ -1,19 +1,19 @@
 import { useEffect, useState } from 'react';
 import { t } from './i18n';
-import { act, core, open, prefer, useRelay } from './relay';
+import { act, askBot, core, open, prefer, useRelay } from './relay';
 import { logo } from './theme';
-import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
+import { type ChannelInfo, type ChannelView, isChat, type Level, type Member, type TeamInfo, type Visibility } from './types';
 import { Adder, Check, Choice, Dialog, Field, Form, Group as Box, Icon, IconButton, LevelIcon, LevelText, Problem, Select, useAsk, useTask } from './ui';
 import { ArchiveDialog, ArrangeDialog } from './Arrange';
 import { Avatar } from './Avatar';
-import { NewMessage, PersonPicker, short } from './People';
+import { NewMessage, PersonDialog, PersonPicker, short } from './People';
 import { Admin } from './Admin';
 import { ListMenu, type MenuAt, MenuButton } from './ListMenu';
 import { GroupAccess, More, usePages } from './Lists';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
 
-type Open = 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings' | 'security';
+type Open = 'me' | 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings' | 'security';
 
 export function useTeams() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -81,6 +81,8 @@ export function Sidebar() {
   const [dialog, setDialog] = useState<Open>();
   const [menu, setMenu] = useState<MenuAt>();
   const { teams, load } = useTeams();
+  const bot = useTask();
+  const cards = useTask();
   // What was just clicked, until it is stored: the list must not wait for the server.
   const [clicked, setClicked] = useState<Record<string, boolean>>({});
   const close = () => { setDialog(undefined); void load(); };
@@ -96,8 +98,8 @@ export function Sidebar() {
   const find = (ids: string[]) => ids.flatMap((id) => all.find((c) => c.id === id) ?? []);
   const sorted = new Set([...favourites, ...categories.flatMap((x) => x.channels)]);
   const rest = all.filter((c) => !sorted.has(c.id));
-  const direct = rest.filter((c) => c.info.kind === 'direct');
-  const channels = rest.filter((c) => c.info.kind === 'channel');
+  const direct = rest.filter(isChat);
+  const channels = rest.filter((c) => !isChat(c));
   // Two servers may each have a channel called "News".
   const names = new Map<string, Set<string>>();
   for (const c of all) if (c.info.kind === 'channel') names.set(c.title, (names.get(c.title) ?? new Set()).add(c.info.hub));
@@ -142,17 +144,20 @@ export function Sidebar() {
             {snapshot.channels.some((c) => c.archived) && <li><button className="link" onClick={() => setDialog('archive')}>{t('side.archive')}</button></li>}
             {may && (admin || !snapshot.server.channels_by_admins) && <li><button className="link" onClick={() => setDialog('channel')}>{t('side.new_channel')}</button></li>}
             {(may || newcomer) && <li><button className="link" onClick={() => setDialog('discover')}>{t('side.discover')}</button></li>}
+            {may && snapshot.server.cards && !snapshot.channels.some((c) => c.community) && <li><button className="link" onClick={() => void cards.run(async () => open(await act(core.community())))}>{t('card.community')}</button><Problem text={cards.error} /></li>}
             {may && <li><button className="link" onClick={() => setDialog('teams')}>{t('side.teams')}</button></li>}
+            {snapshot.server.welcome_bot && !snapshot.channels.some((c) => c.bot) && <li><button className="link" onClick={() => void bot.run(() => askBot())}>{t('help.ask_bot')}</button><Problem text={bot.error} /></li>}
             {admin && <li><button className="link" onClick={() => setDialog('admin')}>{t('side.admin')}</button></li>}
           </ul>
         )}
       </div>
       <footer>
-        <Avatar user={snapshot.me.user} name={snapshot.me.display_name} avatar={snapshot.me.avatar} />
+        <button className="face-button" aria-label={snapshot.me.display_name} title={snapshot.me.display_name} onClick={() => setDialog('me')}><Avatar user={snapshot.me.user} name={snapshot.me.display_name} avatar={snapshot.me.avatar} /></button>
         <span className="grow">{snapshot.me.display_name}<br /><span className="quiet small">{short(snapshot.me.user)}</span></span>
         <button className="plain" onClick={() => setDialog('settings')}>{t('side.settings')}</button>
         {me?.org_recovery && <button className="link small full" onClick={() => setDialog('security')}>{t('side.recoverable')}</button>}
       </footer>
+      {dialog === 'me' && <PersonDialog user={snapshot.me.user} name={snapshot.me.display_name} onClose={close} />}
       {dialog === 'message' && <NewMessage onClose={close} />}
       {dialog === 'channel' && <NewChannelDialog teams={teams} onClose={close} />}
       {dialog === 'discover' && <Discover onClose={close} />}

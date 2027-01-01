@@ -35,6 +35,7 @@ pub fn allowed(channel: &ChannelInfo, server_role: ServerRole, role: Option<Role
         Action::Post => writable && role >= Role::Member,
         Action::AddMember => {
             writable
+                && !channel.is_welcome(&channel.hub)
                 && match channel.level {
                     SecurityLevel::Confidential => role == Role::Admin,
                     _ => role >= Role::Member && !server_role.is_limited(),

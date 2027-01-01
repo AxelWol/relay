@@ -30,7 +30,7 @@ impl Client {
         Ok(())
     }
 
-    async fn info(&self, st: &mut State, id: ChannelId) -> Result<ChannelInfo> {
+    pub(crate) async fn info(&self, st: &mut State, id: ChannelId) -> Result<ChannelInfo> {
         let info: ChannelInfo = self.http.get(&format!("/v1/channels/{id}")).await?;
         let ch = st.chans.entry(id).or_default();
         // The level decides whether messages get encrypted. A server must not lower it.
@@ -574,6 +574,17 @@ impl Client {
         self.info(st, id).await?;
         self.catch_up(st, id).await
     }
+    /// The conversation with the welcome bot, also if the person had left it. `again`: it repeats its
+    /// first message. The bot answers in this language from now on.
+    pub async fn welcome(&self, language: &str, again: bool) -> Result<ChannelId> {
+        #[derive(serde::Deserialize)]
+        struct Opened { channel: ChannelId }
+        let Opened { channel: id } = self.http.call(Method::POST, "/v1/welcome", &serde_json::json!({ "language": language, "again": again })).await?;
+        let st = &mut *self.st.lock().await;
+        self.info(st, id).await?;
+        self.catch_up(st, id).await?;
+        Ok(id)
+    }
     /// Adds people. In encrypted channels, many at once cost no more than one.
     pub async fn add_members(&self, id: ChannelId, users: &[UserAddr], role: Role) -> Result<()> {
         let st = &mut *self.st.lock().await;
@@ -649,10 +660,11 @@ impl Client {
         self.catch_up(st, id).await
     }
     /// Deletes an archived channel with all messages and files, for everybody and for good. Of a
-    /// private conversation, only the own part goes: the others keep theirs.
+    /// private conversation, only the own part goes: the others keep theirs. That with the welcome
+    /// bot is erased.
     pub async fn delete_channel(&self, id: ChannelId) -> Result<()> {
-        let direct = self.st.lock().await.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.kind == ChannelKind::Direct);
         let me = self.me().await;
+        let direct = self.st.lock().await.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.kind == ChannelKind::Direct || i.is_welcome(me.server()));
         if direct { return self.remove_member(id, &me).await; }
         self.http.call::<_, Value>(Method::DELETE, &format!("/v1/channels/{id}"), &Value::Null).await?;
         let st = &mut *self.st.lock().await;

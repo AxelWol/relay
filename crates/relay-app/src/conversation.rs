@@ -1,6 +1,6 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
+use crate::{cards::{Community, FaceButton}, details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
 use dioxus::{html::FileData, prelude::*};
 use relay_client::{Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
 use relay_proto::*;
@@ -129,7 +129,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
     rsx! {
         li { id: "{pre}-{id}", class, tabindex: "-1",
             if head {
-                Face { user: m.via.clone().unwrap_or_else(|| m.sender.to_string()), name: m.via.clone().unwrap_or_else(|| by.clone()), avatar: if m.via.is_some() { None } else { m.sender_avatar.clone() } }
+                FaceButton { onclick: { let w = who.clone(); move |()| on.person.call(w.clone()) }, Face { user: m.via.clone().unwrap_or_else(|| m.sender.to_string()), name: m.via.clone().unwrap_or_else(|| by.clone()), avatar: if m.via.is_some() { None } else { m.sender_avatar.clone() } } }
                 p { class: "by",
                     button { class: "name", title: "{m.sender}", onclick: { let w = who.clone(); move |_| on.person.call(w.clone()) }, {m.via.clone().unwrap_or_else(|| by.clone())} }
                     if m.via.is_some() { span { class: "tag", {tv("msg.via", &[("name", &if by == m.sender.to_string() { short(&m.sender) } else { by.clone() })])} } }
@@ -318,7 +318,8 @@ pub fn Conversation() -> Element {
                     LevelIcon { level: level.clone() } span { {t(&format!("level.{level}"))} } span { class: "sr", ", " {t("chat.details")} }
                 }
             }
-            div { id: "chat-list", class: "scroll", role: "region", aria_label: tv("chat.messages", &[("name", &c.title)]), tabindex: "0",
+            if c.community { for ch in [ch] { Community { key: "{ch}", onperson: on.person } } }
+            if !c.community { div { id: "chat-list", class: "scroll", role: "region", aria_label: tv("chat.messages", &[("name", &c.title)]), tabindex: "0",
                 onscroll: move |e| { let end = f64::from(e.scroll_height()) - e.scroll_top() - f64::from(e.client_height()) < 60.0; if end != *at_end.peek() { at_end.set(end) } },
                 if timeline.as_ref().is_some_and(|t| t.has_older) {
                     button { aria_disabled: "{older.busy}",
@@ -331,8 +332,8 @@ pub fn Conversation() -> Element {
                     {rows}
                     for p in pending { Pending { key: "p{p.id}", p } }
                 }
-            }
-            if !at_end() { button { class: "to-end", onclick: move |_| at_end.set(true), {t("chat.to_end")} } }
+            } }
+            if !at_end() && !c.community { button { class: "to-end", onclick: move |_| at_end.set(true), {t("chat.to_end")} } }
             for u in c.new_keys.clone() {
                 div { key: "{u}", class: "note warning",
                     p { {tv("chat.new_keys", &[("name", &named(&u))])} }
@@ -348,7 +349,7 @@ pub fn Conversation() -> Element {
             }
             p { class: "typing quiet small", if !c.typing.is_empty() { {tn("chat.typing", c.typing.len(), &[("names", &c.typing.join(", "))])} } }
             // Keys only count in loops. Without one, text and files would move to the next conversation.
-            for ch in [ch] { Composer { key: "{ch}", c: c.clone(), field: "chat-text", reply: here(reply()), edit: here(edit()), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit } }
+            if !c.community { for ch in [ch] { Composer { key: "{ch}", c: c.clone(), field: "chat-text", reply: here(reply()), edit: here(edit()), ondone: move |()| { reply.set(None); edit.set(None); }, onedit: on.edit } } }
         }
         if details() { for ch in [ch] { Details { key: "{ch}", c: c.clone(), onclose: move |()| { details.set(false); dom::relay_focus("chat-title"); }, onperson: on.person } } }
         for (_, id) in thread().filter(|t| t.0 == ch) { Thread { key: "{id}", c: c.clone(), id, onclose: move |()| { thread.set(None); dom::relay_focus("chat-title"); }, main: on } }
@@ -453,7 +454,7 @@ fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Optio
     let mut help = use_signal(|| false);
     let mut last_typing = use_signal(|| None::<chrono::DateTime<chrono::Utc>>);
     let is_open = c.info.level == SecurityLevel::Open;
-    let commands = use_resource(move || async move { if is_open { get::<Vec<Command>>("/v1/commands").await.unwrap_or_default().into_iter().filter(|c| c.name != "help").collect() } else { vec![] } });
+    let commands = use_resource(move || async move { if is_open { get::<Vec<Command>>(&format!("/v1/commands?channel={ch}")).await.unwrap_or_default().into_iter().filter(|c| c.name != "help").collect() } else { vec![] } });
     // Large channels: this device does not know everybody, so ask.
     let large = c.info.is_partial();
     // After sending, the page has not said yet that the cursor moved.
@@ -577,7 +578,7 @@ fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Optio
             p { id: "{field}-keys", class: "sr", {t("write.keys")} }
         }
         if emoji() { EmojiPicker { onclose: move |()| emoji.set(false), onpick: move |e: String| { emoji.set(false); dom::relay_write(field, "insert", &e) } } }
-        if help() { Help { postcard: is_open, commands: commands.read().clone().unwrap_or_default(), onclose: move |()| help.set(false) } }
+        if help() { Help { postcard: is_open, bot: c.bot, commands: commands.read().clone().unwrap_or_default(), onclose: move |()| help.set(false) } }
     }
 }
 #[component]

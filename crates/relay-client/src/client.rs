@@ -55,6 +55,8 @@ pub struct Register {
     pub display_name: String,
     pub password: String,
     pub invite: Option<String>,
+    /// Such as `de`. The server uses it for everything it writes to this person.
+    pub language: Option<String>,
     pub device_name: String,
     /// The person agreed that their organisation may recover the account.
     pub allow_org_recovery: bool,
@@ -184,7 +186,7 @@ impl Client {
         let server = server_info(base).await?;
         let f = Fresh::new(&server, &r.username, &r.password, r.allow_org_recovery)?;
         let q = RegisterRequest {
-            username: f.account.user.name().into(), display_name: r.display_name, invite: r.invite, credentials: f.credentials.clone(), identity_key: f.account.identity.public.clone().into(),
+            username: f.account.user.name().into(), display_name: r.display_name, invite: r.invite, language: r.language, credentials: f.credentials.clone(), identity_key: f.account.identity.public.clone().into(),
             sealed_identity: f.account.sealed_identity(), org_recovery: f.org_recovery.clone(), cookie: r.cookie, device: f.setup(r.device_name),
         };
         Self::enter(base, storage, server, f, "/v1/register", &q).await
@@ -369,7 +371,7 @@ impl Client {
     pub async fn snapshot(&self) -> Snapshot {
         let st = self.st.lock().await;
         let mut channels: Vec<ChannelView> = st.chans.iter().filter_map(|(id, c)| channel(&st, *id, c)).collect();
-        channels.sort_by_key(|c| (c.info.kind == ChannelKind::Direct, c.title.to_lowercase()));
+        channels.sort_by_key(|c| (c.is_chat(), c.title.to_lowercase()));
         let newest = prefs::newest(&channels, &st.prefs.now);
         Snapshot { me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify, newest, prefs: st.prefs.now.clone() }
     }

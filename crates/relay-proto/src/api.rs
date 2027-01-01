@@ -43,6 +43,12 @@ pub struct ServerInfo {
     /// Fingerprint of the logo, see `/v1/logo/{hash}`.
     #[serde(default)]
     pub logo: Option<String>,
+    /// A bot greets new people and answers questions, see `/v1/welcome`.
+    #[serde(default)]
+    pub welcome_bot: bool,
+    /// People can publish a card about themselves, see `/v1/cards`.
+    #[serde(default)]
+    pub cards: bool,
 }
 impl ServerInfo {
     /// The organisation shows itself with its own look, so its name stands where "Relay" would.
@@ -77,6 +83,13 @@ pub struct ServerSettings {
     pub email_notices: Option<bool>,
     /// A new password by e-mail.
     pub email_reset: Option<bool>,
+    /// A bot greets new people and answers questions from the manual.
+    pub welcome_bot: Option<bool>,
+    /// What it says first. `{name}` and `{server}` stand for the names. `None`: a short greeting in
+    /// the language of the person.
+    pub welcome_message: Option<String>,
+    /// People can publish a card about themselves in the channel "Community". On unless switched off.
+    pub cards: Option<bool>,
 }
 impl ServerSettings {
     pub fn check(&self) -> Result<(), &'static str> {
@@ -96,6 +109,9 @@ impl ServerSettings {
         }
         if !within(self.session_days, 1, 365) {
             return Err("devices stay signed in for 1 to 365 days");
+        }
+        if self.welcome_message.as_ref().is_some_and(|m| m.trim().is_empty() || m.chars().count() > 4000) {
+            return Err("the welcome message has 1 to 4000 characters");
         }
         if !url(&self.imprint_url) || !url(&self.privacy_url) {
             return Err("addresses start with https://");
@@ -240,6 +256,9 @@ pub struct RegisterRequest {
     pub display_name: String,
     #[serde(default)]
     pub invite: Option<String>,
+    /// Such as `de`. For everything the server writes to this person.
+    #[serde(default)]
+    pub language: Option<String>,
     pub credentials: Vec<CredentialSetup>,
     pub identity_key: B64,
     /// Private identity key, sealed with the account key.

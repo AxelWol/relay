@@ -41,7 +41,7 @@ async fn fill(s: &TestServer) -> Result<()> {
     let mut people = vec![];
     for (name, shown, role) in PEOPLE {
         let (invite, _) = s.app.store.create_invite("demo", role, None, None, 1, 1).await.expect("invitation");
-        let r = Register { username: name.into(), display_name: shown.into(), password: PASSWORD.into(), invite: Some(invite), device_name: "Example".into(), allow_org_recovery: false, cookie: false };
+        let r = Register { username: name.into(), display_name: shown.into(), password: PASSWORD.into(), invite: Some(invite), language: None, device_name: "Example".into(), allow_org_recovery: false, cookie: false };
         people.push(Client::register(&s.url, Arc::new(MemoryStorage::default()), r).await?.client);
     }
     let [anna, ben, carla, david] = &people[..] else { unreachable!() };

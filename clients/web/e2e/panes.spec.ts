@@ -5,7 +5,7 @@ test('the settings: areas at the left, the chosen one beside them', async ({ bro
   const { page, check } = await person(browser, 'Anna');
   const d = await settings(page);
   const areas = d.getByRole('navigation', { name: 'Areas' });
-  await expect(areas.getByRole('button')).toHaveText(['Profile', 'Display', 'Notifications', 'Sign-in and security', 'Your devices', 'Your data']);
+  await expect(areas.getByRole('button')).toHaveText(['Profile', 'My card', 'Display', 'Notifications', 'Sign-in and security', 'Your devices', 'Your data']);
   await expect(d.getByRole('button', { name: 'Areas', exact: true })).toBeHidden();
   const where = () => d.evaluate((e) => {
     const [nav, pane] = ['nav', '.pane'].map((s) => e.querySelector(s)?.getBoundingClientRect());
@@ -16,7 +16,7 @@ test('the settings: areas at the left, the chosen one beside them', async ({ bro
 
   // One after the other with the keyboard. The dialog keeps its size, so that nothing jumps.
   await areas.getByRole('button', { name: 'Profile' }).focus();
-  for (const name of ['Display', 'Notifications', 'Sign-in and security', 'Your devices', 'Your data']) {
+  for (const name of ['My card', 'Display', 'Notifications', 'Sign-in and security', 'Your devices', 'Your data']) {
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await expect(d.getByRole('heading', { name, exact: true, level: 3 })).toBeVisible();

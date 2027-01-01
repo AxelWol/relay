@@ -1,6 +1,6 @@
 //! What is on screen, and the actions that change it.
 
-use crate::{dom, platform, texts};
+use crate::{dom, platform, texts::{self, LANG}};
 use dioxus::{core::Runtime, prelude::*};
 use relay_client::{Client, Error, Result, view::{ChannelView, Snapshot, Timeline}};
 use relay_proto::{ChannelId, Content, EventId, UserAddr};
@@ -241,6 +241,12 @@ pub async fn open(id: Option<ChannelId>) {
     *TIMELINE.write() = None;
     *CURRENT.write() = id;
     refresh().await;
+}
+/// Opens the conversation with the welcome bot. `again`: it repeats its first message.
+pub async fn ask_bot(again: bool) -> Result<()> {
+    let id = client()?.welcome(LANG.peek().code(), again).await?;
+    open(Some(id)).await;
+    Ok(())
 }
 /// Loads history until a certain message is there, then moves to it.
 pub async fn open_at(channel: ChannelId, message: EventId) {

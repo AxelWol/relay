@@ -33,6 +33,7 @@ impl Store {
             "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL,'preferences',encode(preferences,'base64'),'avatar',avatar) FROM users WHERE id = $1", false).await?,
             "profile_picture": sqlx::query_scalar::<_, String>("SELECT encode(data,'base64') FROM avatars WHERE member = $1").bind(&addr).fetch_optional(&self.pool).await?,
             "sign_in_methods": list("SELECT jsonb_build_object('kind',kind,'created_at',created_at) FROM credentials WHERE user_id = $1", false).await?,
+            "card": list("SELECT jsonb_build_object('card',data,'published',published,'created_at',created_at,'updated_at',updated_at) FROM cards WHERE user_id = $1", false).await?,
             "email": self.mail_settings(u.id).await?,
             "groups": list("SELECT jsonb_build_object('group',g.name) FROM group_members m JOIN groups g ON g.id = m.group_id WHERE user_id = $1", false).await?,
             "earlier_keys": list("SELECT jsonb_build_object('retired_at',retired_at) FROM retired_keys WHERE user_id = $1", false).await?,
@@ -54,7 +55,9 @@ impl Store {
         let pseudonym = format!("erased-{}", &Uuid::new_v4().simple().to_string()[..12]);
         let paddr = self.addr(&pseudonym)?.to_string();
         let mut tx = self.pool.begin().await?;
-        for t in ["credentials", "devices", "sessions", "vault", "team_members", "group_members", "email_codes", "retired_keys"] {
+        // Also if messages are kept: a card is not one.
+        self.retract_cards(&mut tx, &[u.id]).await?;
+        for t in ["cards", "credentials", "devices", "sessions", "vault", "team_members", "group_members", "email_codes", "retired_keys"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t} WHERE user_id = $1"))).bind(u.id).execute(&mut *tx).await?;
         }
         // Encryption commits contain the person's address.
@@ -81,6 +84,7 @@ impl Store {
         let ch: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_members WHERE member = $1 RETURNING channel_id").bind(&addr).fetch_all(&mut *tx).await?;
         for c in ch {
             bump(&mut tx, ChannelId(c)).await?;
+            self.erase_left_welcome(&mut tx, ChannelId(c)).await?;
         }
         sqlx::query("DELETE FROM avatars WHERE member = $1").bind(&addr).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM profile_news WHERE user_id = $1").bind(u.id).execute(&mut *tx).await?;

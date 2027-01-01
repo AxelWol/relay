@@ -326,3 +326,164 @@ async fn updating_an_existing_database() {
     s.pool.close().await;
     db.close().await;
 }
+
+#[tokio::test]
+async fn the_conversation_with_the_welcome_bot() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (root, anna) = (db.user("root", ServerRole::Admin).await, db.user("anna", ServerRole::Member).await);
+    for taken in ["welcome-bot", "relay.integration"] {
+        assert!(matches!(s.register(&registration("a.test", taken, None), Registration::Member).await, Err(StoreError::Conflict(_))), "{taken}");
+    }
+    // Two devices that ask at the same moment get one conversation.
+    let (x, y) = tokio::join!(s.welcome_channel(&anna, "Welcome bot"), s.welcome_channel(&anna, "Welcome bot"));
+    let ((x, new_x), (y, new_y)) = (x.unwrap(), y.unwrap());
+    assert!(x == y && new_x != new_y);
+    let info = s.channel(x).await.unwrap();
+    assert!(info.is_welcome("a.test") && !info.is_welcome("b.test") && info.level == SecurityLevel::Open && info.visibility == Visibility::Private && !info.federated);
+    assert_eq!(info.members.iter().map(|m| (m.user.name(), m.bot, m.role)).collect::<Vec<_>>(), [("anna", false, Role::Member), ("welcome-bot", true, Role::Member)]);
+    assert!(s.is_welcome_channel(x).await.unwrap());
+    s.post_as_bot(x, "Hello").await.unwrap();
+
+    // It belongs to this person alone. Administrators neither see nor change it.
+    assert!(matches!(s.channel_for(x, &actor(&root)).await, Err(StoreError::NotFound)));
+    for u in [&anna, &root] { assert!(s.change_member(x, &add(&root, Role::Member), &actor(u)).await.is_err()); }
+    assert!(s.update_channel(x, &UpdateChannel { name: Some("Mine".into()), ..Default::default() }, &actor(&anna)).await.is_err());
+    assert_eq!(s.all_channels("", 0, 50).await.unwrap().total, 0);
+
+    // Whoever leaves erases it, and may begin again.
+    let gone = async |id: ChannelId| matches!(s.channel(id).await, Err(StoreError::NotFound));
+    s.change_member(x, &MemberChange { user: anna.info.user.clone(), role: None }, &actor(&anna)).await.unwrap();
+    assert!(gone(x).await);
+    let (z, new) = s.welcome_channel(&anna, "Welcome bot").await.unwrap();
+    assert!(new && z != x);
+    s.erase_user("anna", false).await.unwrap();
+    assert!(gone(z).await);
+
+    // An account that had the name before this version keeps it, and then there is no bot.
+    let ben = db.user("ben", ServerRole::Member).await;
+    sqlx::query("UPDATE users SET username = 'welcome-bot' WHERE id = $1").bind(ben.id).execute(&s.pool).await.unwrap();
+    let on = ServerSettings { welcome_bot: Some(true), ..Default::default() };
+    assert!(matches!(s.change_settings(&on).await, Err(StoreError::Conflict(_))));
+    db.close().await;
+}
+
+#[tokio::test]
+async fn cards_and_the_channel_that_collects_them() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (root, anna, ben, guest, new) = (db.user("root", ServerRole::Admin).await, db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await, db.user("gast", ServerRole::Guest).await, db.user("neu", ServerRole::Newcomer).await);
+    let card = |head: &str, org: &str, skills: &[&str]| Card { headline: head.into(), organization: org.into(), skills: skills.iter().map(|s| (*s).into()).collect(), city: "Köln".into(), languages: vec!["de".into()], ..Default::default() };
+    let phone = |n: &str| vec![Contact { kind: ContactKind::Phone, private: false, value: n.into() }];
+
+    // A draft is nobody's business, and there is no channel yet.
+    assert_eq!(s.my_card(anna.id).await.unwrap(), None);
+    let c = s.save_card(&anna, &Card { contacts: phone("+49 221 1111"), ..card(" Builds  bridges ", "City of Cologne", &["Rust", "Chess"]) }, false).await.unwrap();
+    assert!(!c.published && c.card.headline == "Builds bridges");
+    assert_eq!((s.card_of("anna").await.unwrap(), s.cards(&CardFilter::default(), 0, 50).await.unwrap().total), (None, 0));
+    assert!(s.discover(&actor(&ben), "Community").await.unwrap().is_empty());
+
+    // Two who publish at the same moment share one channel. Each card is there once.
+    let (x, y) = (card("Plans roads", "city of cologne", &["rust"]), Card { contacts: phone("+49 221 1111"), ..c.card.clone() });
+    let (a, b) = tokio::join!(s.save_card(&anna, &y, true), s.save_card(&ben, &x, true));
+    assert!(a.unwrap().published && b.unwrap().published);
+    let ch = s.join_community(&root).await.unwrap();
+    let info = s.channel(ch).await.unwrap();
+    assert!(info.is_community("a.test") && !info.is_community("b.test") && !info.is_welcome("a.test") && info.name == "Community" && info.level == SecurityLevel::Open && info.visibility == Visibility::Public && !info.federated && !info.newcomers);
+    assert_eq!(info.members.iter().map(|m| (m.user.name(), m.role)).collect::<Vec<_>>(), [("anna", Role::Reader), ("ben", Role::Reader), ("root", Role::Reader)]);
+    let texts = async || -> Vec<String> { s.events(ch, 0, None, 100).await.unwrap().iter().filter_map(|e| e.payload["body"].as_str().map(str::to_owned)).collect() };
+    assert_eq!(texts().await.len(), 2);
+    assert!(s.search(&root.info.user, "bridges", None, 10).await.unwrap().len() == 1);
+
+    // Nobody writes there, and nobody manages it, not even an administrator.
+    for u in [&anna, &root] {
+        assert!(matches!(s.send(ch, &message("Hi"), &actor(u)).await, Err(StoreError::Forbidden(_))));
+        assert!(s.change_member(ch, &add(&guest, Role::Member), &actor(u)).await.is_err());
+        assert!(s.update_channel(ch, &UpdateChannel { archived: Some(true), ..Default::default() }, &actor(u)).await.is_err());
+    }
+    assert!(s.delete_channel(ch).await.is_err() && s.manage_channel(ch, &relay_store::ManageChannel { archived: Some(true), ..Default::default() }, &root.info.user).await.is_err());
+    assert_eq!(s.all_channels("", 0, 50).await.unwrap().total, 0);
+    // People leave it and find it again, but only to read.
+    s.change_member(ch, &MemberChange { user: ben.info.user.clone(), role: None }, &actor(&ben)).await.unwrap();
+    assert_eq!(s.discover(&actor(&ben), "comm").await.unwrap().len(), 1);
+    let info = s.change_member(ch, &add(&ben, Role::Member), &actor(&ben)).await.unwrap();
+    assert_eq!(info.role_of(&ben.info.user), Some(Role::Reader));
+    for u in [&guest, &new] {
+        assert!(s.join_community(u).await.is_err() && s.channel_for(ch, &actor(u)).await.is_err() && s.change_member(ch, &add(u, Role::Member), &actor(u)).await.is_err());
+    }
+
+    // Everything can be searched and filtered, and the choices count the same word once.
+    let find = async |f: CardFilter| -> Vec<String> { s.cards(&f, 0, 50).await.unwrap().items.into_iter().map(|e| e.user.name().to_owned()).collect() };
+    let none = CardFilter::default();
+    assert_eq!(find(none.clone()).await, ["anna", "ben"]);
+    for (f, want) in [
+        (CardFilter { q: "RUST bridges".into(), ..none.clone() }, vec!["anna"]), (CardFilter { q: "ben".into(), ..none.clone() }, vec!["ben"]), (CardFilter { q: "1111".into(), ..none.clone() }, vec!["anna"]), (CardFilter { q: "100%".into(), ..none.clone() }, vec![]),
+        (CardFilter { organization: "City of Cologne".into(), ..none.clone() }, vec!["anna", "ben"]), (CardFilter { skill: "chess".into(), ..none.clone() }, vec!["anna"]), (CardFilter { place: "KÖLN".into(), ..none.clone() }, vec!["anna", "ben"]),
+        (CardFilter { language: "de".into(), ..none.clone() }, vec!["anna", "ben"]), (CardFilter { language: "fr".into(), ..none.clone() }, vec![]), (CardFilter { open_to: "projects".into(), ..none.clone() }, vec![]),
+    ] { assert_eq!(find(f.clone()).await, want, "{f:?}"); }
+    let p = s.cards(&none, 1, 1).await.unwrap();
+    assert_eq!((p.total, p.items[0].user.name()), (2, "ben"));
+    let f = s.card_filters().await.unwrap();
+    let pairs = |v: &[Count]| v.iter().map(|c| (c.value.to_lowercase(), c.count)).collect::<Vec<_>>();
+    assert_eq!((pairs(&f.organizations), pairs(&f.skills), pairs(&f.places)), (vec![("city of cologne".into(), 2)], vec![("rust".into(), 2), ("chess".into(), 1)], vec![("köln".into(), 2)]));
+
+    // A new version replaces the old one everywhere, also those in between, and is no news.
+    let before = s.channel(ch).await.unwrap().last_seq;
+    for n in ["+49 221 2222", "+49 221 3333"] { s.save_card(&anna, &Card { contacts: phone(n), ..c.card.clone() }, true).await.unwrap(); }
+    s.save_card(&anna, &Card { contacts: phone("+49 221 3333"), ..c.card.clone() }, true).await.unwrap();
+    assert_eq!(s.channel(ch).await.unwrap().last_seq, before + 2, "nothing to tell about the same card");
+    let t = texts().await.join("\n");
+    assert!(!t.contains("1111") && !t.contains("2222") && t.contains("3333"), "{t}");
+    assert!(s.search(&root.info.user, "1111", None, 10).await.unwrap().is_empty());
+
+    // Hidden, deleted, blocked: nothing of it stays in the channel, and only a deleted card is gone.
+    s.hide_card("anna").await.unwrap();
+    assert!(matches!(s.hide_card("anna").await, Err(StoreError::NotFound)));
+    assert!(!texts().await.join("\n").contains("3333"));
+    assert!(s.my_card(anna.id).await.unwrap().is_some_and(|c| !c.published && c.card.headline == "Builds bridges"));
+    s.save_card(&anna, &c.card, true).await.unwrap();
+    s.act_on_accounts(&whom(&[&anna]), &AccountAction::Block, &root.info.user).await.unwrap();
+    assert!(s.card_of("anna").await.unwrap().is_none() && !texts().await.join("\n").contains("bridges"));
+    assert!(s.save_card(&anna, &c.card, true).await.is_err());
+    assert!(s.delete_card(ben.id).await.unwrap() && !s.delete_card(ben.id).await.unwrap() && texts().await.is_empty());
+    assert_eq!(s.my_card(ben.id).await.unwrap(), None);
+
+    // Guests and newcomers show themselves too. They do not become members by it.
+    for u in [&guest, &new] { s.save_card(u, &card("Hello", "", &[]), true).await.unwrap(); }
+    assert_eq!(find(none.clone()).await, ["gast", "neu"]);
+    assert_eq!(s.channel(ch).await.unwrap().member_count, 3, "root, and anna and ben from before");
+    assert_eq!(s.export_user(&guest).await.unwrap()["card"][0]["card"]["headline"], "Hello");
+    // A card goes with the account, also where messages have to be kept.
+    s.erase_user("gast", false).await.unwrap();
+    assert_eq!(texts().await.len(), 1);
+    // Deleting the message withdraws the card, by whatever way it happens.
+    s.save_card(&ben, &card("Plans roads", "", &[]), true).await.unwrap();
+    let e = s.events(ch, 0, None, 100).await.unwrap().into_iter().rfind(|e| e.sender == ben.info.user).unwrap();
+    s.delete_event(ch, e.id, &actor(&ben)).await.unwrap();
+    assert!(s.my_card(ben.id).await.unwrap().is_some_and(|c| !c.published));
+
+    // Switched off, everything is hidden. Switched on again, it is back.
+    s.save_card(&ben, &card("Plans roads", "", &[]), true).await.unwrap();
+    s.change_settings(&ServerSettings { cards: Some(false), ..Default::default() }).await.unwrap();
+    assert!(matches!(s.my_card(ben.id).await, Err(StoreError::NotFound)) && s.cards(&none, 0, 1).await.is_err() && s.join_community(&ben).await.is_err());
+    assert!(s.channel_for(ch, &actor(&ben)).await.is_err() && s.channel_for(ch, &actor(&root)).await.is_err() && s.discover(&actor(&ben), "").await.unwrap().is_empty());
+    s.change_settings(&ServerSettings::default()).await.unwrap();
+    assert_eq!(s.channel_for(ch, &actor(&ben)).await.unwrap().role_of(&ben.info.user), Some(Role::Reader));
+    assert_eq!(s.join_community(&ben).await.unwrap(), ch);
+    assert_eq!(find(none).await, ["ben", "neu"]);
+    db.close().await;
+}
+
+/// What was deleted must not live on in an edit of the message.
+#[tokio::test]
+async fn deleting_a_message_erases_its_edits() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let anna = db.user("anna", ServerRole::Member).await;
+    let c = s.create_channel(&channel(SecurityLevel::Open, Visibility::Public), &actor(&anna)).await.unwrap();
+    let e = s.send(c.id, &message("first"), &actor(&anna)).await.unwrap();
+    for body in ["second", "third"] { s.send(c.id, &SendEvent::Message { id: EventId::new(), content: Content::Edit { target: e.id, body: body.into() } }, &actor(&anna)).await.unwrap(); }
+    s.delete_event(c.id, e.id, &actor(&anna)).await.unwrap();
+    assert!(s.events(c.id, 0, None, 100).await.unwrap().iter().all(|e| e.payload.get("body").is_none()));
+    db.close().await;
+}

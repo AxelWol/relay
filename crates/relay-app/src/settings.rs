@@ -1,6 +1,6 @@
 //! Profile, display, security, devices, data.
 
-use crate::{auth::{RecoveryCode, apply_look, set_language}, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
+use crate::{auth::{RecoveryCode, apply_look, set_language}, cards::MyCardForm, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{EarlierKeys, Secret, prefs::Change};
 use relay_proto::{CredentialKind, DefaultNotify, DeviceInfo, GroupId, Notify, OrgRecoveryInfo};
@@ -13,10 +13,12 @@ pub fn Settings(#[props(default = "profile")] at: &'static str, onclose: EventHa
     let mut mail = use_signal(|| None::<MailSettings>);
     use_hook(|| go(async move { let _ = load_me().await; if let Ok(m) = mail_settings().await { mail.set(m) } }));
     if SNAPSHOT.read().is_none() { return rsx! {} }
-    let areas = ["profile", "look", "notices", "security", "devices", "data"].map(|id| Area { id, label: t(&format!("set.{id}")), apart: id == "security" }).to_vec();
+    let cards = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.cards);
+    let areas: Vec<_> = ["profile", "card", "look", "notices", "security", "devices", "data"].into_iter().filter(|id| cards || *id != "card").map(|id| Area { id, label: t(&format!("set.{id}")), apart: id == "security" }).collect();
     rsx! {
         Panes { title: t("set.title"), areas, area, onclose,
             match area() {
+                "card" => rsx! { MyCardForm {} },
                 "look" => rsx! { Look {} },
                 "notices" => rsx! { Notices { mail } MailAddress { mail } },
                 "security" => rsx! { Security { mail, onmail: move |()| area.set("notices") } Earlier {} },

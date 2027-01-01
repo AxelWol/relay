@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { t } from './i18n';
 import { act, core, get, open } from './relay';
 import { Avatar } from './Avatar';
+import { CardOf } from './Cards';
 import type { ChannelView, Person, UserInfo } from './types';
 import { Choice, Dialog, Field, Group, IconButton, Problem, useTask } from './ui';
 
@@ -117,14 +118,16 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
   const [changed, setChanged] = useState(false);
   const task = useTask();
   const { run } = task;
+  // The bot has no account and no keys.
+  const bot = user === `@welcome-bot:${get().snapshot?.server.server}`;
   useEffect(() => {
-    void run(async () => {
+    if (!bot) void run(async () => {
       setP(await core.person(user));
       // Ask for the current key once, to notice when it is a different one.
       setChanged(!!get().timeline?.messages.some((m) => m.sender === user && m.state === 'identity_changed'));
     });
-  }, [user, run]);
-  const avatar = get().snapshot?.channels.flatMap((c) => c.info.members).find((m) => m.user === user)?.avatar;
+  }, [user, run, bot]);
+  const avatar = get().snapshot?.channels.flatMap((c) => c.info.members).find((m) => m.user === user)?.avatar ?? (user === get().snapshot?.me.user ? get().snapshot?.me.avatar : undefined);
   const change = (f: () => Promise<unknown>) => void run(async () => { await act(f()); setP(await core.person(user)); setChanged(false); });
   return (
     <Dialog title={name} onClose={onClose}>
@@ -132,9 +135,11 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
         <Avatar user={user} name={name} avatar={avatar} size="large" />
         <div className="grow">
           <p className="quiet mono">{user}</p>
-          {user !== get().snapshot?.me.user && <div className="buttons"><button className="primary" onClick={() => void run(async () => { await writeTo([user], onClose); })}>{t('person.write')}</button></div>}
+          {bot && <p>{t('person.bot', { name })}</p>}
+          {!bot && user !== get().snapshot?.me.user && <div className="buttons"><button className="primary" onClick={() => void run(async () => { await writeTo([user], onClose); })}>{t('person.write')}</button></div>}
         </div>
       </div>
+      {!bot && <CardOf user={user} name={name} />}
       <Problem text={task.error} />
       {changed && (
         <div className="warning">
