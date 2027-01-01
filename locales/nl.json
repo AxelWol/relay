@@ -9,6 +9,8 @@
   "app.running_text": "Slechts één venster tegelijk kan de sleutels op dit apparaat gebruiken. Sluit eerst het andere.",
   "app.use_here": "Hier gebruiken",
   "app.broken": "Relay kon niet starten",
+  "app.wrong_key": "De sleutel in de wachtwoordopslag van dit apparaat opent de gegevens in deze map niet:",
+  "app.wrong_key_help": "Is de map hierheen verplaatst of de wachtwoordopslag opnieuw ingesteld? Verplaats de map dan naar een andere plek en meld je opnieuw aan. Oudere berichten komen terug met je herstelcode of vanaf een ander aangemeld apparaat.",
   "app.reload": "Opnieuw proberen",
   "app.new_version": "Er is een nieuwe versie klaar.",
   "common.cancel": "Annuleren",

@@ -96,6 +96,8 @@ mod imp {
         ok
     }
     pub fn restart() { relay_reload(); }
+    /// Pages of a browser have no folder.
+    pub fn place() -> String { String::new() }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -118,21 +120,54 @@ mod imp {
     /// backup is useless without the unlocked computer.
     #[cfg(not(target_os = "android"))]
     fn key() -> Result<relay_crypto::Key> {
-        // Tests and parallel installations get their own entry.
-        let name = std::env::var("RELAY_DATA").unwrap_or_else(|_| "state".into());
-        let e = keyring::Entry::new("Relay", &name).map_err(bad)?;
+        let names = own_place().unwrap_or_else(|| vec!["state".into()]);
         #[cfg(target_os = "linux")]
         first_keyring()?;
-        match e.get_password() {
-            Ok(s) => client::parse_storage_key(&s).ok_or_else(|| bad("the key in the keychain is damaged")),
-            Err(keyring::Error::NoEntry) => {
-                let (k, text) = client::new_storage_key();
-                e.set_password(&text).map_err(bad)?;
-                Ok(k)
+        let mut found = Vec::new();
+        for n in &names {
+            match keyring::Entry::new("Relay", n).map_err(bad)?.get_password() {
+                Ok(s) => found.extend(client::parse_storage_key(&s)),
+                Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(bad(e)),
             }
-            Err(e) => Err(bad(e)),
         }
+        let sealed = match std::fs::read(state_file()?) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(bad(e)),
+        };
+        if let Some(k) = fitting(found, sealed.as_deref()) { return Ok(k) }
+        // A new key could not open what is there.
+        if sealed.is_some() { return Err(Error::Invalid("wrong_key", "no key in the keychain opens the data of this folder")) }
+        let (k, text) = client::new_storage_key();
+        keyring::Entry::new("Relay", &names[0]).and_then(|e| e.set_password(&text)).map_err(bad)?;
+        Ok(k)
     }
+    /// The one that opens the data, or any if there is no data yet.
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn fitting(keys: Vec<relay_crypto::Key>, sealed: Option<&[u8]>) -> Option<relay_crypto::Key> {
+        keys.into_iter().find(|k| sealed.is_none_or(|b| FileStorage::fits(k, b)))
+    }
+    /// Tests and parallel installations have a folder and keychain entries of their own. These are the
+    /// names the entries may have: first the one for new entries.
+    #[cfg(not(target_os = "android"))]
+    fn own_place() -> Option<Vec<String>> {
+        let given = std::env::var("RELAY_DATA").ok()?;
+        let _ = std::fs::create_dir_all(&given);
+        let real = std::fs::canonicalize(&given).map_or_else(|_| given.clone(), |p| p.to_string_lossy().trim_start_matches(r"\\?\").to_owned());
+        Some(spellings(given, real))
+    }
+    /// One folder can be written in several ways (`C:\x`, `c:/x`, `.\x`), but it has only one real path.
+    /// Older versions took what was written.
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn spellings(given: String, real: String) -> Vec<String> {
+        let mut all = vec![real.clone()];
+        for n in [given, real.replace('\\', "/")] { if !all.contains(&n) { all.push(n) } }
+        all
+    }
+    fn state_file() -> Result<PathBuf> { Ok(folder().ok_or_else(|| bad("no folder for data"))?.join("state")) }
+    /// Where the data is, for people.
+    pub fn place() -> String { folder().map(|f| f.display().to_string()).unwrap_or_default() }
     /// Some systems have a keyring program but no keyring yet, for example Ubuntu in WSL or after an
     /// automatic sign-in. `keyring` fails then, even when it only reads. The system asks for a password for the new one.
     #[cfg(target_os = "linux")]
@@ -160,8 +195,7 @@ mod imp {
     }
     pub async fn storage() -> Result<Arc<dyn Storage>> {
         let key = tokio::task::spawn_blocking(key).await.map_err(bad)??;
-        let path = folder().ok_or_else(|| bad("no folder for data"))?.join("state");
-        Ok(Arc::new(FileStorage { path, key }))
+        Ok(Arc::new(FileStorage { path: state_file()?, key }))
     }
 
     pub fn can_remember_password() -> bool { true }
@@ -177,16 +211,19 @@ mod imp {
         let _ = tokio::task::spawn_blocking(move || keep(&server, &user, password.as_deref())).await;
     }
     #[cfg(not(target_os = "android"))]
-    fn entry(server: &str, user: &str) -> Result<keyring::Entry> {
-        let place = std::env::var("RELAY_DATA").map(|d| format!(" in {d}")).unwrap_or_default();
-        keyring::Entry::new("Relay", &format!("password of {user} at {server}{place}")).map_err(bad)
+    fn entries(server: &str, user: &str) -> Result<Vec<keyring::Entry>> {
+        let places = own_place().map_or_else(|| vec![String::new()], |p| p.iter().map(|n| format!(" in {n}")).collect());
+        places.iter().map(|p| keyring::Entry::new("Relay", &format!("password of {user} at {server}{p}")).map_err(bad)).collect()
     }
     #[cfg(not(target_os = "android"))]
-    fn kept(server: &str, user: &str) -> Option<String> { entry(server, user).ok()?.get_password().ok() }
+    fn kept(server: &str, user: &str) -> Option<String> { entries(server, user).ok()?.iter().find_map(|e| e.get_password().ok()) }
     #[cfg(not(target_os = "android"))]
     fn keep(server: &str, user: &str, password: Option<&str>) -> Result<()> {
-        let e = entry(server, user)?;
-        match password { Some(p) => e.set_password(p), None => e.delete_credential() }.map_err(bad)
+        let all = entries(server, user)?;
+        // Forgetting means everywhere.
+        for e in all.iter().skip(usize::from(password.is_some())) { let _ = e.delete_credential(); }
+        if let Some(p) = password { all[0].set_password(p).map_err(bad)?; }
+        Ok(())
     }
     #[cfg(target_os = "android")]
     fn kept(server: &str, user: &str) -> Option<String> {
@@ -338,12 +375,15 @@ mod imp {
     /// One running app per data folder: two would overwrite each other's encryption state.
     pub async fn lock(_: bool, _: impl FnMut() + 'static) -> bool {
         static LOCK: Mutex<Option<std::fs::File>> = Mutex::new(None);
+        let mut held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // After a failed start the app tries again, and must not take itself for a second one.
+        if held.is_some() { return true }
         let Some(d) = folder() else { return true };
         let open = std::fs::create_dir_all(&d).and_then(|()| std::fs::File::options().create(true).write(true).truncate(false).open(d.join("lock")));
         let Ok(f) = open else { return true };
         // Some network folders cannot lock at all. That is no sign of a second app.
         let ok = !matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock));
-        if ok { *LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(f); }
+        if ok { *held = Some(f); }
         ok
     }
     pub fn restart() {}
@@ -420,5 +460,20 @@ mod tests {
         assert_eq!(again.load().await.unwrap().unwrap(), b"geheim");
         assert!(FileStorage { path: dir.join("state"), key: client::new_storage_key().0 }.load().await.is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// However the folder is written, the key that belongs to the data is found.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn one_folder_one_key() {
+        use imp::{fitting, spellings};
+        let s = |a: &str, b: &str| spellings(a.into(), b.into());
+        assert_eq!(s("C:/a/b", r"C:\a\b"), [r"C:\a\b", "C:/a/b"]);
+        assert_eq!(s(r"C:\a\b", r"C:\a\b"), [r"C:\a\b", "C:/a/b"]);
+        assert_eq!(s("c:/A/b", r"C:\a\b"), [r"C:\a\b", "c:/A/b", "C:/a/b"]);
+        assert_eq!(s("/home/u/x", "/home/u/x"), ["/home/u/x"]);
+        let keys = || [1, 2, 3].map(|n| relay_crypto::Key::from_slice(&[n; 32]).unwrap()).into_iter().collect::<Vec<_>>();
+        let sealed = |n: u8| relay_crypto::primitives::seal(&relay_crypto::Key::from_slice(&[n; 32]).unwrap(), &[b"client state"], b"geheim");
+        let found = |b: Option<&[u8]>| fitting(keys(), b).map(|k| k.as_bytes()[0]);
+        assert_eq!((found(Some(&sealed(2))), found(Some(&sealed(9))), found(None)), (Some(2), None, Some(1)));
     }
 }

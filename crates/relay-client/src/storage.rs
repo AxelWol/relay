@@ -38,6 +38,13 @@ pub struct FileStorage {
     pub key: relay_crypto::Key,
 }
 #[cfg(not(target_arch = "wasm32"))]
+impl FileStorage {
+    /// Whether this key opens what such a file contains.
+    pub fn fits(key: &relay_crypto::Key, sealed: &[u8]) -> bool {
+        relay_crypto::primitives::open(key, &[b"client state"], sealed).is_ok()
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
 #[async_trait]
 impl Storage for FileStorage {
     async fn load(&self) -> Result<Option<Vec<u8>>, String> {

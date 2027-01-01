@@ -114,6 +114,14 @@ fn App() -> Element {
                     else { button { class: "primary", onclick: move |_| boot(false), {t("app.reload")} } }
                 }
             },
+            (Phase::WrongKey, _) => rsx! {
+                auth::Page { title: t("app.broken"),
+                    p { {t("app.wrong_key")} }
+                    p { class: "code", "{platform::place()}" }
+                    p { {t("app.wrong_key_help")} }
+                    button { class: "primary", onclick: move |_| boot(false), {t("app.reload")} }
+                }
+            },
             (Phase::Broken, _) => rsx! {
                 auth::Page { title: t("app.broken"),
                     p { {t(if platform::WEB { "error.storage" } else { "error.storage_app" })} }

@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::{cell::RefCell, future::Future, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Phase { Loading, Elsewhere, Broken, Out, In }
+pub enum Phase { Loading, Elsewhere, Broken, WrongKey, Out, In }
 
 pub static PHASE: GlobalSignal<Phase> = Signal::global(|| Phase::Loading);
 pub static ONLINE: GlobalSignal<bool> = Signal::global(|| true);
@@ -115,7 +115,7 @@ pub fn boot(steal: bool) {
             Ok(None) => *PHASE.write() = Phase::Out,
             Err(e) => {
                 eprintln!("{e}");
-                *PHASE.write() = Phase::Broken;
+                *PHASE.write() = if e.code() == "wrong_key" { Phase::WrongKey } else { Phase::Broken };
             }
         }
     });

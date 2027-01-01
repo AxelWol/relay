@@ -9,6 +9,8 @@
   "app.running_text": "Solo una finestra alla volta può usare le chiavi di questo dispositivo. Chiudi prima l'altra.",
   "app.use_here": "Usa qui",
   "app.broken": "Impossibile avviare Relay",
+  "app.wrong_key": "La chiave nell'archivio delle password di questo dispositivo non apre i dati di questa cartella:",
+  "app.wrong_key_help": "La cartella è stata spostata qui o l'archivio delle password è stato reimpostato? Allora sposta la cartella altrove e accedi di nuovo. I messaggi precedenti tornano con il tuo codice di recupero o da un altro dispositivo connesso.",
   "app.reload": "Riprova",
   "app.new_version": "È pronta una nuova versione.",
   "common.cancel": "Annulla",

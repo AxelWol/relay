@@ -9,6 +9,8 @@
   "app.running_text": "Só uma janela de cada vez pode usar as chaves deste dispositivo. Feche primeiro a outra.",
   "app.use_here": "Usar aqui",
   "app.broken": "Não foi possível iniciar o Relay",
+  "app.wrong_key": "A chave no cofre de palavras-passe deste dispositivo não abre os dados desta pasta:",
+  "app.wrong_key_help": "A pasta foi movida para aqui ou o cofre de palavras-passe foi reposto? Nesse caso, mova a pasta para outro local e inicie sessão novamente. As mensagens mais antigas voltam com o seu código de recuperação ou a partir de outro dispositivo com sessão iniciada.",
   "app.reload": "Tentar novamente",
   "app.new_version": "Há uma nova versão pronta.",
   "common.cancel": "Cancelar",

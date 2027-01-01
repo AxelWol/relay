@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
@@ -14,12 +14,12 @@ test.use({ trace: 'off' });
 const server = new URL(process.env['RELAY_API'] ?? 'http://127.0.0.1:8080').host.replace('127.0.0.1', 'localhost');
 
 /** Starts the app with a folder of its own, and removes everything it left behind. */
-async function installed(run: (data: string, start: () => Promise<Page>, stop: () => Promise<void>, pid: () => number) => Promise<void>, entries: (data: string) => string[] = () => []) {
-  const data = mkdtempSync(path.join(tmpdir(), 'relay-desktop-'));
+async function installed(run: (data: string, start: (folder?: string) => Promise<Page>, stop: () => Promise<void>, pid: () => number) => Promise<void>, entries: (data: string) => string[] = () => []) {
+  const data = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'relay-desktop-')));
   const port = 9300 + (process.pid % 500);
   let app: ChildProcess | undefined;
-  const start = async (): Promise<Page> => {
-    app = spawn(exe ?? '', { env: { ...process.env, RELAY_DATA: data, LANG: 'en', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: 'inherit' });
+  const start = async (folder = data): Promise<Page> => {
+    app = spawn(exe ?? '', { env: { ...process.env, RELAY_DATA: folder, LANG: 'en', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: 'inherit' });
     let page: Page | undefined;
     await expect(async () => {
       const b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
@@ -238,5 +238,31 @@ test('Windows app: a card is published, found and seen', async () => {
     await expect(who.getByRole('link', { name: 'mona@example.org' })).toBeVisible();
     await expect(who.getByRole('button', { name: 'Save as vCard' })).toBeVisible();
     await a11y(page, 'a card in the Windows app');
+  });
+});
+
+test('Windows app: one folder has one key, however it is written', async () => {
+  test.setTimeout(120_000);
+  await installed(async (data, start, stop) => {
+    let page = await start(data.replaceAll('\\', '/'));
+    await join(page, 'Nils', unique('nils'));
+    for (const folder of [data, data.toLowerCase(), `${data}\\.`]) {
+      await stop();
+      page = await start(folder);
+      await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+    }
+    // Without the right key the app says so, names the folder, and leaves the data alone.
+    await stop();
+    const before = readFileSync(path.join(data, 'Relay', 'state'));
+    execFileSync('cmdkey', [`/delete:${data}.Relay`], { stdio: 'ignore' });
+    page = await start();
+    await expect(page.getByRole('heading', { name: 'Relay could not start' })).toBeVisible();
+    await expect(page.getByText(path.join(data, 'Relay'), { exact: true })).toBeVisible();
+    await expect(page.getByText('does not open the data in this folder')).toBeVisible();
+    await a11y(page, 'the wrong key');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'Relay could not start' })).toBeVisible();
+    expect(readFileSync(path.join(data, 'Relay', 'state')).equals(before)).toBe(true);
+    expect(execFileSync('cmdkey', ['/list']).toString()).not.toContain(`${data}.Relay`);
   });
 });

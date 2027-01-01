@@ -9,6 +9,8 @@
   "app.running_text": "Kluczy na tym urządzeniu może używać tylko jedno okno naraz. Najpierw zamknij drugie.",
   "app.use_here": "Użyj tutaj",
   "app.broken": "Nie udało się uruchomić Relay",
+  "app.wrong_key": "Klucz w magazynie haseł tego urządzenia nie otwiera danych w tym folderze:",
+  "app.wrong_key_help": "Czy folder został tu przeniesiony albo magazyn haseł zresetowany? Przenieś wtedy folder w inne miejsce i zaloguj się ponownie. Starsze wiadomości wrócą dzięki twojemu kodowi odzyskiwania albo z innego zalogowanego urządzenia.",
   "app.reload": "Spróbuj ponownie",
   "app.new_version": "Nowa wersja jest gotowa.",
   "common.cancel": "Anuluj",

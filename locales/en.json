@@ -9,6 +9,8 @@
   "app.running_text": "Only one window at a time can use the keys on this device. Close the other one first.",
   "app.use_here": "Use here",
   "app.broken": "Relay could not start",
+  "app.wrong_key": "The key in the password store of this device does not open the data in this folder:",
+  "app.wrong_key_help": "Was the folder moved here, or the password store reset? Then move the folder away and sign in again. Your recovery code or another signed-in device brings older messages back.",
   "app.reload": "Try again",
   "app.new_version": "A new version is ready.",
   "common.cancel": "Cancel",

@@ -9,6 +9,8 @@
   "app.running_text": "Kun ét vindue ad gangen kan bruge nøglerne på denne enhed. Luk det andet først.",
   "app.use_here": "Brug her",
   "app.broken": "Relay kunne ikke starte",
+  "app.wrong_key": "Nøglen i enhedens adgangskodelager åbner ikke dataene i denne mappe:",
+  "app.wrong_key_help": "Er mappen flyttet hertil, eller er adgangskodelageret nulstillet? Så flyt mappen et andet sted hen, og log ind igen. Ældre beskeder kommer tilbage med din gendannelseskode eller fra en anden enhed, hvor du er logget ind.",
   "app.reload": "Prøv igen",
   "app.new_version": "En ny version er klar.",
   "common.cancel": "Annuller",

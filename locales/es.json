@@ -9,6 +9,8 @@
   "app.running_text": "Solo una ventana a la vez puede usar las claves de este dispositivo. Cierra antes la otra.",
   "app.use_here": "Usar aquí",
   "app.broken": "Relay no ha podido iniciarse",
+  "app.wrong_key": "La clave del almacén de contraseñas de este dispositivo no abre los datos de esta carpeta:",
+  "app.wrong_key_help": "¿Se ha movido la carpeta aquí o se ha restablecido el almacén de contraseñas? Entonces mueve la carpeta a otro lugar e inicia sesión de nuevo. Los mensajes anteriores vuelven con tu código de recuperación o desde otro dispositivo con la sesión iniciada.",
   "app.reload": "Reintentar",
   "app.new_version": "Hay una versión nueva lista.",
   "common.cancel": "Cancelar",
