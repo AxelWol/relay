@@ -12,6 +12,15 @@ for (const scheme of ['light', 'dark'] as const) {
     await a11y(start, 'ways back');
     await start.getByRole('button', { name: 'Use key file' }).click();
     await a11y(start, 'key file');
+    // The browser's own button in the file field looks like all the others.
+    const [file, usual] = await start.evaluate(() => {
+      const button = document.body.appendChild(document.createElement('button'));
+      const look = (x: Element | null, part?: string) => { const c = getComputedStyle(x ?? document.body, part); return [c.borderRadius, c.borderColor, c.backgroundColor, c.color, c.fontFamily, c.fontSize, c.minHeight, c.paddingInline]; };
+      const both = [look(document.querySelector('input[type=file]'), '::file-selector-button'), look(button)];
+      button.remove();
+      return both;
+    });
+    expect(file).toEqual(usual);
     await start.getByRole('button', { name: 'Forgot your password?' }).click();
     await start.getByRole('button', { name: 'Use recovery code' }).click();
     await a11y(start, 'recovery');

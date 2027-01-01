@@ -187,6 +187,39 @@ async fn sync_answers_immediately() {
 }
 
 #[tokio::test]
+async fn signed_out_devices_stop_waiting() {
+    let s = TestServer::start("a.test").await;
+    let phone = Me::new(&s, "anna").await;
+    let login = async || {
+        let b = json!({ "username": "anna", "kind": "password", "auth_key": B64(vec![1; 32]), "device_name": "PC" });
+        let a: SessionResponse = Client::new().post(format!("{}/v1/login", s.url)).json(&b).send().await.unwrap().json().await.unwrap();
+        Me { http: Client::new(), url: s.url.clone(), token: a.token.unwrap(), addr: a.user.user }
+    };
+    let (pc, tablet) = (login().await, login().await);
+    let waiting = async |me: &Me, seconds: u64| {
+        let since = me.get("/v1/sync").await.1["cursor"].as_str().unwrap().to_owned();
+        let t = Instant::now();
+        let (status, body) = me.get(&format!("/v1/sync?since={since}&wait={seconds}")).await;
+        (status.as_u16(), body, t.elapsed())
+    };
+    let soon = async || tokio::time::sleep(Duration::from_millis(700)).await;
+
+    // The lost phone hears nothing more, not even the names of its channels. The others notice nothing.
+    let id = phone.get("/v1/devices").await.1[0]["id"].as_str().unwrap().to_owned();
+    let (lost, other, ()) = tokio::join!(waiting(&phone, 20), waiting(&tablet, 3), async { soon().await; pc.ok(Method::DELETE, &format!("/v1/devices/{id}"), json!({})).await; });
+    assert!(lost.0 == 401 && lost.2 < Duration::from_secs(3) && lost.1["channels"].is_null(), "{lost:?}");
+    assert!(other.0 == 200 && other.2 >= Duration::from_millis(2900), "{other:?}");
+
+    // Somebody signs out, or an administrator does it for them, here or with the command line.
+    let (own, ()) = tokio::join!(waiting(&tablet, 20), async { soon().await; tablet.ok(Method::POST, "/v1/logout", json!({})).await; });
+    assert!(own.0 == 401 && own.2 < Duration::from_secs(3), "{own:?}");
+    let person = s.app.store.session(&pc.token).await.unwrap().user.id;
+    let (all, ()) = tokio::join!(waiting(&pc, 20), async { soon().await; s.app.store.end_all_sessions(person).await.unwrap(); });
+    assert!(all.0 == 401 && all.2 < Duration::from_secs(3), "{all:?}");
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn only_people_concerned_are_woken() {
     let s = TestServer::start("a.test").await;
     let (anna, ben, carl) = (Me::new(&s, "anna").await, Me::new(&s, "ben").await, Me::new(&s, "carl").await);

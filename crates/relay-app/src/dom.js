@@ -36,6 +36,11 @@ export function relay_head(id, tries = 30) {
   e?.focus();
   if (tries && (!e || document.activeElement !== e)) requestAnimationFrame(() => relay_head(id, tries - 1));
 }
+/** If what had the focus is gone, as with a line that was removed: on at the heading of the area. */
+export function relay_lost(tries = 30) {
+  if (!document.activeElement?.closest('dialog')) document.querySelector('dialog[open] > .pane > h3')?.focus();
+  else if (tries) requestAnimationFrame(() => relay_lost(tries - 1));
+}
 /** The app changes the text of a field. What somebody wrote behind `old` in the meantime stays. */
 export function relay_fill(id, old, value) {
   const e = document.getElementById(id);

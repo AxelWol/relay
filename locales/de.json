@@ -496,6 +496,7 @@
   "set.device_seen": "zuletzt benutzt {date}",
   "set.device_remove": "{name} abmelden",
   "set.device_ask": "{name} abmelden? Die Schlüssel aller Unterhaltungen werden erneuert.",
+  "set.device_going": "Wird abgemeldet, die Schlüssel werden erneuert …",
   "set.org": "Wiederherstellung durch Ihre Organisation",
   "set.org_yes": "Sie haben zugestimmt. {threshold} Administratoren gemeinsam können Ihr Konto öffnen.",
   "set.org_no": "Sie haben nicht zugestimmt. Nur Sie können Ihr Konto öffnen.",

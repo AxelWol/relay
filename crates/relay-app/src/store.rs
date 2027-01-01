@@ -133,6 +133,13 @@ pub async fn load_me() -> Result<()> {
     *ME.write() = Some(v);
     Ok(())
 }
+/// Signs out. `follow` stops first: the server ends its request at once, and it must not clean up a
+/// second time while somebody already signs in again.
+pub async fn sign_out(c: Arc<Client>) {
+    *CLIENT.write() = None;
+    let _ = c.logout().await;
+    signed_out();
+}
 pub fn signed_out() {
     *CLIENT.write() = None;
     *PHASE.write() = Phase::Out;
@@ -160,8 +167,7 @@ async fn follow(c: Arc<Client>) {
             }
             Err(_) if !same(&c) => return,
             Err(e) if e.code() == "unauthorized" => {
-                let _ = c.logout().await;
-                signed_out();
+                sign_out(c).await;
                 return;
             }
             Err(_) => {

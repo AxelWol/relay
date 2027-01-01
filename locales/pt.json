@@ -496,6 +496,7 @@
   "set.device_seen": "última utilização {date}",
   "set.device_remove": "Terminar sessão em {name}",
   "set.device_ask": "Terminar a sessão em {name}? As chaves de todas as suas conversas são renovadas.",
+  "set.device_going": "A terminar a sessão e a renovar as chaves …",
   "set.org": "Recuperação pela sua organização",
   "set.org_yes": "Deu o seu consentimento. {threshold} administradores em conjunto podem abrir a sua conta.",
   "set.org_no": "Não deu o seu consentimento. Mais ninguém pode abrir a sua conta.",

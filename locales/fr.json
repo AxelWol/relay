@@ -496,6 +496,7 @@
   "set.device_seen": "dernière utilisation {date}",
   "set.device_remove": "Déconnecter {name}",
   "set.device_ask": "Déconnecter {name} ? Les clés de toutes vos conversations sont renouvelées.",
+  "set.device_going": "Déconnexion et renouvellement des clés …",
   "set.org": "Récupération par votre organisation",
   "set.org_yes": "Vous avez accepté. {threshold} administrateurs réunis peuvent ouvrir votre compte.",
   "set.org_no": "Vous n'avez pas accepté. Vous seul pouvez ouvrir votre compte.",

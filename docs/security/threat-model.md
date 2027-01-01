@@ -44,7 +44,7 @@ flowchart LR
 | Listening, downgrade | TLS 1.3 only, HSTS |
 | Guessing passwords | Argon2id on the client; limits per network; sign-in to the account locks for a growing time, at most an hour, after 5 failures; second factor. A stranger can use this to delay the sign-in of somebody; devices that are signed in are not affected |
 | Finding out who has an account | Sign-in answers for unknown names look like those of an account with password and code, with a made-up but stable salt. Accounts with a passkey can be recognised, and so can an account that is locked after failures. Sign-up also says when a name is taken |
-| Stolen session | Cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite`; only a hash of the token is stored; devices can be signed out |
+| Stolen session | Cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite`; only a hash of the token is stored; devices can be signed out, which also ends requests that are still waiting |
 | Requests from other sites (CSRF) | Required header that other sites cannot set |
 | Injected script (XSS) | Messages are data, never HTML; `Content-Security-Policy` without inline scripts, with Trusted Types; HTML and SVG files are only saved |
 | Clickjacking | `frame-ancestors 'none'` |

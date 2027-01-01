@@ -64,10 +64,11 @@ impl Store {
             notify: DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? },
         })
     }
-    /// A person who may still use this server, their wishes for notices, and the version of their
-    /// personal settings.
-    pub async fn active(&self, user: Uuid) -> Result<(User, DefaultNotify, i64)> {
-        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar,notify_app,notify_mail,preferences_version FROM users WHERE id = $1 AND NOT deactivated AND NOT erased").bind(user).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
+    /// A person who may still use this server and is still signed in, their wishes for notices, and
+    /// the version of their personal settings.
+    pub async fn active(&self, s: &Session) -> Result<(User, DefaultNotify, i64)> {
+        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar,notify_app,notify_mail,preferences_version FROM users WHERE id = $1 AND NOT deactivated AND NOT erased
+             AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = $2 AND expires_at > now())").bind(s.user.id).bind(&s.token_hash).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         Ok((self.user_row(&r)?, DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? }, r.try_get("preferences_version")?))
     }
     pub async fn set_language(&self, user: Uuid, language: &str) -> Result<()> {

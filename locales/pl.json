@@ -511,6 +511,7 @@
   "set.device_seen": "ostatnio używane {date}",
   "set.device_remove": "Wyloguj: {name}",
   "set.device_ask": "Wylogować: {name}? Klucze wszystkich twoich rozmów zostaną odnowione.",
+  "set.device_going": "Wylogowywanie i odnawianie kluczy …",
   "set.org": "Odzyskiwanie przez twoją organizację",
   "set.org_yes": "Masz wyrażoną zgodę. {threshold} administratorów razem może otworzyć twoje konto.",
   "set.org_no": "Nie ma twojej zgody. Tylko ty możesz otworzyć swoje konto.",

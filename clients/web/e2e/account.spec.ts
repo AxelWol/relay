@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
-import { PASSWORD, person, settings, signOut, START, test } from './help';
+import { a11y, device, entry, newChannel, PASSWORD, person, settings, signOut, START, test, write } from './help';
 
 const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
 
@@ -71,3 +71,62 @@ function totp(base32: string, step = 0) {
   const o = (h.at(-1) ?? 0) & 15;
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
+
+test('several lost devices are signed out one after the other, without waiting', async ({ browser }) => {
+  test.slow();
+  const { page, context, user, check } = await person(browser, 'Lea');
+  await newChannel(page, 'Werkstatt');
+  await write(page, 'Der Schlüssel liegt oben');
+  const lost = [await device(browser, user), await device(browser, user)];
+  for (const l of lost) {
+    await entry(l.page, 'Werkstatt').click();
+    await expect(l.page.getByText('Der Schlüssel liegt oben')).toBeVisible();
+  }
+  // With many channels, renewing the keys takes long. Here it takes until the test lets it go on.
+  let go = () => {};
+  const held = new Promise<void>((ok) => { go = ok; });
+  await context.route('**/commits', async (r) => { await held; await r.continue(); });
+  let removed = 0;
+  page.on('request', (r) => { if (r.method() === 'DELETE' && r.url().includes('/v1/devices/')) removed++; });
+
+  const d = await settings(page, 'Your devices');
+  const rows = d.locator('.pane').getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  for (const n of [1, 2]) {
+    await rows.nth(n).getByRole('button', { name: /^Sign out / }).click();
+    await page.getByRole('dialog', { name: 'Sign out', exact: true }).getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(rows.nth(n).getByRole('status')).toHaveText('Signing out and renewing the keys …');
+    await expect.poll(() => removed, `device ${n}`).toBe(n);
+  }
+  // Both are out already, although the keys are still waiting: nothing of the conversations is left on their screens.
+  for (const l of lost) await expect(l.page.getByLabel('User name')).toBeVisible({ timeout: 5000 });
+  for (const l of lost) expect((await l.page.context().request.get(new URL('/v1/me', l.page.url()).href)).status()).toBe(401);
+  await a11y(page, 'devices while signing out');
+  // Pressing again does nothing.
+  await rows.nth(1).getByRole('button', { name: /^Sign out / }).click({ force: true });
+  await expect(page.getByRole('dialog', { name: 'Sign out', exact: true })).toHaveCount(0);
+  go();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByText('this device')).toBeVisible();
+  await expect(d.getByRole('heading', { name: 'Your devices', level: 3 })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await write(page, 'Jetzt liegt er woanders');
+  check();
+});
+
+test('a device that could not be signed out stays in the list, and says why', async ({ browser }) => {
+  const { page, context, user } = await person(browser, 'Tom');
+  await device(browser, user);
+  await context.route('**/v1/devices/*', (r) => r.abort());
+  const d = await settings(page, 'Your devices');
+  const rows = d.locator('.pane').getByRole('listitem');
+  const row = rows.nth(1);
+  await row.getByRole('button', { name: /^Sign out / }).click();
+  await page.getByRole('dialog', { name: 'Sign out', exact: true }).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(row.getByRole('alert')).toContainText(/\w/);
+  await expect(row.getByRole('status')).toHaveText('');
+  await context.unroute('**/v1/devices/*');
+  await row.getByRole('button', { name: /^Sign out / }).click();
+  await page.getByRole('dialog', { name: 'Sign out', exact: true }).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(rows).toHaveCount(1);
+});

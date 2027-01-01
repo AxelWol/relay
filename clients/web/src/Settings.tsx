@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { encode } from 'uqr';
 import { dateTime, language, type Lang, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
@@ -310,25 +310,45 @@ function Qr({ text, label }: { text: string; label: string }) {
   return <svg className="qr" role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} width="200" height="200"><rect width={size} height={size} fill="#fff" /><path d={path} fill="#000" /></svg>;
 }
 
+const seen = (d: Device) => t('set.device_seen', { date: dateTime(d.last_seen) });
+
+/**
+ * Each line works on its own. The server signs the device out at once, but renewing the keys of many
+ * channels takes a while, and nobody who has lost two devices should have to wait for that.
+ */
+function OtherDevice({ d, onGone }: { d: Device; onGone: () => Promise<void> }) {
+  const task = useTask();
+  const ask = useAsk();
+  const remove = async () => {
+    if (task.busy || !await ask(t('set.device_ask', { name: d.name }), t('set.sign_out'))) return;
+    if (await task.run(() => act(core.remove_device(d.id)))) await onGone().catch(() => {});
+  };
+  return (
+    <Line title={d.name} text={seen(d)} note={task.busy ? t('set.device_going') : undefined}
+      action={<button aria-disabled={task.busy} aria-label={t('set.device_remove', { name: d.name })} onClick={() => void remove()}>{t('set.sign_out')}</button>}>
+      {task.error && <Problem text={task.error} />}
+    </Line>
+  );
+}
+
 function Devices() {
   const [list, setList] = useState<Device[]>([]);
   const task = useTask();
   const { run } = task;
-  const ask = useAsk();
-  useEffect(() => void run(async () => setList(await core.devices())), [run]);
-  const remove = async (d: Device) => {
-    if (await ask(t('set.device_ask', { name: d.name }), t('set.sign_out'))) await run(async () => { await act(core.remove_device(d.id)); setList(await core.devices()); });
-  };
-  const seen = (d: Device) => t('set.device_seen', { date: dateTime(d.last_seen) });
+  const box = useRef<HTMLUListElement>(null);
+  const read = useCallback(async () => setList(await core.devices()), []);
+  useEffect(() => void run(read), [run, read]);
+  // The button that was pressed disappears with its line: go on at the heading.
+  useEffect(() => { if (list.length && !document.activeElement?.closest('dialog')) box.current?.closest('.pane')?.querySelector<HTMLElement>('h3')?.focus(); }, [list]);
   return (
     <>
       <Problem text={task.error} />
-      <ul className="box">
+      <ul className="box" ref={box}>
         {[...list].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => (
           <li key={d.id}>
             {d.current
               ? <SignOut title={<>{d.name} <span className="tag">{t('set.device_this')}</span></>} text={seen(d)} />
-              : <Line title={d.name} text={seen(d)} action={<button aria-label={t('set.device_remove', { name: d.name })} onClick={() => void remove(d)}>{t('set.sign_out')}</button>} />}
+              : <OtherDevice d={d} onGone={read} />}
           </li>
         ))}
       </ul>

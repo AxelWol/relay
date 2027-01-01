@@ -68,6 +68,9 @@ async fn change(app: &App, notice: &str) -> Option<Change> {
     if notice == "people" {
         return Some(Change::All);
     }
+    if let Some(hash) = notice.strip_prefix('-') {
+        return Some(Change::SignedOut(hash.to_owned()));
+    }
     if notice.starts_with('@') {
         return notice.parse().ok().map(Change::Person);
     }

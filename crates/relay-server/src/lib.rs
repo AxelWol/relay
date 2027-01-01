@@ -33,6 +33,8 @@ pub enum Change {
     Access(ChannelId, Arc<HashSet<UserAddr>>),
     /// Something that only this person sees, on all their devices.
     Person(UserAddr),
+    /// The session with this hash, in hexadecimal digits, is over.
+    SignedOut(String),
     All,
 }
 impl Change {
@@ -42,6 +44,8 @@ impl Change {
             Self::News(c) => channels.contains(c),
             Self::Access(c, now) => channels.contains(c) || now.contains(person),
             Self::Person(p) => p == person,
+            // Not the person, only one of their devices.
+            Self::SignedOut(_) => false,
             Self::All => true,
         }
     }

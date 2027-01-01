@@ -496,6 +496,7 @@
   "set.device_seen": "laatst gebruikt {date}",
   "set.device_remove": "{name} uitloggen",
   "set.device_ask": "{name} uitloggen? De sleutels van al je gesprekken worden vernieuwd.",
+  "set.device_going": "Uitloggen en sleutels vernieuwen …",
   "set.org": "Herstel door je organisatie",
   "set.org_yes": "Je hebt toegestemd. {threshold} beheerders samen kunnen je account openen.",
   "set.org_no": "Je hebt niet toegestemd. Alleen jij kunt je account openen.",

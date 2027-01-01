@@ -496,6 +496,7 @@
   "set.device_seen": "senest brugt {date}",
   "set.device_remove": "Log {name} ud",
   "set.device_ask": "Log {name} ud? Nøglerne til alle dine samtaler bliver fornyet.",
+  "set.device_going": "Logger ud og fornyer nøglerne …",
   "set.org": "Gendannelse via din organisation",
   "set.org_yes": "Du har sagt ja. {threshold} administratorer kan i fællesskab åbne din konto.",
   "set.org_no": "Du har ikke sagt ja. Kun du kan åbne din konto.",

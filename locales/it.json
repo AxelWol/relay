@@ -496,6 +496,7 @@
   "set.device_seen": "ultimo uso {date}",
   "set.device_remove": "Disconnetti {name}",
   "set.device_ask": "Disconnettere {name}? Le chiavi di tutte le tue conversazioni vengono rinnovate.",
+  "set.device_going": "Disconnessione e rinnovo delle chiavi …",
   "set.org": "Recupero tramite la tua organizzazione",
   "set.org_yes": "Hai acconsentito. {threshold} amministratori insieme possono aprire il tuo account.",
   "set.org_no": "Non hai acconsentito. Solo tu puoi aprire il tuo account.",

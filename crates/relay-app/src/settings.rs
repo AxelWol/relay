@@ -1,6 +1,6 @@
 //! Profile, display, security, devices, data.
 
-use crate::{auth::{RecoveryCode, apply_look, set_language}, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
+use crate::{auth::{RecoveryCode, apply_look, set_language}, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{EarlierKeys, Secret, prefs::Change};
 use relay_proto::{CredentialKind, DefaultNotify, DeviceInfo, GroupId, Notify, OrgRecoveryInfo};
@@ -60,7 +60,7 @@ fn SignOut(title: String, #[props(default)] tag: String, text: String) -> Elemen
     let error = (out.error)();
     rsx! {
         Line { title, tag, text, open: error.is_some(),
-            action: rsx! { button { onclick: move |_| ask(t("set.sign_out_ask"), t("set.sign_out"), move |()| out.run(async { let _ = client()?.logout().await; signed_out(); Ok(()) })), {t("set.sign_out")} } },
+            action: rsx! { button { onclick: move |_| ask(t("set.sign_out_ask"), t("set.sign_out"), move |()| out.run(async { sign_out(client()?).await; Ok(()) })), {t("set.sign_out")} } },
             Problem { text: error }
         }
     }
@@ -418,6 +418,36 @@ fn Qr(text: String, label: String) -> Element {
     }
 }
 
+/// Each line works on its own. The server signs the device out at once, but renewing the keys of many
+/// channels takes a while, and nobody who has lost two devices should have to wait for that.
+#[component]
+fn OtherDevice(d: DeviceInfo, list: Signal<Vec<DeviceInfo>>) -> Element {
+    let task = use_task();
+    let (busy, error, mut list) = ((task.busy)(), (task.error)(), list);
+    let remove = move |()| task.run(async move {
+        let c = client()?;
+        c.remove_device(d.id).await?;
+        refresh().await;
+        // The settings may be closed by now.
+        if let (Ok(new), Ok(mut l)) = (c.devices().await, list.try_write()) { *l = new; }
+        // The button that was pressed disappears with its line: go on at the heading.
+        dom::relay_lost();
+        Ok(())
+    });
+    let question = tv("set.device_ask", &[("name", &d.name)]);
+    rsx! {
+        Line { title: d.name.clone(), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]), note: if busy { t("set.device_going") } else { String::new() }, open: error.is_some(),
+            action: rsx! {
+                button { aria_disabled: "{busy}", aria_label: tv("set.device_remove", &[("name", &d.name)]),
+                    onclick: move |_| if !busy { ask(question.clone(), t("set.sign_out"), remove) },
+                    {t("set.sign_out")}
+                }
+            },
+            Problem { text: error }
+        }
+    }
+}
+
 #[component]
 fn Devices() -> Element {
     let mut list = use_signal(Vec::<DeviceInfo>::new);
@@ -431,14 +461,7 @@ fn Devices() -> Element {
             for d in devices {
                 li { key: "{d.id}",
                     if d.current { SignOut { title: d.name.clone(), tag: t("set.device_this"), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]) } } else {
-                        Line { title: d.name.clone(), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]),
-                            action: rsx! {
-                                button { aria_label: tv("set.device_remove", &[("name", &d.name)]),
-                                    onclick: move |_| ask(tv("set.device_ask", &[("name", &d.name)]), t("set.sign_out"), move |()| task.run(async move { let c = client()?; c.remove_device(d.id).await?; list.set(c.devices().await?); refresh().await; Ok(()) })),
-                                    {t("set.sign_out")}
-                                }
-                            },
-                        }
+                        OtherDevice { d, list }
                     }
                 }
             }
@@ -494,7 +517,11 @@ fn Data() -> Element {
             Line { text: t("set.erase_text"), open: sure(),
                 action: rsx! { button { class: "final", aria_expanded: "{sure}", onclick: move |_| sure.toggle(), {t("set.erase")} } },
                 Form { task: erase, danger: true, submit: t("set.erase"), working: t("auth.deriving"),
-                    onsubmit: move |()| erase.run(async move { client()?.erase_account(&Secret::Password(val(password))).await?; if let Some(u) = me() { platform::remember_password(&base(), u.name(), None).await; } signed_out(); Ok(()) }),
+                    onsubmit: move |()| {
+                        // Asked before: once the account is gone, the server ends the waiting request, and the app forgets who this was.
+                        let (base, user) = (base(), me());
+                        erase.run(async move { client()?.erase_account(&Secret::Password(val(password))).await?; if let Some(u) = user { platform::remember_password(&base, u.name(), None).await; } signed_out(); Ok(()) })
+                    },
                     Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true }
                 }
             }

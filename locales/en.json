@@ -496,6 +496,7 @@
   "set.device_seen": "last used {date}",
   "set.device_remove": "Sign out {name}",
   "set.device_ask": "Sign out {name}? The keys of all your conversations are renewed.",
+  "set.device_going": "Signing out and renewing the keys …",
   "set.org": "Recovery by your organisation",
   "set.org_yes": "You agreed. {threshold} administrators together can open your account.",
   "set.org_no": "You did not agree. Only you can open your account.",

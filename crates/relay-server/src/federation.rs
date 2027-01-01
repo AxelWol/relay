@@ -234,7 +234,7 @@ pub async fn deliver(app: Shared) {
             }
         }
         // Wake up for news or for the next attempt.
-        let next = async { while let Ok(Change::Person(_)) = changes.recv().await {} };
+        let next = async { while let Ok(Change::Person(_) | Change::SignedOut(_)) = changes.recv().await {} };
         let _ = tokio::time::timeout(Duration::from_secs(5), next).await;
         while changes.try_recv().is_ok() {}
     }

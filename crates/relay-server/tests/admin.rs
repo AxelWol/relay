@@ -119,6 +119,23 @@ async fn only_administrators_manage_the_server() {
 }
 
 #[tokio::test]
+async fn signing_out_and_blocking_end_waiting_requests() {
+    let s = TestServer::start("a.test").await;
+    let (root, anna, ben, carl) = (Me::new(&s, "root", ServerRole::Admin).await, Me::new(&s, "anna", ServerRole::Member).await, Me::new(&s, "ben", ServerRole::Member).await, Me::new(&s, "carl", ServerRole::Member).await);
+    for (who, action) in [(&anna, "sign_out"), (&ben, "block")] {
+        let since = who.get("/v1/sync").await["cursor"].as_str().unwrap().to_owned();
+        let (t, url) = (Instant::now(), format!("/v1/sync?since={since}&wait=20"));
+        let ((status, body), _) = tokio::join!(who.call(Method::GET, &url, Value::Null), async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            root.ok(Method::POST, "/v1/admin/accounts", json!({ "whom": { "users": [who.addr] }, "action": { "do": action } })).await
+        });
+        assert!(status == 401 && body["channels"].is_null() && t.elapsed() < Duration::from_secs(3), "{action}: {status} after {:?}", t.elapsed());
+    }
+    carl.get("/v1/sync").await;
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn groups_open_channels_and_teams() {
     let s = TestServer::start("a.test").await;
     let (root, anna, ben) = (Me::new(&s, "root", ServerRole::Admin).await, Me::new(&s, "anna", ServerRole::Member).await, Me::new(&s, "ben", ServerRole::Member).await);

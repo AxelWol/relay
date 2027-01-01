@@ -184,6 +184,7 @@ test('Windows app: remembers what it should, and a key file opens the account', 
     await expect(page.getByText('The key file was saved.')).toBeVisible();
     expect(readFileSync(keys, 'utf8')).toContain('relay-key-1');
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0);
     await signOut();
     await stop();
 
@@ -205,8 +206,11 @@ test('Windows app: remembers what it should, and a key file opens the account', 
     await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
     await page.getByRole('button', { name: 'Forgot your password?' }).click();
     await page.getByRole('button', { name: 'Use key file' }).click();
-    await page.getByLabel('Key file', { exact: true }).click();
+    const field = page.getByLabel('Key file', { exact: true });
+    await field.click();
     inFileWindow(pid(), keys);
+    // The window is gone a moment before the field has its file.
+    await expect.poll(() => field.evaluate((e) => (e as HTMLInputElement).files?.length)).toBe(1);
     await signIn();
   }, (data) => [`password of ${user} at http://${server} in ${data}`]);
 });
