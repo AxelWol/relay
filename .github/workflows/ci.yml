@@ -36,8 +36,10 @@ jobs:
       - run: cargo audit
       - name: Packages that .cargo/audit.toml excuses are not used
         run: |
-          for p in zbus zvariant; do
-            test -z "$(cargo tree --locked --workspace --all-features --target all -e all -i $p 2>/dev/null)"
+          for p in zbus@4 zvariant@4; do
+            # On its own line, so that an error of cargo stops the check, too.
+            used=$(cargo tree --locked --workspace --all-features --target all -e all -i $p)
+            test -z "$used"
           done
 
   web:
