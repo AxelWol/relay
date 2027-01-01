@@ -501,6 +501,7 @@
   "set.org_yes": "Hai acconsentito. {threshold} amministratori insieme possono aprire il tuo account.",
   "set.org_no": "Non hai acconsentito. Solo tu puoi aprire il tuo account.",
   "set.org_allow": "Acconsento",
+  "set.org_end": "Revoca il consenso",
   "set.data": "I tuoi dati",
   "set.export": "Scarica i miei dati",
   "set.export_text": "Tutto ciò che il server conserva su di te, in un file.",

@@ -501,6 +501,7 @@
   "set.org_yes": "Deu o seu consentimento. {threshold} administradores em conjunto podem abrir a sua conta.",
   "set.org_no": "Não deu o seu consentimento. Mais ninguém pode abrir a sua conta.",
   "set.org_allow": "Consentir",
+  "set.org_end": "Retirar o consentimento",
   "set.data": "Os seus dados",
   "set.export": "Descarregar os meus dados",
   "set.export_text": "Tudo o que o servidor guarda sobre si, num ficheiro.",

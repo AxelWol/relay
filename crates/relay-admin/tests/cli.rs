@@ -108,7 +108,7 @@ async fn two_administrators_recover_an_account() {
         assert!(anna.timeline(ch).await.messages.iter().any(|m| m.body == "Bitte nicht verlieren"));
 
         // Somebody who agrees later is covered, too; switching off removes everything.
-        early.allow_org_recovery().await.unwrap();
+        early.allow_org_recovery(true).await.unwrap();
         admin(&s, &["recovery", "disable", "--yes"], "").await.unwrap();
         assert!(admin(&s, &["recovery", "recover", "early"], "").await.is_err());
         let left: i64 = relay_store::sqlx::query_scalar("SELECT count(*) FROM users WHERE org_recovery IS NOT NULL").fetch_one(&s.app.store.pool).await.unwrap();

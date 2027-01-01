@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 const EPOCH_LABEL: &str = "relay epoch key v1";
-/// Key packages stay valid this long; clients replace them well before.
-const LIFETIME_SECS: u64 = 60 * 60 * 24 * 90;
+/// Key packages stay valid this long; clients replace them well before. Twelve weeks is the longest
+/// that MLS libraries usually accept, so that other clients do not refuse them.
+const LIFETIME_SECS: u64 = 60 * 60 * 24 * 7 * 12;
 
 fn err(e: impl std::fmt::Display) -> CryptoError {
     CryptoError::Group(e.to_string())
@@ -141,17 +142,30 @@ impl Device {
         Ok(kp.key_package().tls_serialize_detached().map_err(err)?.into())
     }
 
+    /// Whether a device can be added with this key package. Not if it expired, is damaged or was made
+    /// for other algorithms. Who it belongs to is checked when it is used.
+    pub fn can_add(&self, package: &B64) -> bool {
+        self.read_package(package).is_ok()
+    }
+    fn read_package(&self, package: &B64) -> Result<KeyPackage> {
+        let kp = KeyPackageIn::tls_deserialize_exact(&package.0)
+            .map_err(|_| CryptoError::Malformed("key package"))?
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(err)?;
+        if kp.ciphersuite() != self.suite.mls() {
+            return Err(CryptoError::Malformed("key package for other algorithms"));
+        }
+        Ok(kp)
+    }
+
     /// Checks key packages handed out by the server and returns them ready for use.
     fn check_packages(&self, keys: &[ClaimedKeys]) -> Result<Vec<(DeviceId, KeyPackage)>> {
         let mut out = vec![];
         for k in keys {
             for d in &k.devices {
-                let kp = KeyPackageIn::tls_deserialize_exact(&d.key_package.0)
-                    .map_err(|_| CryptoError::Malformed("key package"))?
-                    .validate(self.provider.crypto(), ProtocolVersion::Mls10)
-                    .map_err(err)?;
+                let kp = self.read_package(&d.key_package)?;
                 let c = check_leaf(self.suite, kp.leaf_node().credential(), kp.leaf_node().signature_key().as_slice())?;
-                if c.user != k.user || c.identity_key != k.identity_key || c.device != d.device || kp.ciphersuite() != self.suite.mls() {
+                if c.user != k.user || c.identity_key != k.identity_key || c.device != d.device {
                     return Err(CryptoError::UntrustedMember(k.user.to_string()));
                 }
                 out.push((d.device, kp));

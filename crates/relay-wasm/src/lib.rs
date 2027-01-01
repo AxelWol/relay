@@ -224,8 +224,8 @@ impl RelayClient {
     pub async fn disable_totp(&self, kind: String, current: JsValue) -> Js<()> {
         self.0.disable_totp(&secret(&kind, current)?).await.map_err(err)
     }
-    pub async fn allow_org_recovery(&self) -> Js<()> {
-        self.0.allow_org_recovery().await.map_err(err)
+    pub async fn allow_org_recovery(&self, yes: bool) -> Js<()> {
+        self.0.allow_org_recovery(yes).await.map_err(err)
     }
     pub async fn devices(&self) -> Js {
         out(&self.0.devices().await.map_err(err)?)

@@ -110,6 +110,7 @@ Choices apply at once; texts need *Save*. What cannot be undone is last, in red,
 ## Rules
 
 * Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.
+* `docs/api.md` describes every request, field and value. `crates/relay-server/tests/api_doc.rs` compares it with the code, `crates/relay-crypto/tests/api_vectors.rs` checks the test vectors, and the browser tests run the small client from `docs/examples`.
 * No text in code. Add each text to all files in `locales/`; a test compares them.
 * No `unsafe`, except in `relay-android` and in one function of `relay-plugin-sdk`.
 * No request to other servers, no fonts or scripts from outside.

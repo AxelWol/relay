@@ -219,7 +219,7 @@ Off by default. Decide about it with your data protection officer and works coun
 relay-admin recovery setup --shares 5 --threshold 3
 ```
 
-prints five parts. Give each to a different person, on paper; Relay does not keep them. People are asked and may refuse. Only for those who agreed can three of the five together run `relay-admin recovery recover kim`.
+prints five parts. Give each to a different person, on paper; Relay does not keep them. People are asked, may refuse, and can take their agreement back in the settings. Only for those who agreed can three of the five together run `relay-admin recovery recover kim`.
 
 ## Backup and restore
 

@@ -19,6 +19,8 @@ pub struct Client {
     pub(crate) st: Mutex<State>,
     /// What the server said last, and how often in a row something could not be fetched since.
     cursor: Now<(String, u32)>,
+    /// When there were enough keys on the server for being added to conversations.
+    keys_checked: Now<DateTime<Utc>>,
 }
 
 pub enum Secret {
@@ -248,14 +250,14 @@ impl Client {
             Err(Error::Offline(_)) => {}
             Err(e) => return Err(e),
         }
-        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default() };
+        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default() };
         let _ = c.prepare().await;
         Ok(Some(c))
     }
 
     async fn start(http: Http, storage: Arc<dyn Storage>, st: State) -> Result<Self> {
         let http = Http { token: st.token.clone(), ..http };
-        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default() };
+        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default() };
         c.prepare().await?;
         c.poll(0).await?;
         Ok(c)
@@ -274,7 +276,9 @@ impl Client {
     }
     pub(crate) async fn top_up(&self, st: &mut State) -> Result<()> {
         let n = self.http.get::<Value>("/v1/keys/count").await?["count"].as_u64().unwrap_or(0) as usize;
-        if n < KEY_PACKAGES / 2 { self.fresh_keys(st, KEY_PACKAGES - n, false).await } else { Ok(()) }
+        if n < KEY_PACKAGES / 2 { self.fresh_keys(st, KEY_PACKAGES - n, false).await?; }
+        *self.keys_checked.lock().unwrap_or_else(|e| e.into_inner()) = Utc::now();
+        Ok(())
     }
     async fn fresh_keys(&self, st: &mut State, n: usize, replace: bool) -> Result<()> {
         let packages = (0..n).map(|_| st.device.key_package(false)).collect::<relay_crypto::Result<Vec<_>>>()?;
@@ -304,6 +308,13 @@ impl Client {
     /// Waits up to `wait` seconds for news and takes them in. Returns whether anything changed.
     /// Call this in a loop.
     pub async fn poll(&self, wait: u64) -> Result<bool> {
+        // Keys are used up and expire, also while an app or a bot runs for months.
+        if Utc::now() - *self.keys_checked.lock().unwrap_or_else(|e| e.into_inner()) > chrono::Duration::days(1) {
+            // Only this waits for another try; messages arrive without it.
+            if let Err(e @ Error::Offline(_)) = self.top_up(&mut *self.st.lock().await).await {
+                return Err(e);
+            }
+        }
         let (since, failed) = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // Try again soon, but with growing pauses. News end the pause.
         let wait = if failed == 0 { wait } else { wait.min(1 << failed.min(5)) };
@@ -509,10 +520,15 @@ impl Client {
         self.http.call(Method::DELETE, "/v1/me/totp", &c).await
     }
     /// Lets the organisation recover this account. Only ever called after the person agreed.
-    pub async fn allow_org_recovery(&self) -> Result<()> {
+    /// Agrees that the organisation may recover the account, or takes that back.
+    pub async fn allow_org_recovery(&self, yes: bool) -> Result<()> {
         let st = self.st.lock().await;
-        let o = server_info(&st.base).await?.org_recovery.ok_or(Error::Invalid("no_org_recovery", "this server does not offer it"))?;
-        let sealed = recovery::seal_for_org(st.account.suite, &o.public_key, st.me(), &st.account.key)?;
+        let sealed = if yes {
+            let o = server_info(&st.base).await?.org_recovery.ok_or(Error::Invalid("no_org_recovery", "this server does not offer it"))?;
+            Some(recovery::seal_for_org(st.account.suite, &o.public_key, st.me(), &st.account.key)?)
+        } else {
+            None
+        };
         self.http.call(Method::PUT, "/v1/me/org-recovery", &json!({ "sealed": sealed })).await
     }
     pub async fn logout(&self) -> Result<()> {
@@ -545,7 +561,9 @@ impl Client {
 
     /// Gets keys for adding somebody and compares them with what is known about the person.
     pub(crate) async fn claim(&self, st: &mut State, u: &UserAddr) -> Result<ClaimedKeys> {
-        let k: ClaimedKeys = self.http.call(Method::POST, "/v1/keys/claim", &json!({ "user": u })).await?;
+        let mut k: ClaimedKeys = self.http.call(Method::POST, "/v1/keys/claim", &json!({ "user": u })).await?;
+        // One broken device must not keep the person out. It can join on its own later.
+        k.devices.retain(|d| st.device.can_add(&d.key_package));
         if &k.user != u || (!k.devices.is_empty() && !st.pin(u, &k.identity_key)) {
             return Err(Error::IdentityChanged(u.to_string()));
         }

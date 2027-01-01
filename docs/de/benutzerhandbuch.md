@@ -13,7 +13,7 @@ Mit Relay schreiben Sie Kolleginnen, Kollegen und Partnern. Sie brauchen die Adr
 
 **Ohne Einladung** beginnen Sie vielleicht als *neues Mitglied*. Dann finden Sie nur Kanäle, die für neue Personen offen sind, bis Ihre Administration Ihnen mehr gibt.
 
-Ihre Organisation fragt vielleicht, ob sie Ihr Konto wiederherstellen darf. Sie können Nein sagen. Bei Ja könnten mehrere Administratoren gemeinsam Ihre Nachrichten lesen; ein Hinweis erinnert Sie dauerhaft daran.
+Ihre Organisation fragt vielleicht, ob sie Ihr Konto wiederherstellen darf. Sie können Nein sagen. Bei Ja könnten mehrere Administratoren gemeinsam Ihre Nachrichten lesen; ein Hinweis erinnert Sie dauerhaft daran. Unter *Einstellungen → Anmeldung und Sicherheit* können Sie Ihre Meinung jederzeit ändern.
 
 ## Anmelden
 

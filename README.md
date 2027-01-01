@@ -130,6 +130,7 @@ The most important limits: no external audit, the web client has to trust the se
 |---|---|
 | People who chat | [Using Relay](docs/user-guide.md), [Relay benutzen](docs/de/benutzerhandbuch.md) |
 | Administrators | [Administration](docs/admin-guide.md), [Data protection](docs/privacy/gdpr.md), [Accessibility](docs/accessibility.md) |
+| Developers of other clients | [API and encryption](docs/api.md), with [test vectors](docs/api-vectors.json) and a [small client](docs/examples/first-client.mjs) |
 | Developers | [Architecture](docs/architecture.md), [Development](docs/development.md), [Plugins and bots](docs/plugins.md), [Features compared](docs/features.md) |
 
 ## Development

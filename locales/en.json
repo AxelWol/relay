@@ -501,6 +501,7 @@
   "set.org_yes": "You agreed. {threshold} administrators together can open your account.",
   "set.org_no": "You did not agree. Only you can open your account.",
   "set.org_allow": "Agree",
+  "set.org_end": "Withdraw consent",
   "set.data": "Your data",
   "set.export": "Download my data",
   "set.export_text": "Everything the server stores about you, as a file.",

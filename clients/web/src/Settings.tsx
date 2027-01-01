@@ -86,10 +86,10 @@ function Org() {
   const task = useTask();
   const threshold = snapshot?.server.org_recovery?.threshold;
   if (!threshold || !me) return null;
-  const allow = () => void task.run(async () => { await core.allow_org_recovery(); await loadMe(); });
+  const change = () => void task.run(async () => { await core.allow_org_recovery(!me.org_recovery); await loadMe(); });
   return (
     <Line title={t('set.org')} text={me.org_recovery ? t('set.org_yes', { threshold }) : <>{t('set.org_no')} {t('auth.org_recovery_hint', { threshold })}</>}
-      action={!me.org_recovery && <button aria-disabled={task.busy} onClick={() => { if (!task.busy) allow(); }}>{t('set.org_allow')}</button>}>
+      action={<button aria-disabled={task.busy} onClick={() => { if (!task.busy) change(); }}>{t(me.org_recovery ? 'set.org_end' : 'set.org_allow')}</button>}>
       {task.error && <Problem text={task.error} />}
     </Line>
   );

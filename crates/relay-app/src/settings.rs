@@ -279,7 +279,7 @@ fn Org(o: OrgRecoveryInfo) -> Element {
     let text = if yes { tv("set.org_yes", &[("threshold", &o.threshold)]) } else { format!("{} {}", t("set.org_no"), tv("auth.org_recovery_hint", &[("threshold", &o.threshold)])) };
     rsx! {
         Line { title: t("set.org"), text, open: error.is_some(),
-            action: rsx! { if !yes { button { aria_disabled: "{task.busy}", onclick: move |_| task.run(async { client()?.allow_org_recovery().await?; load_me().await }), {t("set.org_allow")} } } },
+            action: rsx! { button { aria_disabled: "{task.busy}", onclick: move |_| task.run(async move { client()?.allow_org_recovery(!yes).await?; load_me().await }), {t(if yes { "set.org_end" } else { "set.org_allow" })} } },
             Problem { text: error }
         }
     }

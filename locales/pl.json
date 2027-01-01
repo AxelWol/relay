@@ -516,6 +516,7 @@
   "set.org_yes": "Masz wyrażoną zgodę. {threshold} administratorów razem może otworzyć twoje konto.",
   "set.org_no": "Nie ma twojej zgody. Tylko ty możesz otworzyć swoje konto.",
   "set.org_allow": "Wyraź zgodę",
+  "set.org_end": "Wycofaj zgodę",
   "set.data": "Twoje dane",
   "set.export": "Pobierz moje dane",
   "set.export_text": "Wszystko, co serwer przechowuje o tobie, w jednym pliku.",

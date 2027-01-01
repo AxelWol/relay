@@ -11,6 +11,10 @@ use uuid::Uuid;
 const FREE_ATTEMPTS: i32 = 5;
 pub(crate) const SESSION_DAYS: i32 = 30;
 pub const MAX_KEY_PACKAGES: i64 = 100;
+/// Key packages are valid for 84 days. Devices replace them after this time…
+const RENEW_KEYS_DAYS: i32 = 60;
+/// … and nobody gets one that is older than this.
+const USE_KEYS_DAYS: i32 = 83;
 
 #[derive(Debug, Clone)]
 pub struct User {
@@ -357,27 +361,31 @@ impl Store {
             sqlx::query("INSERT INTO key_packages (id,device_id,package) VALUES ($1,$2,$3)").bind(Uuid::now_v7()).bind(device.0).bind(&p.0).execute(&mut *tx).await?;
         }
         // Keep only the newest; this also clears out packages about to expire.
-        sqlx::query("DELETE FROM key_packages WHERE NOT last_resort AND device_id = $1 AND (created_at < now() - interval '60 days' OR id NOT IN (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort ORDER BY id DESC LIMIT $2))")
-            .bind(device.0).bind(MAX_KEY_PACKAGES).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM key_packages WHERE NOT last_resort AND device_id = $1 AND (created_at < now() - make_interval(days => $3) OR id NOT IN (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort ORDER BY id DESC LIMIT $2))")
+            .bind(device.0).bind(MAX_KEY_PACKAGES).bind(RENEW_KEYS_DAYS).execute(&mut *tx).await?;
         tx.commit().await?;
         self.key_package_count(device).await
     }
+    /// How many single-use ones are left that will not expire soon. Zero if the reusable one is old,
+    /// so that the device replaces that, too.
     pub async fn key_package_count(&self, device: DeviceId) -> Result<i64> {
-        Ok(sqlx::query_scalar("SELECT count(*) FROM key_packages WHERE device_id = $1 AND NOT last_resort").bind(device.0).fetch_one(&self.pool).await?)
+        Ok(sqlx::query_scalar("SELECT CASE WHEN bool_or(last_resort AND NOT fresh) THEN 0 ELSE count(*) FILTER (WHERE fresh AND NOT last_resort) END FROM (SELECT last_resort, created_at > now() - make_interval(days => $2) AS fresh FROM key_packages WHERE device_id = $1) k")
+            .bind(device.0).bind(RENEW_KEYS_DAYS).fetch_one(&self.pool).await?)
     }
 
-    /// Hands out one key package per device. Single-use ones are handed out only once.
+    /// Hands out one key package per device. Single-use ones are handed out only once. A device
+    /// without any that is still valid is left out.
     pub async fn claim_keys(&self, username: &str) -> Result<ClaimedKeys> {
         let mut tx = self.pool.begin().await?;
         let u = sqlx::query("SELECT id, identity_key FROM users WHERE username = $1 AND NOT deactivated AND NOT erased").bind(username).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM devices WHERE user_id = $1 ORDER BY id").bind(u.try_get::<Uuid, _>("id")?).fetch_all(&mut *tx).await?;
         let mut devices = vec![];
         for d in ids {
-            let once: Option<Vec<u8>> = sqlx::query_scalar("DELETE FROM key_packages WHERE id = (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING package")
-                .bind(d).fetch_optional(&mut *tx).await?;
+            let once: Option<Vec<u8>> = sqlx::query_scalar("DELETE FROM key_packages WHERE id = (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort AND created_at > now() - make_interval(days => $2) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING package")
+                .bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await?;
             let p = match once {
                 Some(p) => Some(p),
-                None => sqlx::query_scalar("SELECT package FROM key_packages WHERE device_id = $1 AND last_resort").bind(d).fetch_optional(&mut *tx).await?,
+                None => sqlx::query_scalar("SELECT package FROM key_packages WHERE device_id = $1 AND last_resort AND created_at > now() - make_interval(days => $2)").bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await?,
             };
             devices.extend(p.map(|p: Vec<u8>| ClaimedDevice { device: DeviceId(d), key_package: p.into() }));
         }

@@ -121,7 +121,7 @@ If the server goes back to an earlier state, group keys on the devices are ahead
 ## Recovery by the organisation
 
 Off by default. `relay-admin recovery setup` creates a key pair, splits the private key with Shamir's scheme and forgets it. A person who agrees locks a copy of the
-account key with the public key. To use it, the agreed number of administrators must enter their parts.
+account key with the public key, and can withdraw this at any time: then the server deletes the copy. To use it, the agreed number of administrators must enter their parts.
 
 ## What this does not give you
 

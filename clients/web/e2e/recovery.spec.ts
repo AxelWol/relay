@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import { a11y, DEV, entry, mailCode, PASSWORD, person, settings, signOut, startChat, test, write } from './help';
 
@@ -128,4 +129,38 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await expect(page.locator('.body', { hasText: 'nur für mich' })).toBeVisible();
   anna.check();
   ben.check();
+});
+
+test('consent to recovery by the organisation can be given and taken back', async ({ browser }) => {
+  const { page, context } = await person(browser, 'Olga');
+  // The test server does not offer it, because then every sign-up would ask. So it is added here.
+  const vectors = JSON.parse(readFileSync('../../docs/api-vectors.json', 'utf8')) as { suites: { crypto_profile: string; org_recovery: { public_key: string } }[] };
+  const sent: (string | null)[] = [];
+  const offer = (info: Record<string, unknown>) => ({ ...info, org_recovery: { public_key: vectors.suites.find((s) => s.crypto_profile === info['crypto_profile'])?.org_recovery.public_key, threshold: 2, shares: 3 } });
+  await context.route('**/.well-known/relay', async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: offer(await answer.json() as Record<string, unknown>) });
+  });
+  await context.route('**/v1/sync?*', async (r) => {
+    // A waiting request ends when the page closes.
+    const answer = await r.fetch().catch(() => null);
+    if (!answer) return;
+    const news = await answer.json() as { server: Record<string, unknown> };
+    await r.fulfill({ response: answer, json: { ...news, server: offer(news.server) } });
+  });
+  await context.route('**/v1/me', async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...await answer.json() as object, org_recovery: !!sent.at(-1) } });
+  });
+  await context.route('**/v1/me/org-recovery', async (r) => { sent.push((r.request().postDataJSON() as { sealed: string | null }).sealed); await r.fulfill({ status: 204 }); });
+  await page.reload();
+  await inside(page);
+  const d = await settings(page, 'Sign-in and security');
+  await expect(d.getByText('You did not agree.')).toBeVisible();
+  await d.getByRole('button', { name: 'Agree', exact: true }).click();
+  await expect(d.getByText('You agreed. 2 administrators together can open your account.')).toBeVisible();
+  await a11y(page, 'consent to recovery');
+  await d.getByRole('button', { name: 'Withdraw consent' }).click();
+  await expect(d.getByText('You did not agree.')).toBeVisible();
+  expect(sent).toEqual([expect.any(String), null]);
 });

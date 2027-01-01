@@ -362,3 +362,30 @@ async fn settings_changed_without_a_connection_arrive_later() {
     assert_eq!(phone.snapshot().await.prefs.favourites, [ch], "at once on this device");
     s.stop().await;
 }
+
+#[tokio::test]
+async fn consent_to_recovery_can_be_taken_back() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let me = async || anna.api("GET", "/v1/me", &Value::Null).await.unwrap()["org_recovery"].clone();
+    let blob = async || relay_store::sqlx::query_scalar::<_, Option<Vec<u8>>>("SELECT org_recovery FROM users WHERE username = 'anna'").fetch_one(&s.app.store.pool).await.unwrap();
+    assert!(anna.allow_org_recovery(true).await.is_err(), "the server does not offer it");
+
+    let suite = relay_crypto::suite::Suite(s.app.cfg.profile);
+    let (public_key, shares) = relay_crypto::recovery::setup(suite, 2, 3).unwrap();
+    s.app.store.set_setting("org_recovery", Some(&OrgRecoveryInfo { public_key, threshold: 2, shares: 3 })).await.unwrap();
+    anna.allow_org_recovery(true).await.unwrap();
+    assert_eq!(me().await, true);
+    let sealed = B64(blob().await.unwrap());
+    relay_crypto::recovery::open_with_shares(suite, &shares[..2], &anna.me().await, &sealed).unwrap();
+
+    anna.allow_org_recovery(false).await.unwrap();
+    assert_eq!((me().await, blob().await), (json!(false), None), "nothing is left on the server");
+
+    // Also when the organisation has stopped offering it.
+    anna.allow_org_recovery(true).await.unwrap();
+    s.app.store.set_setting::<OrgRecoveryInfo>("org_recovery", None).await.unwrap();
+    anna.allow_org_recovery(false).await.unwrap();
+    assert_eq!(me().await, false);
+    s.stop().await;
+}

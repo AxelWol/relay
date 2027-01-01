@@ -236,6 +236,47 @@ async fn keys_are_single_use_and_vault_is_stable() {
 }
 
 #[tokio::test]
+async fn old_keys_are_renewed_and_never_handed_out() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    db.user("anna", ServerRole::Member).await;
+    let device = DeviceId(sqlx::query_scalar("SELECT id FROM devices").fetch_one(&s.pool).await.unwrap());
+    let upload = || KeyPackageUpload { packages: (1..=40).map(|i| B64(vec![i])).collect(), last_resort: Some(B64(vec![99])), replace: false };
+    let age = async |days: i32, what: &str| { sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE key_packages SET created_at = now() - make_interval(days => $1) WHERE {what}"))).bind(days).execute(&s.pool).await.unwrap(); };
+    assert_eq!(s.add_key_packages(device, &upload()).await.unwrap(), 40);
+    // A quiet device: nobody used its keys.
+    age(61, "true").await;
+    assert_eq!(s.key_package_count(device).await.unwrap(), 0, "time for new ones");
+    assert_eq!(s.claim_keys("anna").await.unwrap().devices[0].key_package.0, [1], "but still good");
+    age(84, "NOT last_resort").await;
+    assert_eq!(s.claim_keys("anna").await.unwrap().devices[0].key_package.0, [99]);
+    age(84, "true").await;
+    assert!(s.claim_keys("anna").await.unwrap().devices.is_empty());
+    assert_eq!(s.add_key_packages(device, &upload()).await.unwrap(), 40);
+    // The reusable one counts as well.
+    age(61, "last_resort").await;
+    assert_eq!(s.key_package_count(device).await.unwrap(), 0);
+    db.close().await;
+}
+
+#[tokio::test]
+async fn a_device_goes_with_its_session() {
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (anna, ben) = (db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await);
+    s.cleanup(365).await.unwrap();
+    let devices = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM devices").fetch_one(&s.pool).await.unwrap();
+    assert_eq!(devices().await, 2, "new ones may still be signing in");
+    sqlx::query("UPDATE devices SET created_at = now() - interval '2 days'").execute(&s.pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (token_hash,user_id,device_id,label,expires_at) SELECT decode('01','hex'), user_id, id, '', now() + interval '1 day' FROM devices WHERE user_id = $1").bind(anna.id).execute(&s.pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (token_hash,user_id,device_id,label,expires_at) SELECT decode('02','hex'), user_id, id, '', now() - interval '1 day' FROM devices WHERE user_id = $1").bind(ben.id).execute(&s.pool).await.unwrap();
+    s.cleanup(365).await.unwrap();
+    let left: uuid::Uuid = sqlx::query_scalar("SELECT user_id FROM devices").fetch_one(&s.pool).await.unwrap();
+    assert_eq!((devices().await, left), (1, anna.id));
+    db.close().await;
+}
+
+#[tokio::test]
 async fn audit_log_shows_tampering() {
     let db = TestDb::new("a.test").await;
     let s = &db.store;

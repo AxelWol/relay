@@ -50,4 +50,4 @@ A bot is an account with the role `bot` that uses the library `relay-client`. In
 
 People talk to a bot by mentioning it, such as `@robo`, or in a conversation with it. A message names the mentioned accounts in `mentions`, so a bot does not have to search the text. A bot also sees messages that begin with `/` in its channels and can answer them, but the message field does not suggest such commands.
 
-`relay-admin invite --role bot` creates the invitation. `crates/relay-client/tests/client.rs` shows how to register, read and write.
+`relay-admin invite --role bot` creates the invitation. `crates/relay-client/tests/client.rs` shows how to register, read and write. A bot in another language can use the [API](api.md) directly.

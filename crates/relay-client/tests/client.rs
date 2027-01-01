@@ -556,6 +556,21 @@ async fn running_devices_accept_a_new_one() {
 
 /// Every device of the person who creates a channel wants to set it up. The slower ones join.
 #[tokio::test]
+async fn one_broken_device_does_not_lock_a_person_out() {
+    let s = TestServer::start("a.test").await;
+    let (anna, ben) = (new(&s, "anna").await, new(&s, "ben").await);
+    let phone = login(&s, "ben", pw()).await.unwrap();
+    // As if another program had made a mistake.
+    phone.api("POST", "/v1/keys", &serde_json::json!({ "packages": ["AAAA"], "last_resort": "AAAA", "replace": true })).await.unwrap();
+    let ch = anna.create_channel(channel("plan", SecurityLevel::Protected)).await.unwrap();
+    anna.add_member(ch, &ben.me().await, Role::Member).await.unwrap();
+    anna.send(ch, Content::text("Hallo Ben")).await.unwrap();
+    assert_eq!(texts(&ben, ch).await, ["Hallo Ben"]);
+    assert_eq!(texts(&phone, ch).await, ["Hallo Ben"], "it joins on its own");
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn several_devices_set_up_a_new_channel() {
     let s = TestServer::start("a.test").await;
     let anna = new(&s, "anna").await;

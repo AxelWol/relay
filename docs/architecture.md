@@ -52,6 +52,8 @@ reached from outside.
 Both clients use the same `relay-client`, `relay-crypto`, style sheet and texts, and the same browser
 tests run against both. A flaw in the encryption has to be fixed only once.
 
+Others can write their own clients: [API and encryption](api.md) describes every request and every format.
+
 ## Conversations
 
 A **server** has people, groups, teams and channels. A **team** is a place with channels of its own. A **channel** may belong to a

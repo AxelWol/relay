@@ -13,7 +13,7 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Profile picture, only if somebody chooses one | Recognising each other | yes, also on connected servers with common channels | removed by the person, or erasure |
 | Favourites, categories, folded groups, archive, colours, language in the app | Same view on all devices | **no** | erasure |
 | Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
-| Devices, last use | Security | yes | signed out or erasure |
+| Devices, last use | Security | yes | signed out, unused for 30 days (adjustable) or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |
 | E-mail address, only if somebody enters one | Notices, new password | **no** in the database (sealed with the master key); yes for whoever controls the running server | removed by the person, or erasure |
 | Choice of notifications, language | Notices | yes | erasure |

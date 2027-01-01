@@ -501,6 +501,7 @@
   "set.org_yes": "Je hebt toegestemd. {threshold} beheerders samen kunnen je account openen.",
   "set.org_no": "Je hebt niet toegestemd. Alleen jij kunt je account openen.",
   "set.org_allow": "Toestemmen",
+  "set.org_end": "Toestemming intrekken",
   "set.data": "Je gegevens",
   "set.export": "Mijn gegevens downloaden",
   "set.export_text": "Alles wat de server over je bewaart, als bestand.",

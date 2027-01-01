@@ -13,7 +13,7 @@ Relay is for writing to colleagues and partners. You need the address of your se
 
 **Without an invitation** you may start as a *new member*. You then find only the channels that are open to new people, until an administrator gives you more.
 
-Your organisation may ask whether it may restore your account. You can say no. If you say yes, several administrators together could read your messages, and a notice reminds you of that.
+Your organisation may ask whether it may restore your account. You can say no. If you say yes, several administrators together could read your messages, and a notice reminds you of that. You can change your mind at any time under *Settings → Sign-in and security*.
 
 ## Sign in
 

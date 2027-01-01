@@ -244,16 +244,17 @@ async fn disable_totp(State(app): S, Auth(s): Auth, Input(c): Input<Confirm>) ->
 }
 #[derive(Deserialize)]
 struct OrgRecovery {
-    sealed: B64,
+    /// `None` takes the agreement back.
+    sealed: Option<B64>,
 }
 async fn org_recovery(State(app): S, Auth(s): Auth, Input(r): Input<OrgRecovery>) -> Done {
-    if app.store.org_recovery().is_none() {
+    if r.sealed.is_some() && app.store.org_recovery().is_none() {
         return Err(fail(ErrorCode::BadRequest, "this server does not offer recovery by the organisation"));
     }
-    if r.sealed.0.len() > 8192 {
+    if r.sealed.as_ref().is_some_and(|b| b.0.len() > 8192) {
         return Err(fail(ErrorCode::BadRequest, "invalid data"));
     }
-    app.store.set_org_recovery_blob(s.user.id, Some(&r.sealed)).await?;
+    app.store.set_org_recovery_blob(s.user.id, r.sealed.as_ref()).await?;
     DONE
 }
 async fn export(State(app): S, Auth(s): Auth) -> Answer<Json<Value>> {

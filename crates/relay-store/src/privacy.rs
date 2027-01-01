@@ -97,6 +97,9 @@ impl Store {
         let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = jsonb_build_object('target', e.id), search = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
         let old_commits = sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND at < now() - make_interval(days => $1) AND payload->>'commit' <> ''").bind(COMMIT_DAYS).execute(&mut *tx).await?.rows_affected();
         let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
+        // A device belongs to one session. Without it, nobody can ever use the device again, but others
+        // would still add it to conversations. The day leaves time for signing in.
+        sqlx::query("DELETE FROM devices d WHERE created_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = d.id)").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM email_codes WHERE expires_at < now()").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
         Self::drop_old_avatars(&mut tx, &self.server).await?;

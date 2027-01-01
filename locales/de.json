@@ -501,6 +501,7 @@
   "set.org_yes": "Sie haben zugestimmt. {threshold} Administratoren gemeinsam können Ihr Konto öffnen.",
   "set.org_no": "Sie haben nicht zugestimmt. Nur Sie können Ihr Konto öffnen.",
   "set.org_allow": "Zustimmen",
+  "set.org_end": "Zustimmung widerrufen",
   "set.data": "Ihre Daten",
   "set.export": "Meine Daten herunterladen",
   "set.export_text": "Alles, was der Server über Sie speichert, als Datei.",

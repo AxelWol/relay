@@ -207,6 +207,27 @@ fn a_rejected_change_leaves_no_trace() {
 }
 
 #[test]
+fn key_packages_suit_other_mls_libraries() {
+    use openmls::prelude::{KeyPackageIn, ProtocolVersion, tls_codec::Deserialize};
+    use openmls_traits::OpenMlsProvider;
+    let provider = openmls_rust_crypto::OpenMlsRustCrypto::default();
+    for p in PROFILES {
+        let (a, b) = (device(&account("anna", p)), device(&account("bob", p)));
+        for last in [false, true] {
+            let kp = b.key_package(last).unwrap();
+            assert!(a.can_add(&kp));
+            let kp = KeyPackageIn::tls_deserialize_exact(&kp.0).unwrap().validate(provider.crypto(), ProtocolVersion::Mls10).unwrap();
+            assert!(kp.life_time().has_acceptable_range(), "others may refuse a longer lifetime");
+        }
+        let mut damaged = b.key_package(false).unwrap();
+        *damaged.0.last_mut().unwrap() ^= 1;
+        assert!(!a.can_add(&damaged) && !a.can_add(&B64(vec![1, 2, 3])));
+        let other = PROFILES.into_iter().find(|x| *x != p).unwrap();
+        assert!(!a.can_add(&device(&account("carl", other)).key_package(false).unwrap()));
+    }
+}
+
+#[test]
 fn last_resort_package_can_be_used_twice() {
     let p = CryptoProfile::HybridPq;
     let (anna, bob) = (account("anna", p), account("bob", p));
