@@ -46,9 +46,7 @@ pub fn Place(c: ChannelView) -> Element {
     let options: Vec<_> = [(String::new(), t("place.none"))].into_iter().chain(prefs.categories.iter().map(|x| (x.id.to_string(), x.name.clone()))).chain([("new".to_owned(), format!("{} …", t("place.new")))]).collect();
     let mine = put_away(&c);
     rsx! {
-        section {
-            h3 { {t("place.title")} }
-            p { class: "hint", {t("place.text")} }
+        Group { top: true, title: t("place.title"), text: t("place.text"),
             Check { label: t("place.favourite"), checked: prefs.favourites.contains(&ch), onchange: move |on| task.after(prefer(Change::Favourite { channel: ch, on })) }
             Select { label: t("place.category"), value: now, options, onchange: move |v: String| {
                 fresh.set(v == "new");
@@ -67,13 +65,12 @@ pub fn Place(c: ChannelView) -> Element {
                     Field { label: t("place.new_name"), value: name, required: true, focus: true }
                 }
             } else { Problem { text: (task.error)() } }
-            div { class: "buttons",
-                if !c.archived { button { aria_describedby: "put{ch}", onclick: { let c = c.clone(); move |_| put(&c, archive) }, {t("archive.put")} } }
-                if c.archived && (mine || c.can.settings) { button { onclick: { let c = c.clone(); move |_| restore(&c, archive) }, {t("archive.back")} } }
-                button { onclick: move |_| backup.set(true), {t("backup.title")} " …" }
-                if may_delete(&c) && (c.archived || c.info.kind == ChannelKind::Direct) { button { class: "danger", onclick: { let c = c.clone(); move |_| remove(&c, archive) }, {t("archive.delete")} } }
+            if !c.archived { Line { text: t("archive.put_text"), action: rsx! { button { onclick: { let c = c.clone(); move |_| put(&c, archive) }, {t("archive.put")} } } } }
+            if c.archived && (mine || c.can.settings) {
+                Line { text: t(if c.info.archived { "archive.closed" } else { "archive.mine" }), action: rsx! { button { onclick: { let c = c.clone(); move |_| restore(&c, archive) }, {t("archive.back")} } } }
             }
-            if !c.archived { p { class: "hint", id: "put{ch}", {t("archive.put_text")} } }
+            Line { text: t("backup.text"), action: rsx! { button { onclick: move |_| backup.set(true), {t("backup.title")} " …" } } }
+            if may_delete(&c) && (c.archived || c.info.kind == ChannelKind::Direct) { div { button { class: "with-icon final", onclick: { let c = c.clone(); move |_| remove(&c, archive) }, Icon { name: "bin" } {t("archive.delete")} } } }
             Problem { text: (archive.error)() }
             if backup() { BackupDialog { c, onclose: move |()| backup.set(false) } }
         }
@@ -126,11 +123,9 @@ fn Away(c: ChannelView, onopen: EventHandler<()>) -> Element {
                     button { class: "link", aria_label: tv("archive.open", &vars), onclick: move |_| onopen.call(()), "{name}" } br {}
                     span { class: "quiet small", if c.info.archived { {t("archive.closed")} } else { {t("archive.mine")} } }
                 }
-            }
-            div { class: "buttons",
                 if put_away(&c) || c.can.settings { button { aria_label: tv("archive.back_name", &vars), onclick: { let c = c.clone(); move |_| restore(&c, task) }, {t("archive.back")} } }
-                button { aria_label: tv("backup.name", &vars), onclick: move |_| backup.set(true), {t("backup.title")} " …" }
-                if may_delete(&c) { button { class: "danger", aria_label: tv("archive.delete_name", &vars), onclick: { let c = c.clone(); move |_| remove(&c, task) }, {t("archive.delete")} } }
+                IconButton { icon: "data", label: tv("backup.name", &vars), onclick: move |()| backup.set(true) }
+                if may_delete(&c) { IconButton { icon: "bin", risky: true, label: tv("archive.delete_name", &vars), onclick: { let c = c.clone(); move |()| remove(&c, task) } } }
             }
             Problem { text: (task.error)() }
             if backup() { BackupDialog { c, onclose: move |()| backup.set(false) } }
@@ -150,7 +145,7 @@ pub fn ArchiveDialog(onclose: EventHandler<()>) -> Element {
             p { {t("archive.text")} }
             if some { Field { label: t("archive.find"), value: q, focus: true } }
             p { role: "status", class: "hint", "{none}" }
-            ul { class: "plain-list",
+            ul { class: "box",
                 for c in list { Away { key: "{c.id}", onopen: { let id = c.id; move |()| { onclose.call(()); go(open(Some(id))) } }, c } }
             }
         }
@@ -171,24 +166,24 @@ pub fn ArrangeDialog(onclose: EventHandler<()>) -> Element {
     rsx! {
         Dialog { title: t("side.arrange"), onclose,
             p { class: "hint", {t("place.text")} }
-            Select { label: t("place.newest"), value: count, options, onchange: move |v: String| if let Ok(count) = v.parse() { change.after(prefer(Change::Newest { count })) } }
+            Group { Select { label: t("place.newest"), value: count, options, onchange: move |v: String| if let Ok(count) = v.parse() { change.after(prefer(Change::Newest { count })) } } }
             h3 { {t("place.category")} }
             if last == 0 { p { {t("place.empty")} } }
-            ul { class: "plain-list",
+            ul { class: "box",
                 for (i, c) in prefs.categories.into_iter().enumerate() {
                     li { key: "{c.id}",
                         if edit() == Some(c.id) {
-                            Form { task: change, submit: t("common.save"), onsubmit: move |()| change.run(async move { prefer(Change::Category { id: c.id, name: val(text).trim().to_owned() }).await?; edit.set(None); Ok(()) }),
+                            Form { look: "inline", task: change, submit: t("common.save"), onsubmit: move |()| change.run(async move { prefer(Change::Category { id: c.id, name: val(text).trim().to_owned() }).await?; edit.set(None); Ok(()) }),
                                 Field { label: t("place.new_name"), value: text, required: true, focus: true }
                             }
                             button { onclick: move |_| edit.set(None), {t("common.cancel")} }
                         } else {
                             div { class: "row",
                                 span { class: "grow", "{c.name} " span { class: "quiet small", {tn("place.count", c.channels.len(), &[])} } }
-                                if i > 0 { button { class: "plain", aria_label: tv("place.up", &[("name", &c.name)]), title: tv("place.up", &[("name", &c.name)]), onclick: move |_| change.run(prefer(Change::MoveCategory { id: c.id, to: i - 1 })), "▲" } }
-                                if i + 1 < last { button { class: "plain", aria_label: tv("place.down", &[("name", &c.name)]), title: tv("place.down", &[("name", &c.name)]), onclick: move |_| change.run(prefer(Change::MoveCategory { id: c.id, to: i + 1 })), "▼" } }
-                                button { class: "plain", aria_label: tv("place.rename", &[("name", &c.name)]), onclick: { let n = c.name.clone(); move |_| { text.set(n.clone()); edit.set(Some(c.id)) } }, {t("place.rename_short")} }
-                                button { class: "plain", aria_label: tv("place.remove", &[("name", &c.name)]), onclick: { let n = c.name.clone(); move |_| ask(tv("place.remove_ask", &[("name", &n)]), t("common.remove"), move |()| change.run(prefer(Change::RemoveCategory { id: c.id }))) }, {t("common.remove")} }
+                                if i > 0 { IconButton { icon: "up", label: tv("place.up", &[("name", &c.name)]), onclick: move |()| change.run(prefer(Change::MoveCategory { id: c.id, to: i - 1 })) } }
+                                if i + 1 < last { IconButton { icon: "down", label: tv("place.down", &[("name", &c.name)]), onclick: move |()| change.run(prefer(Change::MoveCategory { id: c.id, to: i + 1 })) } }
+                                IconButton { icon: "edit", label: tv("place.rename", &[("name", &c.name)]), onclick: { let n = c.name.clone(); move |()| { text.set(n.clone()); edit.set(Some(c.id)) } } }
+                                IconButton { icon: "bin", label: tv("place.remove", &[("name", &c.name)]), onclick: { let n = c.name.clone(); move |()| ask(tv("place.remove_ask", &[("name", &n)]), t("common.remove"), move |()| change.run(prefer(Change::RemoveCategory { id: c.id }))) } }
                             }
                         }
                     }
@@ -196,7 +191,7 @@ pub fn ArrangeDialog(onclose: EventHandler<()>) -> Element {
             }
             if edit.read().is_none() { Problem { text: (change.error)() } }
             h3 { {t("place.new")} }
-            Form { task, submit: t("place.create"),
+            Form { look: "inline", task, submit: t("place.create"),
                 onsubmit: move |()| task.run(async move { prefer(Change::Category { id: CategoryId::new(), name: val(name).trim().to_owned() }).await?; name.set(String::new()); Ok(()) }),
                 Field { label: t("place.new_name"), value: name, required: true }
             }

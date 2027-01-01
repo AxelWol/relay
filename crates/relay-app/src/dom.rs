@@ -11,6 +11,7 @@ mod js {
         pub fn relay_focus(id: &str);
         pub fn relay_fill(id: &str, old: &str, value: &str);
         pub fn relay_to(id: &str);
+        pub fn relay_head(id: &str);
         pub fn relay_end(id: &str);
         pub fn relay_begin(id: &str, mark: &str);
         pub fn relay_keep(id: &str);
@@ -104,6 +105,7 @@ page! {
     relay_focus(id);
     relay_fill(id, old, value);
     relay_to(id);
+    relay_head(id);
     relay_end(id);
     relay_begin(id, mark);
     relay_keep(id);

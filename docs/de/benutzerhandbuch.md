@@ -123,7 +123,7 @@ Dürfen Personen von verbundenen Servern teilnehmen, liegen Kopien der Nachricht
 
 ## Benachrichtigungen
 
-In den Einstellungen legen Sie fest, was für alle Unterhaltungen gilt, in den Details einer Unterhaltung, was nur für diese gilt.
+Unter *Einstellungen → Benachrichtigungen* legen Sie fest, was für alle Unterhaltungen gilt, in den Details einer Unterhaltung, was nur für diese gilt.
 
 * **Auf Ihren Geräten:** sofort, stündlich, täglich, wöchentlich oder nie. Das geht, solange Relay geöffnet ist, auch im Hintergrund. Der Browser fragt vorher um Erlaubnis.
 * **Per E-Mail:** mit derselben Auswahl. Tragen Sie zuerst Ihre Adresse ein und bestätigen Sie sie mit einem Code. Sie bekommen nur Post über Nachrichten, die Sie noch nicht gelesen haben.
@@ -170,6 +170,19 @@ Die Webseite kommt von Ihrem Server. Müssen Sie sich vor dem Betreiber schütze
 
 Relay funktioniert mit Tastatur und Screenreader, in hellen und dunklen Farben und mit Schrift auf 200 Prozent. Tab führt von Bereich zu Bereich; das erste Tab bietet einen Sprung zu den Nachrichten an. In Listen nehmen Sie die Pfeiltasten. Neue Nachrichten werden vorgelesen. Bitte melden Sie Barrieren Ihrer Administration.
 
+## Einstellungen
+
+Die *Einstellungen* unten in der Liste haben sechs Bereiche. Am Computer stehen ihre Namen links, auf dem Telefon hinter der Taste ☰ oben.
+
+| Bereich | Was Sie dort tun |
+|---|---|
+| Profil | Bild und Name, Ihre Adresse für Menschen auf anderen Servern, abmelden |
+| Darstellung | Sprache und Farben |
+| Benachrichtigungen | Auf Ihren Geräten und per E-Mail, Ihre E-Mail-Adresse |
+| Anmeldung und Sicherheit | Passwort, zweiter Faktor, Passkey, Wiederherstellungscode, Schlüsseldatei |
+| Ihre Geräte | Sehen, wo Sie angemeldet sind, und ein Gerät abmelden |
+| Ihre Daten | Alles herunterladen, Ihr Konto löschen |
+
 ## Hilfe
 
 | Problem | Lösung |
@@ -185,4 +198,4 @@ Relay funktioniert mit Tastatur und Screenreader, in hellen und dunklen Farben u
 
 ## Ihre Daten
 
-In den Einstellungen laden Sie alles herunter, was der Server über Sie speichert, und löschen Ihr Konto. Löschen lässt sich nicht rückgängig machen.
+Unter *Einstellungen → Ihre Daten* laden Sie alles herunter, was der Server über Sie speichert, und löschen Ihr Konto. Löschen lässt sich nicht rückgängig machen.

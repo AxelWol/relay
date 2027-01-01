@@ -128,7 +128,7 @@ pub fn GroupChoice(label: String, value: Signal<Chosen>) -> Element {
             Some((_, name)) => rsx! {
                 p { class: "row",
                     span { class: "grow", "{label}: " strong { "{name}" } }
-                    button { r#type: "button", class: "plain", aria_label: tv("details.remove", &[("name", &name)]), onclick: move |_| value.set(None), {t("common.remove")} }
+                    IconButton { icon: "close", label: tv("details.remove", &[("name", &name)]), onclick: move |()| value.set(None) }
                 }
             },
         }
@@ -173,8 +173,8 @@ pub fn GroupAccess(kind: &'static str, id: String, admin: bool, onchange: Later)
                         span { class: "grow", "{l.name} " span { class: "quiet small", {people(l.members)} } }
                         if admin {
                             Select { hide_label: true, label: tv("details.group_role", &[("name", &l.name)]), value: word(l.role), options: roles(&["reader", "member", "admin"]), onchange: move |r| link(l.group, Some(r)) }
-                            button { class: "plain", aria_label: tv("details.remove", &[("name", &l.name)]),
-                                onclick: { let name = l.name.clone(); move |_| ask(tv("details.group_remove_ask", &[("name", &name)]), t("common.remove"), move |()| link(l.group, None)) }, {t("common.remove")} }
+                            IconButton { icon: "close", label: tv("details.remove", &[("name", &l.name)]),
+                                onclick: { let name = l.name.clone(); move |()| ask(tv("details.group_remove_ask", &[("name", &name)]), t("common.remove"), move |()| link(l.group, None)) } }
                         } else { {t(&format!("role.{}", word(l.role)))} }
                         if admin && !l.missing.is_empty() {
                             div { class: "warning full",

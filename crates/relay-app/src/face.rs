@@ -94,7 +94,7 @@ pub fn FaceSettings() -> Element {
     let (user, name) = (me.user.to_string(), me.display_name.clone());
     rsx! {
         div {
-            h4 { {t("face.title")} }
+            strong { {t("face.title")} }
             div { class: "with-face",
                 Face { user: user.clone(), name: name.clone(), avatar: me.avatar.clone(), size: "large" }
                 div { class: "buttons",
@@ -116,8 +116,8 @@ pub fn FaceSettings() -> Element {
                 }
                 button { class: "link", onclick: move |_| faces.set(Some(seeds())), {t("face.more")} }
             }
+            p { role: "status", class: "done", if done() { {t("face.saved")} } }
             p { class: "hint", {t("face.text")} }
-            p { role: "status", if done() { {t("face.saved")} } }
             Problem { text: (task.error)() }
         }
     }

@@ -131,14 +131,14 @@ function Info({ c, teams, onClose }: { c: ChannelView; teams: TeamInfo[]; onClos
   const rest = c.info.member_count - some.length;
   return (
     <Dialog title={c.title} onClose={onClose}>
-      <div className="stack">
-        {c.info.topic && <p>{c.info.topic}</p>}
-        <p><LevelText level={c.info.level} /></p>
-        {team && <p>{t('channel.team')}: {team.name}</p>}
-        {category && <p>{t('place.category')}: {category.name}</p>}
-        <p>{t('details.keep')} {c.info.retention_days ? t('details.days', { n: c.info.retention_days }) : t('details.forever')}</p>
-        {c.other_servers.length > 0 && <p>{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
-      </div>
+      {c.info.topic && <p>{c.info.topic}</p>}
+      <dl className="box facts">
+        <div><dt>{t('channel.level')}</dt><dd><LevelText level={c.info.level} /></dd></div>
+        {team && <div><dt>{t('channel.team')}</dt><dd>{team.name}</dd></div>}
+        {category && <div><dt>{t('place.category')}</dt><dd>{category.name}</dd></div>}
+        <div><dt>{t('details.keep')}</dt><dd>{c.info.retention_days ? t('details.days', { n: c.info.retention_days }) : t('details.forever')}</dd></div>
+      </dl>
+      {c.other_servers.length > 0 && <p className="hint">{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
       <h3>{t('details.people')} ({c.info.member_count})</h3>
       <ul className="plain-list">{some.map((m) => <li key={m.user} className="row"><Avatar user={m.user} name={m.display_name} avatar={m.avatar} size="small" /><span className="grow">{m.display_name}</span></li>)}</ul>
       {rest > 0 && <p className="quiet">+ {t('details.group_people', { n: rest })}</p>}

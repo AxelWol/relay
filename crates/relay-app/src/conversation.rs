@@ -381,7 +381,7 @@ fn Thread(c: ChannelView, id: EventId, onclose: EventHandler<()>, main: Actions)
         aside { class: "details thread", aria_label: t("thread.title"), onkeydown: move |e| if e.key() == Key::Escape { onclose.call(()) },
             header {
                 h2 { id: "thread-title", tabindex: "-1", class: "grow", onmounted: move |_| dom::relay_focus("thread-title"), {t("thread.title")} }
-                button { class: "plain", onclick: move |_| onclose.call(()), {t("common.close")} }
+                CloseButton { onclick: move |()| onclose.call(()) }
             }
             div { id: "thread-list", class: "scroll", role: "region", aria_label: t("thread.label"), tabindex: "0",
                 if busy { p { class: "hint", {t("common.working")} } }

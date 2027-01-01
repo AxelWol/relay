@@ -3,7 +3,7 @@ import { t } from './i18n';
 import { act, core, open, prefer, useRelay } from './relay';
 import { logo } from './theme';
 import type { ChannelInfo, ChannelView, Level, Member, TeamInfo, Visibility } from './types';
-import { Check, Choice, Dialog, Field, Form, LevelIcon, LevelText, Problem, Select, useAsk, useTask } from './ui';
+import { Adder, Check, Choice, Dialog, Field, Form, Group as Box, Icon, IconButton, LevelIcon, LevelText, Problem, Select, useAsk, useTask } from './ui';
 import { ArchiveDialog, ArrangeDialog } from './Arrange';
 import { Avatar } from './Avatar';
 import { NewMessage, PersonPicker, short } from './People';
@@ -13,7 +13,7 @@ import { GroupAccess, More, usePages } from './Lists';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
 
-type Open = 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings';
+type Open = 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings' | 'security';
 
 export function useTeams() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -66,7 +66,7 @@ function Group({ name, list, current, twin, folded, onFold, ...menu }: { name: s
     <section aria-label={name}>
       <h2>
         <button className={unread ? 'fold news' : 'fold'} aria-expanded={!folded} onClick={onFold}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={folded ? 'm5 15 7-7 7 7' : 'm5 9 7 7 7-7'} /></svg>
+          <Icon name={folded ? 'closed' : 'open'} size={18} />
           <span className="grow">{name}</span>
           <Unread n={unread} mentions={sum((c) => c.mentions)} />
         </button>
@@ -151,7 +151,7 @@ export function Sidebar() {
         <Avatar user={snapshot.me.user} name={snapshot.me.display_name} avatar={snapshot.me.avatar} />
         <span className="grow">{snapshot.me.display_name}<br /><span className="quiet small">{short(snapshot.me.user)}</span></span>
         <button className="plain" onClick={() => setDialog('settings')}>{t('side.settings')}</button>
-        {me?.org_recovery && <button className="link small full" onClick={() => setDialog('settings')}>{t('side.recoverable')}</button>}
+        {me?.org_recovery && <button className="link small full" onClick={() => setDialog('security')}>{t('side.recoverable')}</button>}
       </footer>
       {dialog === 'message' && <NewMessage onClose={close} />}
       {dialog === 'channel' && <NewChannelDialog teams={teams} onClose={close} />}
@@ -162,6 +162,7 @@ export function Sidebar() {
       {dialog === 'teams' && <Teams teams={teams} reload={load} onClose={close} />}
       {dialog === 'search' && <SearchDialog onClose={close} />}
       {dialog === 'settings' && <Settings onClose={close} />}
+      {dialog === 'security' && <Settings at="security" onClose={close} />}
     </nav>
   );
 }
@@ -185,13 +186,18 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
   };
   return (
     <Dialog title={t('channel.title')} onClose={onClose}>
-      <Form task={task} onSubmit={go} submit={t('channel.create')}>
+      <Form look="stick" task={task} onSubmit={go} submit={t('channel.create')}>
         <Field label={t('channel.name')} value={name} onChange={setName} required focus />
         <Field label={t('channel.topic')} value={topic} onChange={setTopic} optional />
         {teams.length > 0 && <Select label={t('channel.team')} value={team} onChange={setTeam} options={[['', t('channel.no_team')], ...teams.map((x): [string, string] => [x.id, x.name])]} />}
-        <Choice label={t('channel.level')} value={level} onChange={setLevel}
-          options={(['protected', 'confidential', 'open'] as const).map((l) => ({ value: l, label: <LevelText level={l} />, text: t(`level.${l}_text`) }))} />
-        <p className="hint">{t('channel.level_fixed')}</p>
+        <Box>
+          <div>
+            <Choice label={t('channel.level')} value={level} onChange={setLevel}
+              options={(['protected', 'confidential', 'open'] as const).map((l) => ({ value: l, label: <LevelText level={l} />, text: t(`level.${l}_text`) }))} />
+            <p className="hint">{t('channel.level_fixed')}</p>
+          </div>
+        </Box>
+        {level !== 'confidential' && <Box>
         {level === 'open' && (
           <Choice label={t('channel.who')} value={visibility} onChange={setVis} options={[
             { value: 'private' as Visibility, label: t('channel.private') }, ...(team ? [{ value: 'team' as Visibility, label: t('channel.team_vis') }] : []), { value: 'public' as Visibility, label: t('channel.public') }]} />
@@ -199,6 +205,7 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
         {canFed && <Check label={t('channel.federated')} hint={t('channel.federated_hint')} checked={fed} onChange={setFed} />}
         {/* Last: what appears only now must not push another box away from under the pointer. */}
         {visibility === 'public' && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
+        </Box>}
       </Form>
     </Dialog>
   );
@@ -229,10 +236,10 @@ function Discover({ onClose }: { onClose: () => void }) {
       <Field label={t('discover.label')} value={q} onChange={setQ} focus />
       <Problem text={task.error} />
       <p role="status" className="hint">{list && away && !found.length ? t('discover.none') : ''} {task.busy ? t('common.working') : ''}</p>
-      <ul className="plain-list">
+      <ul className="box">
         {found.map((c) => <li key={c.id} className="row"><LevelIcon level={c.level} /><span className="grow"><strong>{c.name}</strong>{c.hub !== snapshot?.server.server && <> <span className="tag">{t('side.on_server', { server: c.hub })}</span></>}<br /><span className="quiet">{[t('discover.people', { n: c.member_count }), c.topic].filter(Boolean).join(', ')}</span></span>{mine.has(c.id)
-          ? <button onClick={() => { onClose(); void open(c.id); }}>{t('discover.open', { name: c.name })}</button>
-          : <button onClick={() => join(c)}>{t('discover.join', { name: c.name })}</button>}</li>)}
+          ? <button aria-label={t('discover.open', { name: c.name })} onClick={() => { onClose(); void open(c.id); }}>{t('discover.open_short')}</button>
+          : <button className="primary" aria-label={t('discover.join', { name: c.name })} onClick={() => join(c)}>{t('discover.join_short')}</button>}</li>)}
       </ul>
       {away && away.silent.length > 0 && <p className="hint">{t('discover.silent', { servers: away.silent.join(', ') })}</p>}
     </Dialog>
@@ -248,18 +255,23 @@ function Teams({ teams, reload, onClose }: { teams: TeamInfo[]; reload: () => Pr
   return (
     <Dialog title={t('teams.title')} onClose={onClose}>
       {!teams.length && <p>{t('teams.none')}</p>}
-      {teams.map((x) => (
-        <section key={x.id}>
-          <h3><button className="link" aria-expanded={shown === x.id} onClick={() => setShown(shown === x.id ? undefined : x.id)}>{x.name}</button></h3>
-          {shown === x.id && <TeamMembers team={x} admin={x.my_role === 'admin' || snapshot?.me.role === 'admin'} reload={reload} leave />}
-        </section>
-      ))}
-      {may && <>
-        <h3>{t('teams.create')}</h3>
-        <Form task={task} submit={t('teams.create')} onSubmit={async () => { await core.api('POST', '/v1/teams', { name }); setName(''); await reload(); }}>
-          <Field label={t('teams.name')} value={name} onChange={setName} required />
-        </Form>
-      </>}
+      <ul className="box">
+        {teams.map((x) => (
+          <li key={x.id}>
+            <button className="row" aria-expanded={shown === x.id} onClick={() => setShown(shown === x.id ? undefined : x.id)}><strong className="grow">{x.name}</strong><Icon name={shown === x.id ? 'open' : 'closed'} /></button>
+            {shown === x.id && <div className="inside"><TeamMembers team={x} admin={x.my_role === 'admin' || snapshot?.me.role === 'admin'} reload={reload} leave /></div>}
+          </li>
+        ))}
+      </ul>
+      {may && (
+        <div className="toolbar">
+          <Adder label={t('teams.new')}>{(close) => (
+            <Form look="inline" task={task} submit={t('teams.create')} onSubmit={async () => { await core.api('POST', '/v1/teams', { name }); setName(''); close(); await reload(); }}>
+              <Field label={t('teams.name')} value={name} onChange={setName} required focus />
+            </Form>
+          )}</Adder>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -285,7 +297,7 @@ export function TeamMembers({ team, admin, reload, leave }: { team: { id: string
           <li key={m.user} className="row">
             <span className="grow">{m.display_name} <span className="quiet">{short(m.user)}</span></span>
             {admin ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void change(m.user, r)} /> : t(`role.${m.role}`)}
-            {admin && m.user !== me && <button className="plain" onClick={async () => { if (await ask(t('details.remove', { name: m.display_name }), t('common.remove'))) await change(m.user, null); }}>{t('details.remove', { name: m.display_name })}</button>}
+            {admin && m.user !== me && <IconButton icon="close" label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove', { name: m.display_name }), t('common.remove'))) await change(m.user, null); }} />}
           </li>
         ))}
       </ul>

@@ -69,9 +69,10 @@ test('pictures of the administration', async ({ browser }) => {
   const area = (name: string) => admin.getByRole('navigation').getByRole('button', { name, exact: true }).click();
   await area('Groups');
   const group = `Nursing ${Date.now().toString(36).slice(-3)}`;
+  await admin.getByRole('button', { name: 'New group' }).click();
   await admin.getByLabel('Name of the group').fill(group);
   await admin.getByRole('button', { name: 'Create group' }).click();
-  await admin.getByText('Saved').waitFor();
+  await admin.getByLabel('Name of the group').waitFor({ state: 'detached' });
   await area('Accounts');
   await admin.getByLabel('Find by name').fill('Person 12');
   await page.waitForTimeout(800);

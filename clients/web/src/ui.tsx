@@ -1,4 +1,5 @@
 // Small building blocks: fields, dialogs, announcements.
+import icons from '../../../design/icons.json' with { type: 'json' };
 import { createContext, type FormEvent, type ReactNode, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { errorText, t } from './i18n';
 import type { Level } from './types';
@@ -82,6 +83,51 @@ export function Select(p: { label: string; value: string; options: [string, stri
   );
 }
 
+export type IconName = keyof typeof icons;
+/** Decoration: what it means is said by the text or the label beside it. */
+export const Icon = ({ name, size = 20 }: { name: IconName; size?: number }) => <svg className="icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d={icons[name]} /></svg>;
+
+/** Things that belong together, in one frame under one heading. `top`: in a dialog without areas. */
+export function Group({ title, text, top, children }: { title?: string | undefined; text?: string; top?: boolean; children: ReactNode }) {
+  const H = top ? 'h3' : 'h4';
+  return (
+    <section className="group">
+      {title && <H>{title}</H>}
+      {text && <p className="hint">{text}</p>}
+      <div className="box">{children}</div>
+    </section>
+  );
+}
+/** One line of a group: what it is, how it stands, and at the right what can be done about it. What that opens is below. */
+export function Line(p: { title?: ReactNode; text?: ReactNode; note?: string | undefined; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="line">
+      <div className="grow">
+        {p.title && <strong>{p.title}</strong>}
+        {p.text && <p className={p.title ? 'quiet small' : undefined}>{p.text}</p>}
+        <p role="status" className="done">{p.note}</p>
+      </div>
+      {p.action}
+      {p.children && <div className="opened">{p.children}</div>}
+    </div>
+  );
+}
+/** A button for something new, and below it the form, as long as it is needed. */
+export function Adder({ label, children }: { label: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // The form disappears once it is done: go on at its button, and say that it worked.
+  useEffect(() => { if (done) button.current?.focus(); }, [done]);
+  return (
+    <>
+      <button ref={button} className="with-icon" aria-expanded={open} onClick={() => { setDone(false); setOpen(!open); }}><Icon name="plus" />{label}</button>
+      <p role="status" className="sr">{done && t('common.saved')}</p>
+      {open && <div className="adding">{children(() => { setOpen(false); setDone(true); })}</div>}
+    </>
+  );
+}
+
 /** Runs one action at a time and shows what went wrong. */
 export function useTask() {
   const [busy, setBusy] = useState(false);
@@ -125,23 +171,29 @@ export function useChoices<T extends object>(given: T, save: (v: T) => Promise<u
 
 export const Problem = ({ text }: { text?: string | undefined }) => <div role="alert">{text && <p className="problem">{text}</p>}</div>;
 
-export function Form(p: { task: Task; onSubmit: () => Promise<unknown>; children: ReactNode; submit: string; danger?: boolean; extra?: ReactNode; working?: string }) {
+export function Form(p: {
+  task: Task; onSubmit: () => Promise<unknown>; children: ReactNode; submit: string; danger?: boolean; extra?: ReactNode; working?: string; saved?: boolean;
+  /** `stick`: in long forms the button stays in sight. `inline`: one field and its button side by side. */
+  look?: 'stick' | 'inline';
+}) {
   const go = (e: FormEvent) => { e.preventDefault(); if (!p.task.busy) void p.task.run(p.onSubmit); };
   return (
-    <form onSubmit={go}>
+    <form className={p.look} onSubmit={go}>
       {p.children}
-      <Problem text={p.task.error} />
-      <p role="status" className="hint">{p.task.busy ? p.working ?? t('common.working') : ''}</p>
-      <div className="buttons">
-        <button className={p.danger ? 'danger' : 'primary'} aria-disabled={p.task.busy}>{p.submit}</button>
-        {p.extra}
+      <div className="end">
+        <Problem text={p.task.error} />
+        <p role="status" className="hint">{p.task.busy ? p.working ?? t('common.working') : p.saved ? t('common.saved') : ''}</p>
+        <div className="buttons">
+          <button className={p.danger ? 'danger' : 'primary'} aria-disabled={p.task.busy}>{p.submit}</button>
+          {p.extra}
+        </div>
       </div>
     </form>
   );
 }
 
 /** The browser's own dialog keeps the focus inside, closes with Escape and gives the focus back. */
-export function Dialog(p: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Dialog(p: { title: string; onClose: () => void; children: ReactNode; look?: string | undefined; lead?: ReactNode; onEscape?: (() => void) | undefined }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   // Layout effects: open before fields inside ask for the focus, close while still in the page so
@@ -152,13 +204,43 @@ export function Dialog(p: { title: string; onClose: () => void; children: ReactN
     return () => d?.close();
   }, []);
   return (
-    <dialog ref={ref} className={p.wide ? 'wide' : undefined} aria-labelledby={id} onClose={p.onClose} onCancel={(e) => { e.preventDefault(); p.onClose(); }}>
+    <dialog ref={ref} className={p.look} aria-labelledby={id} onClose={p.onClose} onCancel={(e) => { e.preventDefault(); (p.onEscape ?? p.onClose)(); }}>
       <header>
-        <h2 id={id}>{p.title}</h2>
-        <button className="plain" onClick={p.onClose}>{t('common.close')}</button>
+        {p.lead}
+        <h2 id={id} className="grow">{p.title}</h2>
+        <CloseButton onClick={p.onClose} />
       </header>
       {p.children}
     </dialog>
+  );
+}
+export const CloseButton = ({ onClick }: { onClick: () => void }) => <button type="button" className="icon-button" data-do="close" aria-label={t('common.close')} title={t('common.close')} onClick={onClick}><Icon name="close" size={22} /></button>;
+
+/** One area of `Panes`. Its icon has the same name. `apart`: begins a new group in the list. */
+export interface Area<A> { id: A; label: string; apart?: boolean }
+/**
+ * A dialog with several areas: their names at the left, the chosen one beside them. On phones the
+ * names are behind a button at the top, and cover the area while somebody chooses.
+ */
+export function Panes<A extends IconName>(p: { title: string; areas: Area<A>[]; area: A; onArea: (a: A) => void; onClose: () => void; children: ReactNode }) {
+  const [menu, setMenu] = useState(false);
+  const id = useId();
+  const head = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  // The pressed button disappears with the list: go on at the heading of what was chosen.
+  useLayoutEffect(() => { if (moved.current) head.current?.focus(); moved.current = false; }, [menu, p.area]);
+  const choose = (a: A) => { moved.current = menu; setMenu(false); p.onArea(a); };
+  const lead = <button type="button" className="icon-button burger" aria-expanded={menu} aria-controls={id} aria-label={t('admin.areas')} title={t('admin.areas')} onClick={() => setMenu(!menu)}><Icon name="menu" size={22} /></button>;
+  return (
+    <Dialog title={p.title} onClose={p.onClose} look={menu ? 'panes unfolded' : 'panes'} lead={lead} onEscape={menu ? () => setMenu(false) : undefined}>
+      <nav id={id} aria-label={t('admin.areas')}>
+        <ul>{p.areas.map((a) => <li key={a.id} className={a.apart ? 'apart' : undefined}><button type="button" aria-current={a.id === p.area ? 'page' : undefined} onClick={() => choose(a.id)}><Icon name={a.id} />{a.label}</button></li>)}</ul>
+      </nav>
+      <div className="pane" key={p.area}>
+        <h3 ref={head} tabIndex={-1}>{p.areas.find((a) => a.id === p.area)?.label}</h3>
+        {p.children}
+      </div>
+    </Dialog>
   );
 }
 
@@ -201,12 +283,8 @@ export function Copy({ text }: { text: string }) {
   return <button type="button" onClick={() => void copy()}>{done ? t('common.copied') : t('common.copy')}</button>;
 }
 
-const ICONS = {
-  star: 'm12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z',
-  add: 'M9.5 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4ZM2.5 20c.4-3.6 3.2-5.6 7-5.6 2 0 3.7.5 5 1.5M18.5 14v7M15 17.5h7',
-};
-export function IconButton(p: { icon: keyof typeof ICONS; label: string; onClick: () => void; pressed?: boolean }) {
-  return <button type="button" className="icon-button" aria-label={p.label} title={p.label} aria-pressed={p.pressed} onClick={p.onClick}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={ICONS[p.icon]} /></svg></button>;
+export function IconButton(p: { icon: IconName; label: string; onClick: () => void; pressed?: boolean; final?: boolean }) {
+  return <button type="button" className={p.final ? 'icon-button final' : 'icon-button'} aria-label={p.label} title={p.label} aria-pressed={p.pressed} onClick={p.onClick}><Icon name={p.icon} size={22} /></button>;
 }
 
 export const LevelText = ({ level }: { level: Level }) => <><LevelIcon level={level} /> <strong>{t(`level.${level}`)}</strong> – {t(`level.${level}_short`)}</>;

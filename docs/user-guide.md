@@ -173,6 +173,19 @@ The web page comes from your server. If you must protect yourself from the opera
 
 Relay works with keyboard and screen readers, in light and dark colours and with text at 200 percent. Tab leads from area to area, and the first Tab offers *Skip to messages*. In lists use the arrow keys. New messages are read out. Text size, contrast and reduced motion follow your device. Please tell your administrator about barriers.
 
+## Settings
+
+*Settings* at the bottom of the list has six areas. On computers their names are at the left; on phones they are behind the button ☰ at the top.
+
+| Area | What you do there |
+|---|---|
+| Profile | Your picture and name, your address for people on other servers, sign out |
+| Display | Language and colours |
+| Notifications | On your devices and by e-mail, your e-mail address |
+| Sign-in and security | Password, second factor, passkey, recovery code, key file |
+| Your devices | See where you are signed in, and sign out a device |
+| Your data | Download everything, erase your account |
+
 ## Help
 
 | Problem | What to do |

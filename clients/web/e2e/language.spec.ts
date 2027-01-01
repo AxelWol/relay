@@ -5,7 +5,7 @@ test('a language chosen before signing in or in the settings, on all devices of 
   const [ola, ben] = await Promise.all([person(browser, 'Ola'), person(browser, 'Ben')]);
   await startChat(ola.page, ben.user);
   await write(ola.page, 'Witaj');
-  const s = await settings(ola.page);
+  const s = await settings(ola.page, 'Display');
   await s.getByLabel('Language').selectOption('pl');
   await expect(ola.page.getByRole('dialog', { name: 'Ustawienia' })).toBeVisible();
   await expect(ola.page.locator('html')).toHaveAttribute('lang', 'pl');

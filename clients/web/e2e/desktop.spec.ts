@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
-import { a11y, entry, PASSWORD, pdf, PNG, test, unique, write } from './help';
+import { a11y, entry, PASSWORD, pdf, PNG, settings, test, unique, write } from './help';
 
 // The installed Windows app shows its interface in WebView2, which can be driven like Edge.
 // RELAY_DESKTOP is the path of relay.exe.
@@ -130,6 +130,15 @@ test('Windows app: register, chat, restart, key in the credential manager', asyn
     await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeHidden();
     expect(await back()).toBe(true);
     await expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
+    // In the settings, first the list of areas closes, then the dialog.
+    const d = await settings(page);
+    await d.getByRole('button', { name: 'Areas' }).click();
+    await expect(d.getByRole('navigation', { name: 'Areas' })).toBeVisible();
+    expect(await back()).toBe(true);
+    await expect(d.getByRole('navigation', { name: 'Areas' })).toBeHidden();
+    await expect(d).toBeVisible();
+    expect(await back()).toBe(true);
+    await expect(d).toHaveCount(0);
     expect(await back()).toBe(false);
     await stop();
     // Nothing readable on the disk, and everything back after a restart without a password.
@@ -147,8 +156,8 @@ test('Windows app: remembers what it should, and a key file opens the account', 
   await installed(async (data, start, stop, pid) => {
     let page = await start();
     const signOut = async (then = page.getByRole('heading', { name: /^Sign in/ })) => {
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+      const d = await settings(page, 'Profile');
+      await d.getByRole('button', { name: 'Sign out', exact: true }).click();
       await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
       await expect(then).toBeVisible();
     };
@@ -165,7 +174,7 @@ test('Windows app: remembers what it should, and a key file opens the account', 
     await a11y(page, 'sign in');
     await signIn();
 
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await settings(page, 'Sign-in and security');
     await page.getByRole('button', { name: 'Save key file' }).first().click();
     await page.getByLabel('Current password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Save key file' }).last().click();

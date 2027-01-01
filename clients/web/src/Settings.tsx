@@ -1,70 +1,98 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { encode } from 'uqr';
 import { dateTime, language, type Lang, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
 import { act, core, get, loadMe, prefer, set, signedOut, useRelay } from './relay';
 import { useSecret } from './Secret';
 import type { Device, EarlierKeys, MailSettings, Notify, SecretKind } from './types';
-import { Copy, Dialog, Field, Form, Problem, saveText, Select, useAsk, useChoices, useTask } from './ui';
+import { type Area, Copy, Field, Form, Group, IconButton, Line, Panes, Problem, saveText, Select, useAsk, useChoices, useTask } from './ui';
 import { RecoveryCode } from './Auth';
 import { AvatarSettings } from './Avatar';
 import { GroupChoice } from './Lists';
 import { applyTheme, theme, type Theme } from './theme';
 
-export function Settings({ onClose }: { onClose: () => void }) {
-  const { snapshot, me } = useRelay();
-  const [name, setName] = useState(snapshot?.me.display_name ?? '');
-  const [saved, setSaved] = useState(false);
+export type SettingsArea = 'profile' | 'look' | 'notices' | 'security' | 'devices' | 'data';
+
+export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClose: () => void }) {
+  const { snapshot } = useRelay();
+  const [area, setArea] = useState(at);
   const [mail, setMail] = useState<MailSettings>();
-  const [, redraw] = useState(0);
-  const profile = useTask();
-  const look = useTask();
-  const out = useTask();
-  const ask = useAsk();
   useEffect(() => { void loadMe(); core.api('GET', '/v1/me/mail', undefined).then((v) => setMail(v as MailSettings), () => {}); }, []);
   if (!snapshot) return null;
+  const areas: Area<SettingsArea>[] = [
+    { id: 'profile', label: t('set.profile') }, { id: 'look', label: t('set.look') }, { id: 'notices', label: t('set.notices') },
+    { id: 'security', label: t('set.security'), apart: true }, { id: 'devices', label: t('set.devices') }, { id: 'data', label: t('set.data') },
+  ];
   return (
-    <Dialog title={t('set.title')} onClose={onClose} wide>
-      <section>
-        <h3>{t('set.profile')}</h3>
-        <p className="quiet">{snapshot.me.user}</p>
-        <AvatarSettings />
-        <Form task={profile} submit={t('common.save')} onSubmit={async () => { setSaved(false); await core.api('PATCH', '/v1/me', { display_name: name }); set({ snapshot: { ...snapshot, me: { ...snapshot.me, display_name: name } } }); setSaved(true); }}>
-          <Field label={t('auth.display_name')} value={name} onChange={setName} required autoComplete="name" />
-          <p role="status">{saved && t('common.saved')}</p>
-        </Form>
-      </section>
-      <section>
-        <h3>{t('set.look')}</h3>
-        <Select label={t('set.language')} value={language()} options={Object.entries(LANGUAGES)} onChange={(l) => void look.run(async () => { await setLanguage(l as Lang); set({}); redraw((n) => n + 1); await prefer({ kind: 'language', language: l }); })} />
-        <Select label={t('set.theme')} value={theme()} options={[['auto', t('set.theme_auto')], ['light', t('set.theme_light')], ['dark', t('set.theme_dark')]]} onChange={(v) => { applyTheme(v as Theme); void look.run(() => prefer({ kind: 'theme', theme: v })); redraw((n) => n + 1); }} />
-        <Problem text={look.error} />
-      </section>
-      <Notices mail={mail} />
-      <MailAddress mail={mail} setMail={setMail} />
-      <Security mail={mail} />
-      <Earlier />
-      <Devices />
-      {snapshot.server.org_recovery && (
-        <section>
-          <h3>{t('set.org')}</h3>
-          <p>{me?.org_recovery ? t('set.org_yes', { threshold: snapshot.server.org_recovery.threshold }) : t('set.org_no')}</p>
-          {me && !me.org_recovery && <OrgConsent threshold={snapshot.server.org_recovery.threshold} />}
-        </section>
-      )}
-      <Data />
-      <section>
-        <p className="quiet small">{t('set.profile_info', { profile: snapshot.server.crypto_profile })}</p>
-        <Problem text={out.error} />
-        <button onClick={async () => { if (await ask(t('set.sign_out_ask'), t('set.sign_out'))) void out.run(async () => { await core.logout().catch(() => {}); signedOut(); }); }}>{t('set.sign_out')}</button>
-      </section>
-    </Dialog>
+    <Panes title={t('set.title')} areas={areas} area={area} onArea={setArea} onClose={onClose}>
+      {area === 'profile' && <Profile />}
+      {area === 'look' && <Look />}
+      {area === 'notices' && <><Notices mail={mail} /><MailAddress mail={mail} setMail={setMail} /></>}
+      {area === 'security' && <><Security mail={mail} onMail={() => setArea('notices')} /><Earlier /></>}
+      {area === 'devices' && <Devices />}
+      {area === 'data' && <Data />}
+    </Panes>
   );
 }
 
-function OrgConsent({ threshold }: { threshold: number }) {
+function Profile() {
+  const { snapshot } = useRelay();
+  const [name, setName] = useState(snapshot?.me.display_name ?? '');
+  const [saved, setSaved] = useState(false);
   const task = useTask();
-  return <Form task={task} submit={t('set.org_allow')} onSubmit={async () => { await core.allow_org_recovery(); await loadMe(); }}><p className="hint">{t('auth.org_recovery_hint', { threshold })}</p></Form>;
+  if (!snapshot) return null;
+  const save = async () => {
+    setSaved(false);
+    await core.api('PATCH', '/v1/me', { display_name: name });
+    set({ snapshot: { ...snapshot, me: { ...snapshot.me, display_name: name } } });
+    setSaved(true);
+  };
+  return (
+    <>
+      <Group title={t('set.seen')}>
+        <AvatarSettings />
+        <Form look="inline" task={task} submit={t('common.save')} saved={saved} onSubmit={save}>
+          <Field label={t('auth.display_name')} value={name} onChange={setName} required autoComplete="name" />
+        </Form>
+        <Line title={t('set.address')} text={<><span className="mono">{snapshot.me.user}</span><br />{t('set.address_text')}</>} action={<Copy text={snapshot.me.user} />} />
+      </Group>
+      <Group><SignOut title={t('set.sign_out')} text={t('set.sign_out_text')} /></Group>
+    </>
+  );
+}
+
+/** Signs out this device. In the profile, where people look for it, and in the list of devices. */
+function SignOut({ title, text }: { title: ReactNode; text: string }) {
+  const out = useTask();
+  const ask = useAsk();
+  return <Line title={title} text={text} action={<button onClick={async () => { if (await ask(t('set.sign_out_ask'), t('set.sign_out'))) void out.run(async () => { await core.logout().catch(() => {}); signedOut(); }); }}>{t('set.sign_out')}</button>}>{out.error && <Problem text={out.error} />}</Line>;
+}
+
+function Look() {
+  const [, redraw] = useState(0);
+  const look = useTask();
+  return (
+    <Group>
+      <Select label={t('set.language')} value={language()} options={Object.entries(LANGUAGES)} onChange={(l) => void look.run(async () => { await setLanguage(l as Lang); set({}); redraw((n) => n + 1); await prefer({ kind: 'language', language: l }); })} />
+      <Select label={t('set.theme')} value={theme()} options={[['auto', t('set.theme_auto')], ['light', t('set.theme_light')], ['dark', t('set.theme_dark')]]} onChange={(v) => { applyTheme(v as Theme); void look.run(() => prefer({ kind: 'theme', theme: v })); redraw((n) => n + 1); }} />
+      <Problem text={look.error} />
+    </Group>
+  );
+}
+
+/** Administrators together may open the account, if the person agrees. */
+function Org() {
+  const { me, snapshot } = useRelay();
+  const task = useTask();
+  const threshold = snapshot?.server.org_recovery?.threshold;
+  if (!threshold || !me) return null;
+  const allow = () => void task.run(async () => { await core.allow_org_recovery(); await loadMe(); });
+  return (
+    <Line title={t('set.org')} text={me.org_recovery ? t('set.org_yes', { threshold }) : <>{t('set.org_no')} {t('auth.org_recovery_hint', { threshold })}</>}
+      action={!me.org_recovery && <button aria-disabled={task.busy} onClick={() => { if (!task.busy) allow(); }}>{t('set.org_allow')}</button>}>
+      {task.error && <Problem text={task.error} />}
+    </Line>
+  );
 }
 
 export const often = (): [Notify, string][] => (['off', 'direct', 'hourly', 'daily', 'weekly'] as const).map((n) => [n, t(`notify.${n}`)]);
@@ -75,11 +103,9 @@ function Notices({ mail }: { mail: MailSettings | undefined }) {
   const [allowed, setAllowed] = useState('Notification' in window ? Notification.permission : undefined);
   if (!snapshot) return null;
   return (
-    <section>
-      <h3>{t('set.notices')}</h3>
-      <p>{t('set.notices_text')}</p>
+    <Group text={`${t('set.notices_text')} ${t('set.notice_what')}`}>
       <Select label={t('set.notice_app')} value={n.app} options={often()} onChange={(v) => change({ app: v as Notify })} />
-      {n.app !== 'off' && allowed === 'default' && <button onClick={() => void Notification.requestPermission().then(setAllowed)}>{t('set.notice_permit')}</button>}
+      {n.app !== 'off' && allowed === 'default' && <div><button onClick={() => void Notification.requestPermission().then(setAllowed)}>{t('set.notice_permit')}</button></div>}
       {n.app !== 'off' && allowed === 'denied' && <p className="hint">{t('set.notice_blocked')}</p>}
       {snapshot.server.email_notices && (
         <>
@@ -87,9 +113,8 @@ function Notices({ mail }: { mail: MailSettings | undefined }) {
           {n.mail !== 'off' && mail && !mail.address && <p className="hint">{t('set.notice_no_mail')}</p>}
         </>
       )}
-      <p className="hint">{t('set.notice_what')}</p>
       <Problem text={error} />
-    </section>
+    </Group>
   );
 }
 
@@ -104,40 +129,41 @@ function MailAddress({ mail, setMail }: { mail: MailSettings | undefined; setMai
   const ask = useAsk();
   if (!mail || !snapshot || !(snapshot.server.email_notices || snapshot.server.email_reset || mail.address)) return null;
   const load = async () => setMail(await core.api('GET', '/v1/me/mail', undefined) as MailSettings);
+  const remove = async () => {
+    if (!await ask(t('set.mail_remove_ask'), t('set.mail_remove'))) return;
+    await task.run(async () => { await core.api('DELETE', '/v1/me/mail', undefined); setNote(undefined); await load(); });
+  };
   return (
-    <section>
-      <h3>{t('set.mail')}</h3>
-      <p>{t('set.mail_text')}</p>
-      {mail.address && <p>{t('set.mail_now', { address: mail.address })}</p>}
-      <p role="status">{note}</p>
-      {mail.waiting && (
-        <Form key="confirm" task={task} submit={t('set.mail_confirm')} onSubmit={async () => { await core.api('POST', '/v1/me/mail/confirm', { code: code.trim() }); setCode(''); setNote(t('set.mail_done')); await load(); }}>
-          <Field label={t('auth.mail_code')} value={code} onChange={setCode} autoComplete="one-time-code" mono required focus={open} />
-        </Form>
-      )}
-      <div className="buttons">
+    <Group title={t('set.mail')}>
+      <Line title={mail.address && t('set.mail_now', { address: mail.address })} text={t('set.mail_text')} note={note} action={<>
         <button aria-expanded={open} onClick={() => { setOpen(!open); setNote(undefined); task.setError(undefined); }}>{t('set.mail_change')}</button>
-        {mail.address && <button onClick={async () => { if (await ask(t('set.mail_remove_ask'), t('set.mail_remove'))) await task.run(async () => { await core.api('DELETE', '/v1/me/mail', undefined); setNote(undefined); await load(); }); }}>{t('set.mail_remove')}</button>}
-      </div>
-      {open && (
-        <Form key="set" task={task} submit={t('auth.mail_send')} working={t('auth.deriving')} onSubmit={async () => {
-          await core.set_mail_address('password', password, address.trim(), language());
-          setNote(t('set.mail_sent', { address: address.trim() }));
-          setPassword('');
-          setOpen(false);
-          await load();
-        }}>
-          <Field label={t('set.mail')} type="email" name="email" value={address} onChange={setAddress} autoComplete="email" required focus />
-          <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
+        {mail.address && <IconButton icon="bin" label={t('set.mail_remove')} onClick={() => void remove()} />}
+      </>}>
+        {open && (
+          <Form key="set" task={task} submit={t('auth.mail_send')} working={t('auth.deriving')} onSubmit={async () => {
+            await core.set_mail_address('password', password, address.trim(), language());
+            setNote(t('set.mail_sent', { address: address.trim() }));
+            setPassword('');
+            setOpen(false);
+            await load();
+          }}>
+            <Field label={t('set.mail')} type="email" name="email" value={address} onChange={setAddress} autoComplete="email" required focus />
+            <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
+          </Form>
+        )}
+        {!open && !mail.waiting && task.error && <Problem text={task.error} />}
+      </Line>
+      {mail.waiting && !open && (
+        <Form key="confirm" look="inline" task={task} submit={t('set.mail_confirm')} onSubmit={async () => { await core.api('POST', '/v1/me/mail/confirm', { code: code.trim() }); setCode(''); setNote(t('set.mail_done')); await load(); }}>
+          <Field label={t('auth.mail_code')} value={code} onChange={setCode} autoComplete="one-time-code" mono required />
         </Form>
       )}
-      {!open && !mail.waiting && <Problem text={task.error} />}
-    </section>
+    </Group>
   );
 }
 
 /** A new password without the old one, on a device that still has the keys. */
-function Forgot({ mail, onDone }: { mail: MailSettings | undefined; onDone: (note: string) => void }) {
+function Forgot({ mail, onDone, onMail }: { mail: MailSettings | undefined; onDone: (note: string) => void; onMail: () => void }) {
   const { snapshot } = useRelay();
   const canMail = !!(snapshot?.server.email_reset && mail?.address);
   const [kind, setKind] = useState<'mail' | SecretKind>(canMail ? 'mail' : 'recovery_code');
@@ -151,6 +177,7 @@ function Forgot({ mail, onDone }: { mail: MailSettings | undefined; onDone: (not
   return (
     <div>
       <p>{canMail ? t('set.forgot_text') : t('set.forgot_no_mail')}</p>
+      {!canMail && snapshot?.server.email_reset && <button type="button" className="link" onClick={onMail}>{t('set.mail_change')}</button>}
       <Select label={t('set.confirm_with')} value={kind} options={ways} onChange={(k) => { setKind(k as SecretKind); secret.clear(); task.setError(undefined); }} />
       {kind === 'mail' && !sent && <Form key="send" task={task} submit={t('auth.mail_send')} onSubmit={async () => { await core.api('POST', '/v1/me/password-code', {}); setSent(true); }}>{null}</Form>}
       {(kind !== 'mail' || sent) && (
@@ -174,10 +201,7 @@ function Earlier() {
   useEffect(() => { core.earlier_keys().then(setList, () => {}); }, []);
   if (!list.length) return null;
   return (
-    <section>
-      <h3>{t('set.earlier')}</h3>
-      {list.map((k) => <EarlierEntry key={k.id} k={k} reload={load} />)}
-    </section>
+    <Group title={t('set.earlier')}>{list.map((k) => <EarlierEntry key={k.id} k={k} reload={load} />)}</Group>
   );
 }
 function EarlierEntry({ k, reload }: { k: EarlierKeys; reload: () => Promise<void> }) {
@@ -197,7 +221,7 @@ function EarlierEntry({ k, reload }: { k: EarlierKeys; reload: () => Promise<voi
         await act(core.open_earlier_keys(k, kind, value));
         secret.clear();
         setDone(true);
-      }} extra={<button type="button" onClick={async () => { if (await ask(t('set.earlier_forget_ask'), t('set.earlier_forget'))) await task.run(async () => { await core.api('DELETE', `/v1/me/retired/${k.id}`, undefined); await reload(); }); }}>{t('set.earlier_forget')}</button>}>
+      }} extra={<button type="button" className="final" onClick={async () => { if (await ask(t('set.earlier_forget_ask'), t('set.earlier_forget'))) await task.run(async () => { await core.api('DELETE', `/v1/me/retired/${k.id}`, undefined); await reload(); }); }}>{t('set.earlier_forget')}</button>}>
         <Select label={t('set.earlier_with')} value={kind} options={kinds.map((x) => [x, names[x]])} onChange={(x) => { setKind(x as SecretKind); secret.clear(); }} />
         {kind !== 'passkey' && secret.field}
       </Form>
@@ -205,42 +229,65 @@ function EarlierEntry({ k, reload }: { k: EarlierKeys; reload: () => Promise<voi
   );
 }
 
-function Security({ mail }: { mail: MailSettings | undefined }) {
+type Way = 'password' | 'code' | 'file' | 'passkey' | 'totp';
+
+function Security({ mail, onMail }: { mail: MailSettings | undefined; onMail: () => void }) {
   const { me, snapshot } = useRelay();
   const [password, setPassword] = useState('');
   const [fresh, setFresh] = useState('');
-  const [note, setNote] = useState<string>();
+  const [note, setNote] = useState<{ at: Way; text: string }>();
   const [code, setCode] = useState<string>();
   const [totp, setTotp] = useState<{ secret: string; text: string; uri: string }>();
   const [digits, setDigits] = useState('');
-  const [what, setWhat] = useState<'password' | 'code' | 'file' | 'passkey' | 'totp'>();
+  const [what, setWhat] = useState<Way>();
   const [lost, setLost] = useState(false);
   const [phrase, setPhrase] = useState('');
   const task = useTask();
-  const choose = (w: typeof what) => { setWhat(what === w ? undefined : w); setPassword(''); setLost(false); setPhrase(''); setNote(undefined); setCode(undefined); setTotp(undefined); task.setError(undefined); };
+  const choose = (w: Way) => { setWhat(what === w ? undefined : w); setPassword(''); setLost(false); setPhrase(''); setNote(undefined); setCode(undefined); setTotp(undefined); task.setError(undefined); };
   const current = <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />;
-  const finish = (text: string) => { setNote(text); setWhat(undefined); setPassword(''); setFresh(''); setDigits(''); void loadMe(); };
-  const toggle = (w: NonNullable<typeof what>, label: string) => <button aria-expanded={what === w} onClick={() => choose(w)}>{label}</button>;
+  const finish = (text: string) => { setNote(what && { at: what, text }); setWhat(undefined); setPassword(''); setFresh(''); setDigits(''); void loadMe(); };
+  /** What a line of its own looks like: its button opens the form below it. */
+  const way = (w: Way, title: string, label: string, text: string | undefined, form: () => ReactNode, name?: string) => (
+    <Line title={title} text={text} note={note?.at === w ? note.text : undefined} action={<button aria-expanded={what === w} aria-label={name} onClick={() => choose(w)}>{label}</button>}>
+      {what === w && form()}
+    </Line>
+  );
   return (
-    <section>
-      <h3>{t('set.security')}</h3>
-      <p role="status">{note}</p>
-      <div className="stack">
-        {toggle('password', t('set.change_password'))}
-        {what === 'password' && lost && <Forgot mail={mail} onDone={finish} />}
-        {what === 'password' && !lost && (
+    <>
+      <Group title={t('auth.sign_in')}>
+        {way('password', t('auth.password'), t('set.change_password'), undefined, () => (lost ? <Forgot mail={mail} onDone={finish} onMail={onMail} /> : (
           <Form task={task} submit={t('set.change_password')} working={t('auth.deriving')} onSubmit={async () => { await core.change_password('password', password, fresh); finish(t('set.password_changed')); }}
             extra={<button type="button" className="link" onClick={() => setLost(true)}>{t('set.forgot')}</button>}>
             {current}
             <Field label={t('set.new_password')} hint={t('auth.password_hint')} type="password" value={fresh} onChange={setFresh} autoComplete="new-password" required minLength={12} />
           </Form>
-        )}
-        {toggle('code', t('set.new_code'))}
-        {what === 'code' && (code
+        )))}
+        {me && way('totp', t('set.totp'), t(me.totp ? 'set.totp_disable' : 'set.totp_enable'), t(me.totp ? 'set.totp_on' : 'set.totp_text'), () => {
+          if (me.totp) return <Form task={task} danger submit={t('set.totp_disable')} working={t('auth.deriving')} onSubmit={async () => { await core.disable_totp('password', password); finish(''); }}>{current}</Form>;
+          if (!totp) return <Form task={task} submit={t('common.next')} onSubmit={async () => setTotp(await core.api('GET', '/v1/me/totp', undefined) as typeof totp)}>{null}</Form>;
+          return (
+            <Form task={task} submit={t('set.totp_enable')} onSubmit={async () => { await core.api('POST', '/v1/me/totp', { secret: totp.secret, code: digits.replace(/\s/g, '') }); finish(''); }}>
+              <p>{t('set.totp_scan')}</p>
+              <Qr text={totp.uri} label={t('set.totp_qr')} />
+              <p className="code">{totp.text}</p>
+              <Copy text={totp.text} />
+              <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={digits} onChange={setDigits} inputMode="numeric" autoComplete="one-time-code" required />
+            </Form>
+          );
+        }, `${t('set.totp')}: ${t(me.totp ? 'set.totp_disable' : 'set.totp_enable')}`)}
+        {passkey.supported() && way('passkey', t('set.passkeys'), t('set.passkey_add'), t('set.passkey_text'), () => (
+          <Form task={task} submit={t('set.passkey_add')} working={t('auth.deriving')} onSubmit={async () => {
+            const k = await passkey.create(snapshot?.me.user ?? '', snapshot?.me.display_name ?? '');
+            await core.add_passkey('password', password, k.id, k.salt, k.prf);
+            finish(t('set.passkey_added'));
+          }}>{current}</Form>
+        ))}
+      </Group>
+      <Group title={t('set.lost')}>
+        {way('code', t('auth.code'), t('set.new_code'), t('set.code_text'), () => (code
           ? <RecoveryCode code={code} onDone={() => finish('')} />
-          : <Form task={task} submit={t('set.new_code')} working={t('auth.deriving')} onSubmit={async () => setCode(await core.new_recovery_code('password', password))}><p>{t('set.new_code_text')}</p>{current}</Form>)}
-        {toggle('file', t('set.key_file'))}
-        {what === 'file' && (
+          : <Form task={task} submit={t('set.new_code')} working={t('auth.deriving')} onSubmit={async () => setCode(await core.new_recovery_code('password', password))}><p>{t('set.new_code_text')}</p>{current}</Form>))}
+        {way('file', t('auth.key_file'), t('set.key_file'), t('set.file_text'), () => (
           <Form task={task} submit={t('set.key_file')} working={t('auth.deriving')} onSubmit={async () => {
             const text = await core.new_key_file('password', password, phrase || undefined);
             saveText(`relay-${snapshot?.me.user.slice(1).split(':')[0]}.relaykey`, text);
@@ -250,31 +297,10 @@ function Security({ mail }: { mail: MailSettings | undefined }) {
             {current}
             <Field label={t('set.key_file_pass')} hint={t('set.key_file_pass_hint')} type="password" value={phrase} onChange={setPhrase} autoComplete="new-password" optional />
           </Form>
-        )}
-        {passkey.supported() && toggle('passkey', t('set.passkey_add'))}
-        {what === 'passkey' && (
-          <Form task={task} submit={t('set.passkey_add')} working={t('auth.deriving')} onSubmit={async () => {
-            const k = await passkey.create(snapshot?.me.user ?? '', snapshot?.me.display_name ?? '');
-            await core.add_passkey('password', password, k.id, k.salt, k.prf);
-            finish(t('set.passkey_added'));
-          }}><p>{t('set.passkey_text')}</p>{current}</Form>
-        )}
-        {me && toggle('totp', `${t('set.totp')}: ${me.totp ? t('set.totp_disable') : t('set.totp_enable')}`)}
-        {what === 'totp' && me?.totp && <Form task={task} danger submit={t('set.totp_disable')} working={t('auth.deriving')} onSubmit={async () => { await core.disable_totp('password', password); finish(''); }}><p>{t('set.totp_on')}</p>{current}</Form>}
-        {what === 'totp' && me && !me.totp && !totp && (
-          <Form task={task} submit={t('common.next')} onSubmit={async () => setTotp(await core.api('GET', '/v1/me/totp', undefined) as typeof totp)}><p>{t('set.totp_text')}</p></Form>
-        )}
-        {what === 'totp' && totp && (
-          <Form task={task} submit={t('set.totp_enable')} onSubmit={async () => { await core.api('POST', '/v1/me/totp', { secret: totp.secret, code: digits.replace(/\s/g, '') }); finish(t('set.totp_on')); }}>
-            <p>{t('set.totp_scan')}</p>
-            <Qr text={totp.uri} label={t('set.totp_qr')} />
-            <p className="code">{totp.text}</p>
-            <Copy text={totp.text} />
-            <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={digits} onChange={setDigits} inputMode="numeric" autoComplete="one-time-code" required />
-          </Form>
-        )}
-      </div>
-    </section>
+        ))}
+        <Org />
+      </Group>
+    </>
   );
 }
 
@@ -290,19 +316,23 @@ function Devices() {
   const { run } = task;
   const ask = useAsk();
   useEffect(() => void run(async () => setList(await core.devices())), [run]);
+  const remove = async (d: Device) => {
+    if (await ask(t('set.device_ask', { name: d.name }), t('set.sign_out'))) await run(async () => { await act(core.remove_device(d.id)); setList(await core.devices()); });
+  };
+  const seen = (d: Device) => t('set.device_seen', { date: dateTime(d.last_seen) });
   return (
-    <section>
-      <h3>{t('set.devices')}</h3>
+    <>
       <Problem text={task.error} />
-      <ul className="plain-list">
-        {list.map((d) => (
-          <li key={d.id} className="row">
-            <span className="grow">{d.name} {d.current && <span className="tag">{t('set.device_this')}</span>}<br /><span className="quiet small">{t('set.device_seen', { date: dateTime(d.last_seen) })}</span></span>
-            {!d.current && <button aria-label={t('set.device_remove', { name: d.name })} onClick={async () => { if (await ask(t('set.device_ask', { name: d.name }), t('set.sign_out'))) void run(async () => { await act(core.remove_device(d.id)); setList(await core.devices()); }); }}>{t('set.sign_out')}</button>}
+      <ul className="box">
+        {[...list].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => (
+          <li key={d.id}>
+            {d.current
+              ? <SignOut title={<>{d.name} <span className="tag">{t('set.device_this')}</span></>} text={seen(d)} />
+              : <Line title={d.name} text={seen(d)} action={<button aria-label={t('set.device_remove', { name: d.name })} onClick={() => void remove(d)}>{t('set.sign_out')}</button>} />}
           </li>
         ))}
       </ul>
-    </section>
+    </>
   );
 }
 
@@ -312,14 +342,13 @@ export function Invite() {
   const [link, setLink] = useState<string>();
   const task = useTask();
   return (
-    <section>
-      <h3>{t('set.invite')}</h3>
+    <>
       <Form task={task} submit={t('set.invite_create')} onSubmit={async () => { const r = await core.api('POST', '/v1/invites', { role, team: null, group: group?.id ?? null }) as { token: string }; setLink(`${location.origin}/#invite=${r.token}`); }}>
         <Select label={t('set.invite_role')} value={role} onChange={setRole} options={(['member', 'newcomer', 'guest', 'bot', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} />
         {role !== 'newcomer' && <GroupChoice label={t('admin.invite_group')} value={group} onChange={setGroup} />}
       </Form>
       {link && <div role="status"><p>{t('set.invite_done')}</p><p className="code small">{link}</p><Copy text={link} /></div>}
-    </section>
+    </>
   );
 }
 
@@ -333,16 +362,20 @@ function Data() {
     saveText(`relay-${get().snapshot?.me.user.slice(1).split(':')[0]}.json`, JSON.stringify(v, null, 2));
   };
   return (
-    <section>
-      <h3>{t('set.data')}</h3>
-      <Form task={save} submit={t('set.export')} onSubmit={download}><p>{t('set.export_text')}</p></Form>
-      <button aria-expanded={sure} onClick={() => setSure(!sure)}>{t('set.erase')}</button>
-      {sure && (
-        <Form task={erase} danger submit={t('set.erase')} working={t('auth.deriving')} onSubmit={async () => { await core.erase_account('password', password); signedOut(); }}>
-          <p>{t('set.erase_text')}</p>
-          <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
-        </Form>
-      )}
-    </section>
+    <>
+      <Group>
+        <Line text={t('set.export_text')} action={<button aria-disabled={save.busy} onClick={() => { if (!save.busy) void save.run(download); }}>{t('set.export')}</button>}>{save.error && <Problem text={save.error} />}</Line>
+        <p className="quiet small">{t('set.profile_info', { profile: get().snapshot?.server.crypto_profile ?? '' })}</p>
+      </Group>
+      <Group>
+        <Line text={t('set.erase_text')} action={<button className="final" aria-expanded={sure} onClick={() => setSure(!sure)}>{t('set.erase')}</button>}>
+          {sure && (
+            <Form task={erase} danger submit={t('set.erase')} working={t('auth.deriving')} onSubmit={async () => { await core.erase_account('password', password); signedOut(); }}>
+              <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
+            </Form>
+          )}
+        </Line>
+      </Group>
+    </>
   );
 }

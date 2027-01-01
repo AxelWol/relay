@@ -3,7 +3,7 @@ import { t } from './i18n';
 import { act, core, get, open } from './relay';
 import { Avatar } from './Avatar';
 import type { ChannelView, Person, UserInfo } from './types';
-import { Choice, Dialog, Field, Problem, useTask } from './ui';
+import { Choice, Dialog, Field, Group, IconButton, Problem, useTask } from './ui';
 
 /** Address as people type it: short for the own server. */
 export const short = (user: string) => { const s = `:${get().snapshot?.server.server ?? ''}`; return user.endsWith(s) ? user.slice(0, -s.length) : user; };
@@ -62,7 +62,7 @@ function Chosen({ list, onChange }: { list: Someone[]; onChange: (l: Someone[]) 
     <>
       <h3>{t('new.chosen')}</h3>
       <ul className="plain-list chosen">
-        {list.map((c) => <li key={c.user}>{c.display_name} <button className="plain" aria-label={`${t('common.remove')}: ${c.display_name}`} onClick={() => onChange(list.filter((x) => x !== c))}>{t('common.remove')}</button></li>)}
+        {list.map((c) => <li key={c.user}>{c.display_name} <IconButton icon="close" label={`${t('common.remove')}: ${c.display_name}`} onClick={() => onChange(list.filter((x) => x !== c))} /></li>)}
       </ul>
     </>
   );
@@ -128,7 +128,13 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
   const change = (f: () => Promise<unknown>) => void run(async () => { await act(f()); setP(await core.person(user)); setChanged(false); });
   return (
     <Dialog title={name} onClose={onClose}>
-      <p className="with-face quiet"><Avatar user={user} name={name} avatar={avatar} size="large" /> {user}</p>
+      <div className="with-face">
+        <Avatar user={user} name={name} avatar={avatar} size="large" />
+        <div className="grow">
+          <p className="quiet mono">{user}</p>
+          {user !== get().snapshot?.me.user && <div className="buttons"><button className="primary" onClick={() => void run(async () => { await writeTo([user], onClose); })}>{t('person.write')}</button></div>}
+        </div>
+      </div>
       <Problem text={task.error} />
       {changed && (
         <div className="warning">
@@ -137,17 +143,17 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
         </div>
       )}
       {p?.safety_number && !changed && (
-        <section>
-          <h3>{p.verified ? t('person.verified') : t('person.unverified')}</h3>
-          <p>{t('person.how', { name })}</p>
-          <p className="code" aria-label={t('person.number')} role="group">{p.safety_number}</p>
-          {p.verified
-            ? <button onClick={() => change(() => core.mark_verified(user, false))}>{t('person.undo')}</button>
-            : <button className="primary" onClick={() => change(() => core.mark_verified(user, true))}>{t('person.same')}</button>}
-        </section>
+        <Group top title={p.verified ? t('person.verified') : t('person.unverified')}>
+          <div>
+            <p>{t('person.how', { name })}</p>
+            <p className="code" aria-label={t('person.number')} role="group">{p.safety_number}</p>
+            {p.verified
+              ? <button onClick={() => change(() => core.mark_verified(user, false))}>{t('person.undo')}</button>
+              : <button onClick={() => change(() => core.mark_verified(user, true))}>{t('person.same')}</button>}
+          </div>
+        </Group>
       )}
       {p && !p.known && <p>{t('person.no_key', { name })}</p>}
-      {user !== get().snapshot?.me.user && <div className="buttons"><button onClick={() => void run(async () => { await writeTo([user], onClose); })}>{t('person.write')}</button></div>}
     </Dialog>
   );
 }

@@ -1,14 +1,12 @@
 import { expect, type Page } from '@playwright/test';
-import { a11y, administrator, DEV, entry, person, startChat, test, unique, write } from './help';
+import { a11y, administrator, area, DEV, entry, person, startChat, test, unique, write } from './help';
 
 test.skip(!DEV, 'needs the throw-away server');
 
-async function admin(page: Page, area: string) {
+async function admin(page: Page, name: string) {
   if (await page.getByRole('dialog', { name: 'Administration' }).count() === 0) await page.getByRole('button', { name: 'Administration' }).click();
   const d = page.getByRole('dialog', { name: 'Administration' });
-  await d.getByRole('button', { name: area, exact: true }).click();
-  await expect(d.getByRole('heading', { name: area, exact: true, level: 3 })).toBeVisible();
-  return d;
+  return area(d, name);
 }
 async function channel(page: Page, name: string, level?: RegExp) {
   await page.getByRole('button', { name: 'New channel' }).click();
@@ -27,8 +25,13 @@ test('groups give many people access at once', async ({ browser }) => {
 
   let d = await admin(page, 'Groups');
   for (const name of [crowd, board]) {
+    await d.getByRole('button', { name: 'New group' }).click();
+    await expect(d.getByLabel('Name of the group')).toBeFocused();
     await d.getByLabel('Name of the group').fill(name);
     await d.getByRole('button', { name: 'Create group' }).click();
+    // The form goes away, and the keyboard goes on where it was opened.
+    await expect(d.getByLabel('Name of the group')).toHaveCount(0);
+    await expect(d.getByRole('button', { name: 'New group' })).toBeFocused();
     await d.getByLabel('Find in this list').fill(name);
     await expect(d.getByRole('button', { name: new RegExp(`^${name} 0 people`) })).toBeVisible();
     await d.getByLabel('Find in this list').fill('');
@@ -112,6 +115,7 @@ test('new members see only what is open to them', async ({ browser }) => {
     await expect(page.getByRole('heading', { name })).toBeVisible();
   }
   let d = await admin(page, 'Accounts');
+  await d.getByRole('button', { name: 'Invite people' }).click();
   await d.getByLabel('As', { exact: true }).selectOption({ label: 'New member' });
   await d.getByRole('button', { name: 'Create invitation link' }).click();
   const invite = /invite=([\w-]+)/.exec((await d.locator('.code').textContent()) ?? '')?.[1];
@@ -125,7 +129,12 @@ test('new members see only what is open to them', async ({ browser }) => {
   await neo.page.getByRole('button', { name: `Join ${hall}` }).click();
   await write(neo.page, 'Guten Tag');
 
-  // An administrator lets the person in further.
+  // An administrator lets the person in further. The overview leads to those who wait.
+  d = await admin(page, 'Overview');
+  await d.getByRole('definition').first().waitFor();
+  await d.getByRole('button', { name: 'New members waiting' }).click();
+  await expect(d.getByRole('heading', { name: 'Accounts', level: 3 })).toBeVisible();
+  await expect(d.getByLabel('Role', { exact: true })).toHaveValue('newcomer');
   await d.getByLabel('Find by name').fill(neo.user);
   await d.getByLabel(new RegExp(`Select Neo @${neo.user}`)).check();
   await d.getByRole('button', { name: 'Apply' }).click();
@@ -191,7 +200,8 @@ test('settings, teams, log and a test e-mail', async ({ browser }) => {
 
   d = await admin(page, 'Teams');
   const team = unique('Technik ');
-  await d.getByLabel('Name of the group').last().fill(team);
+  await d.getByRole('button', { name: 'New team' }).click();
+  await d.getByLabel('Name of the team').fill(team);
   await d.getByRole('button', { name: 'Create team' }).click();
   await d.getByLabel('Find in this list').fill(team);
   await d.getByRole('button', { name: new RegExp(`^${team}`) }).click();

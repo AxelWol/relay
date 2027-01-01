@@ -98,7 +98,7 @@ const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
 export function Help({ c, commands, onClose }: { c: ChannelView; commands: Command[]; onClose: () => void }) {
   const x = t('help.sample');
   return (
-    <Dialog title={t('write.help')} onClose={onClose} wide>
+    <Dialog title={t('write.help')} onClose={onClose} look="wide">
       <section>
         <h3>{t('help.format')}</h3>
         <p className="hint">{t('help.format_text')}</p>

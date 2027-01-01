@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText, t } from './i18n';
 import { act, core } from './relay';
 import type { GroupInfo, GroupLink, Page, Role } from './types';
-import { Field, Problem, Select, useAsk, useTask } from './ui';
+import { Field, IconButton, Problem, Select, useAsk, useTask } from './ui';
 
 export interface Pages<T> { items: T[]; total: number; error: string | undefined; loaded: boolean; more: () => Promise<void>; reload: () => Promise<void> }
 
@@ -70,7 +70,7 @@ export function GroupPicker({ label, exclude, onPick }: { label: string; exclude
 /** At most one group: a filter, or the group for an invitation. */
 export function GroupChoice({ label, value, onChange }: { label: string; value: { id: string; name: string } | undefined; onChange: (g: { id: string; name: string } | undefined) => void }) {
   if (!value) return <GroupPicker label={label} exclude={NONE} onPick={onChange} />;
-  return <p className="row"><span className="grow">{label}: <strong>{value.name}</strong></span><button type="button" className="plain" aria-label={t('details.remove', { name: value.name })} onClick={() => onChange(undefined)}>{t('common.remove')}</button></p>;
+  return <p className="row"><span className="grow">{label}: <strong>{value.name}</strong></span><IconButton icon="close" label={t('details.remove', { name: value.name })} onClick={() => onChange(undefined)} /></p>;
 }
 const NONE: string[] = [];
 
@@ -101,7 +101,7 @@ export function GroupAccess({ kind, id, admin, onChange }: { kind: 'teams' | 'ch
             {admin
               ? <Select hideLabel label={t('details.group_role', { name: l.name })} value={l.role} options={(['reader', 'member', 'admin'] as Role[]).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void link(l.group, r)} />
               : t(`role.${l.role}`)}
-            {admin && <button className="plain" aria-label={t('details.remove', { name: l.name })} onClick={async () => { if (await ask(t('details.group_remove_ask', { name: l.name }), t('common.remove'))) await link(l.group, null); }}>{t('common.remove')}</button>}
+            {admin && <IconButton icon="close" label={t('details.remove', { name: l.name })} onClick={async () => { if (await ask(t('details.group_remove_ask', { name: l.name }), t('common.remove'))) await link(l.group, null); }} />}
             {admin && l.missing.length > 0 && <div className="warning full"><p>{t('details.group_missing', { n: l.missing.length, name: l.name })}</p><button aria-disabled={task.busy} onClick={() => { if (!task.busy) void letIn(l); }}>{t('details.group_let_in')}</button></div>}
           </li>
         ))}

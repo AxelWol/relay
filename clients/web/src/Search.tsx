@@ -10,13 +10,13 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
   const [list, setList] = useState<SearchResult[]>();
   const task = useTask();
   return (
-    <Dialog title={t('search.title')} onClose={onClose} wide>
+    <Dialog title={t('search.title')} onClose={onClose} look="wide">
       <Form task={task} submit={t('search.title')} onSubmit={async () => setList(await core.search(q, archive))}>
         <Field label={t('search.label')} hint={t('search.hint')} value={q} onChange={setQ} required focus />
         <Check label={t('search.archive')} checked={archive} onChange={setArchive} />
       </Form>
       <p role="status">{list ? t('search.count', { n: list.length }) : ''}</p>
-      <ul className="plain-list">
+      <ul className="box">
         {list?.map((r) => (
           <li key={r.id}>
             <button className="row result" onClick={() => { onClose(); void openAt(r.channel, r.id); }}>

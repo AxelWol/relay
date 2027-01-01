@@ -104,7 +104,7 @@ export function AvatarSettings() {
   const save = (f: () => Promise<{ seed?: string; image?: Uint8Array }>) => void task.run(async () => { setDone(false); const a = await f(); await act(core.set_avatar(a.seed, a.image)); setDone(true); });
   return (
     <div>
-      <h4>{t('face.title')}</h4>
+      <strong>{t('face.title')}</strong>
       <div className="with-face">
         <Avatar user={me.user} name={me.display_name} avatar={me.avatar} size="large" />
         <div className="buttons">
@@ -121,8 +121,8 @@ export function AvatarSettings() {
           <button className="link" onClick={() => setFaces(seeds())}>{t('face.more')}</button>
         </>
       )}
+      <p role="status" className="done">{done && t('face.saved')}</p>
       <p className="hint">{t('face.text')}</p>
-      <p role="status">{done && t('face.saved')}</p>
       <Problem text={task.error} />
     </div>
   );

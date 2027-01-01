@@ -142,14 +142,14 @@ fn Info(c: ChannelView, teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let keep = c.info.retention_days.map_or_else(|| t("details.forever"), |d| tv("details.days", &[("n", &d)]));
     rsx! {
         Dialog { title: c.title.clone(), onclose,
-            div { class: "stack",
-                if !c.info.topic.is_empty() { p { "{c.info.topic}" } }
-                p { LevelText { level } }
-                if let Some(x) = team { p { {t("channel.team")} ": {x.name}" } }
-                if let Some(x) = category { p { {t("place.category")} ": {x}" } }
-                p { {t("details.keep")} " {keep}" }
-                if !c.other_servers.is_empty() { p { {tv("details.servers", &[("servers", &c.other_servers.join(", "))])} } }
+            if !c.info.topic.is_empty() { p { "{c.info.topic}" } }
+            dl { class: "box facts",
+                div { dt { {t("channel.level")} } dd { LevelText { level } } }
+                if let Some(x) = team { div { dt { {t("channel.team")} } dd { "{x.name}" } } }
+                if let Some(x) = category { div { dt { {t("place.category")} } dd { "{x}" } } }
+                div { dt { {t("details.keep")} } dd { "{keep}" } }
             }
+            if !c.other_servers.is_empty() { p { class: "hint", {tv("details.servers", &[("servers", &c.other_servers.join(", "))])} } }
             h3 { {t("details.people")} " ({c.info.member_count})" }
             ul { class: "plain-list",
                 for m in some { li { key: "{m.user}", class: "row", Face { user: m.user.to_string(), name: m.display_name.clone(), avatar: m.avatar.clone(), size: "small" } span { class: "grow", "{m.display_name}" } } }

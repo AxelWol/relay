@@ -34,16 +34,16 @@ The script asks for host name and title, creates keys, builds and starts three c
 
 ## Administration in the app
 
-People with the role *administrator* find **Administration** on the left, in every client. Everything there also works on the [command line](#the-command-line).
+People with the role *administrator* find **Administration** on the left, in every client. The names of the areas are at the left of the window, and on phones behind the button ☰. In the overview, a number such as *New members waiting* leads to the people behind it. Everything there also works on the [command line](#the-command-line).
 
 | Area | What you do there |
 |---|---|
 | Overview | Numbers, state of e-mail, age of the last backup |
-| Server settings | Name, colour and logo, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
 | Accounts | Find, invite, block, sign out, change roles; also for hundreds of people at once |
 | Groups | Create groups, put people in, see what each group opens |
 | Teams | Members and groups of each team |
 | Channels | Archive, open for new members, appoint an administrator, delete. **Never the contents** |
+| Server settings | Name, colour and logo, legal pages, who can sign up, who creates teams and channels, storage period, largest file, e-mail |
 | Log | Who changed what |
 
 ![Server settings in the administration.](images/settings.png)
@@ -231,7 +231,7 @@ This writes **one file with everything**: database, attachments and settings of 
 
 **The master key is not in the backup.** Keep a copy of `secrets/relay_master_key` somewhere else. Without it the backup is worthless, for thieves and for you.
 
-*Administration → Overview* and `relay-admin doctor` warn when the last backup is older than a week.
+*Administration → Overview* shows the age of the last backup, and `relay-admin doctor` warns when it is older than a week.
 
 ### Restore
 

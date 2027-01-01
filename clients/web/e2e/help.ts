@@ -54,9 +54,26 @@ export async function mailCode(address: string, before = 0): Promise<string> {
   await expect.poll(() => letters().length).toBeGreaterThan(before);
   return /^\s*(\w{5}-\w{5})\s*$/m.exec(letters().at(-1) ?? '')?.[1] ?? '';
 }
-export async function settings(page: Page) {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  return page.getByRole('dialog', { name: 'Settings' });
+/** Goes to one area of a dialog. On phones, the names of the areas are behind a button. */
+export async function area(d: Locator, name: string) {
+  const menu = d.getByRole('button', { name: 'Areas', exact: true });
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'false') await menu.click();
+  await d.getByRole('navigation', { name: 'Areas' }).getByRole('button', { name, exact: true }).click();
+  await expect(d.getByRole('heading', { name, exact: true, level: 3 })).toBeVisible();
+  return d;
+}
+/** Opens the settings, or goes on to another area of them. */
+export async function settings(page: Page, name?: string) {
+  const d = page.getByRole('dialog', { name: 'Settings', exact: true });
+  if (await d.count() === 0) await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(d).toBeVisible();
+  return name ? area(d, name) : d;
+}
+export async function signOut(page: Page) {
+  const d = await settings(page, 'Profile');
+  await d.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeVisible();
 }
 export async function write(page: Page, text: string, shown = text) {
   await page.getByRole('textbox', { name: /^Message to/ }).fill(text);

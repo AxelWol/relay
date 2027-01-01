@@ -23,12 +23,19 @@ export function relay_back() {
   if (menu) { menu.dispatchEvent(new Event('cancel')); return true; }
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
   const button = dialog
-    ? dialog.querySelector('[data-do="close"], header > button')
+    // The names of the areas of a dialog cover it: first they go.
+    ? dialog.querySelector('.unfolded > header > .burger') ?? dialog.querySelector('[data-do="close"]')
     : [...document.querySelectorAll('.app .only-small')].find((b) => b.offsetParent);
   button?.click();
   return !!button;
 }
 export function relay_focus(id) { document.getElementById(id)?.focus({ preventScroll: true }); }
+/** To the heading of an area, as soon as it is there: the list of areas covers it until then. */
+export function relay_head(id, tries = 30) {
+  const e = document.getElementById(id);
+  e?.focus();
+  if (tries && (!e || document.activeElement !== e)) requestAnimationFrame(() => relay_head(id, tries - 1));
+}
 /** The app changes the text of a field. What somebody wrote behind `old` in the meantime stays. */
 export function relay_fill(id, old, value) {
   const e = document.getElementById(id);

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { a11y, entry, PASSWORD, person, START, startChat, strict, test, unique, write } from './help';
+import { a11y, entry, PASSWORD, person, settings, START, startChat, strict, test, unique, write } from './help';
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`every screen follows WCAG 2.2 AA (${scheme})`, async ({ browser, page: start }) => {
@@ -41,6 +41,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: button, exact: true }).click();
       await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
       await a11y(page, dialog);
+      if (dialog === 'Settings') for (const name of ['Display', 'Notifications', 'Sign-in and security', 'Your devices', 'Your data']) { await settings(page, name); await a11y(page, `settings: ${name}`); }
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.getByRole('button', { name: button, exact: true })).toBeFocused();

@@ -1,17 +1,12 @@
 import { expect, type Page } from '@playwright/test';
-import { a11y, DEV, entry, mailCode, PASSWORD, person, settings, startChat, test, write } from './help';
+import { a11y, DEV, entry, mailCode, PASSWORD, person, settings, signOut, startChat, test, write } from './help';
 
 test.skip(!DEV, 'needs the throw-away server');
 
 const NEW = 'neues pferd batterie';
-async function signOut(page: Page) {
-  await page.getByRole('button', { name: 'Sign out', exact: true }).last().click();
-  await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeVisible();
-}
 const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
 async function giveMail(page: Page, address: string) {
-  const d = await settings(page);
+  const d = await settings(page, 'Notifications');
   await d.getByRole('button', { name: 'Set address' }).click();
   await d.getByLabel('E-mail address', { exact: true }).fill(address);
   await d.getByLabel('Current password').fill(PASSWORD);
@@ -28,11 +23,18 @@ test('key file, notifications and a forgotten password on a signed-in device', a
   const anna = await person(browser, 'Anna');
   const { page } = anna;
   const address = `${anna.user}@example.org`;
-  const d = await giveMail(page, address);
+  // Without an address, the way to a new password leads to the place where it is set.
+  let d = await settings(page, 'Sign-in and security');
+  await d.getByRole('button', { name: 'Change password' }).click();
+  await d.getByRole('button', { name: 'Forgot your password?' }).click();
+  await d.getByRole('button', { name: 'Set address' }).click();
+  await expect(d.getByRole('heading', { name: 'Notifications', level: 3 })).toBeVisible();
+  d = await giveMail(page, address);
   await d.getByLabel('On your devices, while Relay is open').selectOption({ label: 'At most once an hour' });
   await d.getByLabel('By e-mail, when you have not read something').selectOption({ label: 'At most once a day' });
   await a11y(page, 'settings with e-mail');
 
+  await settings(page, 'Sign-in and security');
   await d.getByRole('button', { name: 'Save key file' }).click();
   await d.getByLabel('Current password').fill(PASSWORD);
   await d.getByLabel(/^Passphrase for the file/).fill('drei kleine worte');
@@ -54,7 +56,7 @@ test('key file, notifications and a forgotten password on a signed-in device', a
   // The choice is still there after a reload.
   await page.reload();
   await inside(page);
-  await expect((await settings(page)).getByLabel('On your devices, while Relay is open')).toHaveValue('hourly');
+  await expect((await settings(page, 'Notifications')).getByLabel('On your devices, while Relay is open')).toHaveValue('hourly');
   await signOut(page);
   await page.getByRole('button', { name: 'Forgot your password?' }).click();
   await page.getByRole('button', { name: 'Use key file' }).click();
@@ -84,7 +86,6 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await ben.page.getByRole('button', { name: 'Create channel' }).click();
   await expect(ben.page.getByRole('heading', { name: 'Notizen' })).toBeVisible();
   await write(ben.page, 'nur für mich');
-  await settings(ben.page);
   await signOut(ben.page);
 
   const { page } = ben;
@@ -117,7 +118,7 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await expect(page.locator('.body', { hasText: 'nur für mich' })).toHaveCount(0);
 
   // The old recovery code turns up again.
-  const d = await settings(page);
+  const d = await settings(page, 'Sign-in and security');
   await d.getByLabel('Open with').selectOption({ label: 'Recovery code' });
   await d.getByLabel('Recovery code', { exact: true }).fill(ben.code);
   await a11y(page, 'settings with earlier keys');

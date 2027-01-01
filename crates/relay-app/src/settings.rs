@@ -8,54 +8,76 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[component]
-pub fn Settings(onclose: EventHandler<()>) -> Element {
-    let name = use_signal(|| SNAPSHOT.peek().as_ref().map(|s| s.me.display_name.clone()).unwrap_or_default());
-    let mut saved = use_signal(|| false);
-    // The snapshot below changes with every choice, also with one made on another device.
-    let theme = platform::setting("theme").unwrap_or_else(|| "auto".into());
-    let look = use_task();
-    let profile = use_task();
-    let out = use_task();
+pub fn Settings(#[props(default = "profile")] at: &'static str, onclose: EventHandler<()>) -> Element {
+    let mut area = use_signal(|| at);
     let mut mail = use_signal(|| None::<MailSettings>);
     use_hook(|| go(async move { let _ = load_me().await; if let Ok(m) = mail_settings().await { mail.set(m) } }));
-    let Some(s) = SNAPSHOT() else { return rsx! {} };
+    if SNAPSHOT.read().is_none() { return rsx! {} }
+    let areas = ["profile", "look", "notices", "security", "devices", "data"].map(|id| Area { id, label: t(&format!("set.{id}")), apart: id == "security" }).to_vec();
     rsx! {
-        Dialog { title: t("set.title"), onclose, wide: true,
-            section {
-                h3 { {t("set.profile")} }
-                p { class: "quiet", "{s.me.user}" }
-                Form { task: profile, submit: t("common.save"),
-                    onsubmit: move |()| profile.run(async move {
-                        saved.set(false);
-                        api("PATCH", "/v1/me", json!({ "display_name": val(name) })).await?;
-                        if let Some(s) = SNAPSHOT.write().as_mut() { s.me.display_name = val(name); }
-                        saved.set(true);
-                        Ok(())
-                    }),
-                    Field { label: t("auth.display_name"), value: name, required: true, autocomplete: "name" }
-                    p { role: "status", if saved() { {t("common.saved")} } }
-                }
-                FaceSettings {}
+        Panes { title: t("set.title"), areas, area, onclose,
+            match area() {
+                "look" => rsx! { Look {} },
+                "notices" => rsx! { Notices { mail } MailAddress { mail } },
+                "security" => rsx! { Security { mail, onmail: move |()| area.set("notices") } Earlier {} },
+                "devices" => rsx! { Devices {} },
+                "data" => rsx! { Data {} },
+                _ => rsx! { Profile {} },
             }
-            section {
-                h3 { {t("set.look")} }
-                Select { label: t("set.language"), value: LANG().code().to_owned(), options: Lang::ALL.map(|l| (l.code().into(), l.name().into())).to_vec(), onchange: move |l: String| { set_language(Lang::from(&l)); look.after(prefer(Change::Language { language: l })) } }
-                Select { label: t("set.theme"), value: theme, options: vec![("auto".into(), t("set.theme_auto")), ("light".into(), t("set.theme_light")), ("dark".into(), t("set.theme_dark"))],
-                    onchange: move |v: String| { platform::set_setting("theme", &v); apply_look(); look.after(prefer(Change::Theme { theme: v })) } }
-                Problem { text: (look.error)() }
+        }
+    }
+}
+
+#[component]
+fn Profile() -> Element {
+    let name = use_signal(|| SNAPSHOT.peek().as_ref().map(|s| s.me.display_name.clone()).unwrap_or_default());
+    let mut saved = use_signal(|| false);
+    let task = use_task();
+    let Some(user) = SNAPSHOT.read().as_ref().map(|s| s.me.user.to_string()) else { return rsx! {} };
+    rsx! {
+        Group { title: t("set.seen"),
+            FaceSettings {}
+            Form { look: "inline", task, submit: t("common.save"), saved: saved(),
+                onsubmit: move |()| task.run(async move {
+                    saved.set(false);
+                    api("PATCH", "/v1/me", json!({ "display_name": val(name) })).await?;
+                    if let Some(s) = SNAPSHOT.write().as_mut() { s.me.display_name = val(name); }
+                    saved.set(true);
+                    Ok(())
+                }),
+                Field { label: t("auth.display_name"), value: name, required: true, autocomplete: "name" }
             }
-            Notices { mail }
-            MailAddress { mail }
-            Security { mail }
-            Earlier {}
-            Devices {}
-            if let Some(o) = s.server.org_recovery.clone() { Org { o } }
-            Data {}
-            section {
-                p { class: "quiet small", {tv("set.profile_info", &[("profile", &word(s.server.crypto_profile))])} }
-                Problem { text: (out.error)() }
-                button { onclick: move |_| ask(t("set.sign_out_ask"), t("set.sign_out"), move |()| out.run(async { let _ = client()?.logout().await; signed_out(); Ok(()) })), {t("set.sign_out")} }
-            }
+            Line { title: t("set.address"), mono: user.clone(), text: t("set.address_text"), action: rsx! { CopyButton { text: user } } }
+        }
+        Group { SignOut { title: t("set.sign_out"), text: t("set.sign_out_text") } }
+    }
+}
+
+/// Signs out this device. In the profile, where people look for it, and in the list of devices.
+#[component]
+fn SignOut(title: String, #[props(default)] tag: String, text: String) -> Element {
+    let out = use_task();
+    let error = (out.error)();
+    rsx! {
+        Line { title, tag, text, open: error.is_some(),
+            action: rsx! { button { onclick: move |_| ask(t("set.sign_out_ask"), t("set.sign_out"), move |()| out.run(async { let _ = client()?.logout().await; signed_out(); Ok(()) })), {t("set.sign_out")} } },
+            Problem { text: error }
+        }
+    }
+}
+
+#[component]
+fn Look() -> Element {
+    // The snapshot changes with every choice, also with one made on another device.
+    let _ = SNAPSHOT.read();
+    let theme = platform::setting("theme").unwrap_or_else(|| "auto".into());
+    let look = use_task();
+    rsx! {
+        Group {
+            Select { label: t("set.language"), value: LANG().code().to_owned(), options: Lang::ALL.map(|l| (l.code().into(), l.name().into())).to_vec(), onchange: move |l: String| { set_language(Lang::from(&l)); look.after(prefer(Change::Language { language: l })) } }
+            Select { label: t("set.theme"), value: theme, options: vec![("auto".into(), t("set.theme_auto")), ("light".into(), t("set.theme_light")), ("dark".into(), t("set.theme_dark"))],
+                onchange: move |v: String| { platform::set_setting("theme", &v); apply_look(); look.after(prefer(Change::Theme { theme: v })) } }
+            Problem { text: (look.error)() }
         }
     }
 }
@@ -86,18 +108,15 @@ fn Notices(mail: Signal<Option<MailSettings>>) -> Element {
     let by_mail = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.email_notices);
     let n = chosen().or_else(|| SNAPSHOT.read().as_ref().map(|s| s.notify)).unwrap_or_default();
     rsx! {
-        section {
-            h3 { {t("set.notices")} }
-            p { {t("set.notices_text")} }
+        Group { text: format!("{} {}", t("set.notices_text"), t("set.notice_what")),
             Select { label: t("set.notice_app"), value: n.app.to_string(), options: often(), onchange: move |v: String| if let Ok(app) = v.parse() { change(DefaultNotify { app, ..n }) } }
-            if n.app != Notify::Off && *allowed.read() == "default" { button { onclick: move |_| go(async move { platform::ask_notices().await; allowed.set(platform::notice_state()); }), {t("set.notice_permit")} } }
+            if n.app != Notify::Off && *allowed.read() == "default" { div { button { onclick: move |_| go(async move { platform::ask_notices().await; allowed.set(platform::notice_state()); }), {t("set.notice_permit")} } } }
             if n.app != Notify::Off && *allowed.read() == "denied" { p { class: "hint", {t("set.notice_blocked")} } }
             if platform::PHONE { p { class: "hint", {t("set.notice_phone")} } }
             if by_mail {
                 Select { label: t("set.notice_mail"), value: n.mail.to_string(), options: often(), onchange: move |v: String| if let Ok(mail) = v.parse() { change(DefaultNotify { mail, ..n }) } }
                 if n.mail != Notify::Off && mail.read().as_ref().is_some_and(|m| m.address.is_none()) { p { class: "hint", {t("set.notice_no_mail")} } }
             }
-            p { class: "hint", {t("set.notice_what")} }
             Problem { text: (task.error)() }
         }
     }
@@ -115,14 +134,33 @@ fn MailAddress(mail: Signal<Option<MailSettings>>) -> Element {
     let used = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.email_notices || s.server.email_reset);
     let Some(m) = mail() else { return rsx! {} };
     if !used && m.address.is_none() { return rsx! {} }
+    let remove = move |()| ask(t("set.mail_remove_ask"), t("set.mail_remove"), move |()| task.run(async move { api("DELETE", "/v1/me/mail", Value::Null).await?; note.set(String::new()); mail.set(mail_settings().await?); Ok(()) }));
+    let error = (task.error)();
     rsx! {
-        section {
-            h3 { {t("set.mail")} }
-            p { {t("set.mail_text")} }
-            if let Some(a) = &m.address { p { {tv("set.mail_now", &[("address", a)])} } }
-            p { role: "status", "{note}" }
-            if m.waiting {
-                Form { task, submit: t("set.mail_confirm"),
+        Group { title: t("set.mail"),
+            Line { title: m.address.as_ref().map(|a| tv("set.mail_now", &[("address", a)])).unwrap_or_default(), text: t("set.mail_text"), note: note(), open: open() || (!m.waiting && error.is_some()),
+                action: rsx! {
+                    button { aria_expanded: "{open}", onclick: move |_| { open.toggle(); note.set(String::new()); task.error.set(None) }, {t("set.mail_change")} }
+                    if m.address.is_some() { IconButton { icon: "bin", label: t("set.mail_remove"), onclick: remove } }
+                },
+                if open() {
+                    Form { task, submit: t("auth.mail_send"), working: t("auth.deriving"),
+                        onsubmit: move |()| task.run(async move {
+                            let to = address.peek().trim().to_owned();
+                            client()?.set_mail_address(&Secret::Password(val(password)), &to, LANG.peek().code()).await?;
+                            note.set(tv("set.mail_sent", &[("address", &to)]));
+                            password.set(String::new());
+                            open.set(false);
+                            mail.set(mail_settings().await?);
+                            Ok(())
+                        }),
+                        Field { label: t("set.mail"), kind: "email", name: "email", value: address, autocomplete: "email", required: true, focus: true }
+                        Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true }
+                    }
+                } else { Problem { text: error } }
+            }
+            if m.waiting && !open() {
+                Form { look: "inline", task, submit: t("set.mail_confirm"),
                     onsubmit: move |()| task.run(async move {
                         api("POST", "/v1/me/mail/confirm", json!({ "code": code.peek().trim() })).await?;
                         code.set(String::new());
@@ -133,35 +171,15 @@ fn MailAddress(mail: Signal<Option<MailSettings>>) -> Element {
                     Field { label: t("auth.mail_code"), value: code, autocomplete: "one-time-code", mono: true, required: true }
                 }
             }
-            div { class: "buttons",
-                button { aria_expanded: "{open}", onclick: move |_| { open.toggle(); note.set(String::new()); task.error.set(None) }, {t("set.mail_change")} }
-                if m.address.is_some() {
-                    button { onclick: move |_| ask(t("set.mail_remove_ask"), t("set.mail_remove"), move |()| task.run(async move { api("DELETE", "/v1/me/mail", Value::Null).await?; note.set(String::new()); mail.set(mail_settings().await?); Ok(()) })), {t("set.mail_remove")} }
-                }
-            }
-            if open() {
-                Form { task, submit: t("auth.mail_send"), working: t("auth.deriving"),
-                    onsubmit: move |()| task.run(async move {
-                        let to = address.peek().trim().to_owned();
-                        client()?.set_mail_address(&Secret::Password(val(password)), &to, LANG.peek().code()).await?;
-                        note.set(tv("set.mail_sent", &[("address", &to)]));
-                        password.set(String::new());
-                        open.set(false);
-                        mail.set(mail_settings().await?);
-                        Ok(())
-                    }),
-                    Field { label: t("set.mail"), kind: "email", name: "email", value: address, autocomplete: "email", required: true, focus: true }
-                    Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true }
-                }
-            } else if !m.waiting { Problem { text: (task.error)() } }
         }
     }
 }
 
 /// A new password without the old one, on a device that still has the keys.
 #[component]
-fn Forgot(mail: Signal<Option<MailSettings>>, ondone: Later<String>) -> Element {
-    let own = mail.read().as_ref().and_then(|m| m.address.clone()).filter(|_| SNAPSHOT.read().as_ref().is_some_and(|s| s.server.email_reset));
+fn Forgot(mail: Signal<Option<MailSettings>>, ondone: Later<String>, onmail: EventHandler<()>) -> Element {
+    let by_server = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.email_reset);
+    let own = mail.read().as_ref().and_then(|m| m.address.clone()).filter(|_| by_server);
     let can_mail = own.is_some();
     let mut by_mail = use_signal(|| can_mail);
     let mut sent = use_signal(|| false);
@@ -175,6 +193,7 @@ fn Forgot(mail: Signal<Option<MailSettings>>, ondone: Later<String>) -> Element 
     rsx! {
         div {
             p { {t(if can_mail { "set.forgot_text" } else { "set.forgot_no_mail" })} }
+            if by_server && !can_mail { button { r#type: "button", class: "link", onclick: move |_| onmail.call(()), {t("set.mail_change")} } }
             Select { label: t("set.confirm_with"), value: if by_mail() { "mail".to_owned() } else { word((input.kind)()) }, options: ways,
                 onchange: move |v: String| { by_mail.set(v == "mail"); input.ask_for(v.parse().unwrap_or(CredentialKind::RecoveryCode)); task.error.set(None) } }
             if by_mail() && !sent() {
@@ -213,8 +232,7 @@ fn Earlier() -> Element {
     let reload = use_later(move |()| load());
     if list.read().is_empty() { return rsx! {} }
     rsx! {
-        section {
-            h3 { {t("set.earlier")} }
+        Group { title: t("set.earlier"),
             for k in list() { EarlierEntry { key: "{k.id}", k, reload } }
         }
     }
@@ -236,6 +254,7 @@ fn EarlierEntry(k: EarlierKeys, reload: Later) -> Element {
             p { {tv("set.earlier_text", &[("date", &at)])} }
             p { role: "status", if done() { {t("set.earlier_done")} } }
             Form { task, submit: t("set.earlier_open"), working: t("auth.deriving"),
+                extra: rsx! { button { r#type: "button", class: "final", onclick: move |_| { let id = id.clone(); ask(t("set.earlier_forget_ask"), t("set.earlier_forget"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/me/retired/{}", relay_client::http::escape(&id)), Value::Null).await?; reload.call(()); Ok(()) }) }) }, {t("set.earlier_forget")} } },
                 onsubmit: move |()| task.run(async move {
                     client()?.open_earlier_keys(&val(keys), &input.read().await?.0).await?;
                     refresh().await;
@@ -246,25 +265,22 @@ fn EarlierEntry(k: EarlierKeys, reload: Later) -> Element {
                 Select { label: t("set.earlier_with"), value: word((input.kind)()), options: kinds.iter().map(|k| (word(*k), name(*k))).collect::<Vec<_>>(), onchange: move |v: String| input.ask_for(v.parse().unwrap_or(CredentialKind::Password)) }
                 SecretField { input }
             }
-            button { onclick: move |_| { let id = id.clone(); ask(t("set.earlier_forget_ask"), t("set.earlier_forget"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/me/retired/{}", relay_client::http::escape(&id)), Value::Null).await?; reload.call(()); Ok(()) }) }) }, {t("set.earlier_forget")} }
         }
     }
 }
 
+/// Administrators together may open the account, if the person agrees.
 #[component]
 fn Org(o: OrgRecoveryInfo) -> Element {
     let task = use_task();
     let Some(me) = ME() else { return rsx! {} };
     let yes = me["org_recovery"] == true;
+    let error = (task.error)();
+    let text = if yes { tv("set.org_yes", &[("threshold", &o.threshold)]) } else { format!("{} {}", t("set.org_no"), tv("auth.org_recovery_hint", &[("threshold", &o.threshold)])) };
     rsx! {
-        section {
-            h3 { {t("set.org")} }
-            p { if yes { {tv("set.org_yes", &[("threshold", &o.threshold)])} } else { {t("set.org_no")} } }
-            if !yes {
-                Form { task, submit: t("set.org_allow"), onsubmit: move |()| task.run(async { client()?.allow_org_recovery().await?; load_me().await }),
-                    p { class: "hint", {tv("auth.org_recovery_hint", &[("threshold", &o.threshold)])} }
-                }
-            }
+        Line { title: t("set.org"), text, open: error.is_some(),
+            action: rsx! { if !yes { button { aria_disabled: "{task.busy}", onclick: move |_| task.run(async { client()?.allow_org_recovery().await?; load_me().await }), {t("set.org_allow")} } } },
+            Problem { text: error }
         }
     }
 }
@@ -273,11 +289,11 @@ fn Org(o: OrgRecoveryInfo) -> Element {
 enum What { Password, Code, File, Totp }
 
 #[component]
-fn Security(mail: Signal<Option<MailSettings>>) -> Element {
+fn Security(mail: Signal<Option<MailSettings>>, onmail: EventHandler<()>) -> Element {
     let mut password = use_signal(String::new);
     let mut fresh = use_signal(String::new);
     let mut digits = use_signal(String::new);
-    let mut note = use_signal(String::new);
+    let mut note = use_signal(|| None::<(What, String)>);
     let mut code = use_signal(|| None::<String>);
     let mut totp = use_signal(|| None::<Value>);
     let mut what = use_signal(|| None::<What>);
@@ -288,95 +304,100 @@ fn Security(mail: Signal<Option<MailSettings>>) -> Element {
     let mut task = use_task();
     let mut choose = move |w: What| {
         let v = if *what.peek() == Some(w) { None } else { Some(w) };
-        what.set(v); lost.set(false); phrase.set(String::new()); password.set(String::new()); note.set(String::new()); code.set(None); totp.set(None); task.error.set(None);
+        what.set(v); lost.set(false); phrase.set(String::new()); password.set(String::new()); note.set(None); code.set(None); totp.set(None); task.error.set(None);
     };
     let finish = use_later(move |text: String| {
-        note.set(text); what.set(None); phrase.set(String::new()); password.set(String::new()); fresh.set(String::new()); digits.set(String::new());
+        let at = *what.peek();
+        note.set(at.map(|w| (w, text)));
+        what.set(None); phrase.set(String::new()); password.set(String::new()); fresh.set(String::new()); digits.set(String::new());
         go(async { let _ = load_me().await; });
     });
     let current = rsx! { Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true } };
     let on = ME.read().as_ref().map(|m| m["totp"] == true);
+    let org = SNAPSHOT.read().as_ref().and_then(|s| s.server.org_recovery.clone());
     let secret = move || Secret::Password(val(password));
+    let said = |w: What| note.read().as_ref().filter(|n| n.0 == w).map(|n| n.1.clone()).unwrap_or_default();
+    let open = |w: What| what() == Some(w);
     rsx! {
-        section {
-            h3 { {t("set.security")} }
-            p { role: "status", "{note}" }
-            div { class: "stack",
-                button { aria_expanded: "{what() == Some(What::Password)}", onclick: move |_| choose(What::Password), {t("set.change_password")} }
-                if what() == Some(What::Password) && lost() { Forgot { mail, ondone: finish } }
-                if what() == Some(What::Password) && !lost() {
+        Group { title: t("auth.sign_in"),
+            Line { title: t("auth.password"), note: said(What::Password), open: open(What::Password),
+                action: rsx! { button { aria_expanded: "{open(What::Password)}", onclick: move |_| choose(What::Password), {t("set.change_password")} } },
+                if lost() { Forgot { mail, ondone: finish, onmail } } else {
                     Form { task, submit: t("set.change_password"), working: t("auth.deriving"),
+                        extra: rsx! { button { r#type: "button", class: "link", onclick: move |_| { lost.set(true); task.error.set(None) }, {t("set.forgot")} } },
                         onsubmit: move |()| task.run(async move { client()?.change_password(&secret(), &val(fresh)).await?; keep_new_password(&val(fresh)).await; finish.call(t("set.password_changed")); Ok(()) }),
                         {current.clone()}
                         Field { label: t("set.new_password"), hint: t("auth.password_hint"), kind: "password", value: fresh, autocomplete: "new-password", required: true, minlength: 12 }
                     }
-                    p { button { class: "link", onclick: move |_| { lost.set(true); task.error.set(None) }, {t("set.forgot")} } }
                 }
-                button { aria_expanded: "{what() == Some(What::Code)}", onclick: move |_| choose(What::Code), {t("set.new_code")} }
-                if what() == Some(What::Code) {
-                    match code() {
-                        Some(c) => rsx! { RecoveryCode { code: c, ondone: move |()| finish.call(String::new()) } },
-                        None => rsx! {
-                            Form { task, submit: t("set.new_code"), working: t("auth.deriving"),
-                                onsubmit: move |()| task.run(async move { code.set(Some(client()?.new_recovery_code(&secret()).await?)); Ok(()) }),
-                                p { {t("set.new_code_text")} } {current.clone()}
-                            }
-                        },
-                    }
-                }
-                button { aria_expanded: "{what() == Some(What::File)}", onclick: move |_| choose(What::File), {t("set.key_file")} }
-                if what() == Some(What::File) {
-                    Form { task, submit: t("set.key_file"), working: t("auth.deriving"),
-                        onsubmit: move |()| task.run(async move {
-                            if unsaved.peek().is_none() {
-                                let phrase = Some(val(phrase)).filter(|p| !p.is_empty());
-                                let text = client()?.new_key_file(&secret(), phrase.as_deref()).await?;
-                                unsaved.set(Some(text));
-                            }
-                            let text = val(unsaved).unwrap_or_default();
-                            let name = me().map(|u| u.name().to_owned()).unwrap_or_default();
-                            match platform::save(&format!("relay-{name}.relaykey"), text.into_bytes()).await? {
-                                Saved::Cancelled => return Ok(()),
-                                Saved::Done => finish.call(t("set.key_file_done")),
-                                Saved::At(p) => finish.call(format!("{} {}", t("set.key_file_done"), tv("file.saved", &[("path", &p)]))),
-                            }
-                            unsaved.set(None);
-                            Ok(())
-                        }),
-                        if unsaved.read().is_some() { p { class: "warning", {t("set.key_file_open")} } } else {
-                            p { {t("set.key_file_text")} } {current.clone()}
-                            Field { label: t("set.key_file_pass"), hint: t("set.key_file_pass_hint"), kind: "password", value: phrase, autocomplete: "new-password", optional: true }
+            }
+            if let Some(on) = on {
+                Line { title: t("set.totp"), text: t(if on { "set.totp_on" } else { "set.totp_text" }), open: open(What::Totp),
+                    action: rsx! { button { aria_expanded: "{open(What::Totp)}", aria_label: format!("{}: {}", t("set.totp"), t(if on { "set.totp_disable" } else { "set.totp_enable" })), onclick: move |_| choose(What::Totp), {t(if on { "set.totp_disable" } else { "set.totp_enable" })} } },
+                    if on {
+                        Form { task, danger: true, submit: t("set.totp_disable"), working: t("auth.deriving"),
+                            onsubmit: move |()| task.run(async move { client()?.disable_totp(&secret()).await?; finish.call(String::new()); Ok(()) }),
+                            {current.clone()}
                         }
-                    }
-                }
-                if let Some(on) = on {
-                    button { aria_expanded: "{what() == Some(What::Totp)}", onclick: move |_| choose(What::Totp), {t("set.totp")} ": " {if on { t("set.totp_disable") } else { t("set.totp_enable") }} }
-                    if what() == Some(What::Totp) {
-                        if on {
-                            Form { task, danger: true, submit: t("set.totp_disable"), working: t("auth.deriving"),
-                                onsubmit: move |()| task.run(async move { client()?.disable_totp(&secret()).await?; finish.call(String::new()); Ok(()) }),
-                                p { {t("set.totp_on")} } {current.clone()}
-                            }
-                        } else if let Some(x) = totp() {
-                            Form { task, submit: t("set.totp_enable"),
-                                onsubmit: { let secret = x["secret"].clone(); move |()| { let secret = secret.clone(); task.run(async move {
-                                    let code: String = digits.peek().chars().filter(|c| !c.is_whitespace()).collect();
-                                    api("POST", "/v1/me/totp", json!({ "secret": secret, "code": code })).await?;
-                                    finish.call(t("set.totp_on"));
-                                    Ok(())
-                                }) } },
-                                p { {t("set.totp_scan")} }
-                                Qr { text: x["uri"].as_str().unwrap_or_default().to_owned(), label: t("set.totp_qr") }
-                                p { class: "code", {x["text"].as_str().unwrap_or_default()} }
-                                CopyButton { text: x["text"].as_str().unwrap_or_default().to_owned() }
-                                Field { label: t("auth.totp"), hint: t("auth.totp_hint"), value: digits, inputmode: "numeric", autocomplete: "one-time-code", required: true }
-                            }
-                        } else {
-                            Form { task, submit: t("common.next"), onsubmit: move |()| task.run(async move { totp.set(Some(api("GET", "/v1/me/totp", Value::Null).await?)); Ok(()) }), p { {t("set.totp_text")} } }
+                    } else if let Some(x) = totp() {
+                        Form { task, submit: t("set.totp_enable"),
+                            onsubmit: { let secret = x["secret"].clone(); move |()| { let secret = secret.clone(); task.run(async move {
+                                let code: String = digits.peek().chars().filter(|c| !c.is_whitespace()).collect();
+                                api("POST", "/v1/me/totp", json!({ "secret": secret, "code": code })).await?;
+                                finish.call(String::new());
+                                Ok(())
+                            }) } },
+                            p { {t("set.totp_scan")} }
+                            Qr { text: x["uri"].as_str().unwrap_or_default().to_owned(), label: t("set.totp_qr") }
+                            p { class: "code", {x["text"].as_str().unwrap_or_default()} }
+                            CopyButton { text: x["text"].as_str().unwrap_or_default().to_owned() }
+                            Field { label: t("auth.totp"), hint: t("auth.totp_hint"), value: digits, inputmode: "numeric", autocomplete: "one-time-code", required: true }
                         }
+                    } else {
+                        Form { task, submit: t("common.next"), onsubmit: move |()| task.run(async move { totp.set(Some(api("GET", "/v1/me/totp", Value::Null).await?)); Ok(()) }), "" }
                     }
                 }
             }
+        }
+        Group { title: t("set.lost"),
+            Line { title: t("auth.code"), text: t("set.code_text"), note: said(What::Code), open: open(What::Code),
+                action: rsx! { button { aria_expanded: "{open(What::Code)}", onclick: move |_| choose(What::Code), {t("set.new_code")} } },
+                match code() {
+                    Some(c) => rsx! { RecoveryCode { code: c, ondone: move |()| finish.call(String::new()) } },
+                    None => rsx! {
+                        Form { task, submit: t("set.new_code"), working: t("auth.deriving"),
+                            onsubmit: move |()| task.run(async move { code.set(Some(client()?.new_recovery_code(&secret()).await?)); Ok(()) }),
+                            p { {t("set.new_code_text")} } {current.clone()}
+                        }
+                    },
+                }
+            }
+            Line { title: t("auth.key_file"), text: t("set.file_text"), note: said(What::File), open: open(What::File),
+                action: rsx! { button { aria_expanded: "{open(What::File)}", onclick: move |_| choose(What::File), {t("set.key_file")} } },
+                Form { task, submit: t("set.key_file"), working: t("auth.deriving"),
+                    onsubmit: move |()| task.run(async move {
+                        if unsaved.peek().is_none() {
+                            let phrase = Some(val(phrase)).filter(|p| !p.is_empty());
+                            let text = client()?.new_key_file(&secret(), phrase.as_deref()).await?;
+                            unsaved.set(Some(text));
+                        }
+                        let text = val(unsaved).unwrap_or_default();
+                        let name = me().map(|u| u.name().to_owned()).unwrap_or_default();
+                        match platform::save(&format!("relay-{name}.relaykey"), text.into_bytes()).await? {
+                            Saved::Cancelled => return Ok(()),
+                            Saved::Done => finish.call(t("set.key_file_done")),
+                            Saved::At(p) => finish.call(format!("{} {}", t("set.key_file_done"), tv("file.saved", &[("path", &p)]))),
+                        }
+                        unsaved.set(None);
+                        Ok(())
+                    }),
+                    if unsaved.read().is_some() { p { class: "warning", {t("set.key_file_open")} } } else {
+                        p { {t("set.key_file_text")} } {current.clone()}
+                        Field { label: t("set.key_file_pass"), hint: t("set.key_file_pass_hint"), kind: "password", value: phrase, autocomplete: "new-password", optional: true }
+                    }
+                }
+            }
+            if let Some(o) = org { Org { o } }
         }
     }
 }
@@ -402,19 +423,21 @@ fn Devices() -> Element {
     let mut list = use_signal(Vec::<DeviceInfo>::new);
     let task = use_task();
     use_hook(move || task.run(async move { list.set(client()?.devices().await?); Ok(()) }));
+    let mut devices = list();
+    devices.sort_by_key(|d| !d.current);
     rsx! {
-        section {
-            h3 { {t("set.devices")} }
-            Problem { text: (task.error)() }
-            ul { class: "plain-list",
-                for d in list() {
-                    li { key: "{d.id}", class: "row",
-                        span { class: "grow", "{d.name} " if d.current { span { class: "tag", {t("set.device_this")} } } br {} span { class: "quiet small", {tv("set.device_seen", &[("date", &date_time(d.last_seen))])} } }
-                        if !d.current {
-                            button { aria_label: tv("set.device_remove", &[("name", &d.name)]),
-                                onclick: move |_| ask(tv("set.device_ask", &[("name", &d.name)]), t("set.sign_out"), move |()| task.run(async move { let c = client()?; c.remove_device(d.id).await?; list.set(c.devices().await?); refresh().await; Ok(()) })),
-                                {t("set.sign_out")}
-                            }
+        Problem { text: (task.error)() }
+        ul { class: "box",
+            for d in devices {
+                li { key: "{d.id}",
+                    if d.current { SignOut { title: d.name.clone(), tag: t("set.device_this"), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]) } } else {
+                        Line { title: d.name.clone(), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]),
+                            action: rsx! {
+                                button { aria_label: tv("set.device_remove", &[("name", &d.name)]),
+                                    onclick: move |_| ask(tv("set.device_ask", &[("name", &d.name)]), t("set.sign_out"), move |()| task.run(async move { let c = client()?; c.remove_device(d.id).await?; list.set(c.devices().await?); refresh().await; Ok(()) })),
+                                    {t("set.sign_out")}
+                                }
+                            },
                         }
                     }
                 }
@@ -430,19 +453,16 @@ pub fn Invite() -> Element {
     let mut link = use_signal(|| None::<String>);
     let task = use_task();
     rsx! {
-        section {
-            h3 { {t("set.invite")} }
-            Form { task, submit: t("set.invite_create"),
-                onsubmit: move |()| task.run(async move {
-                    let r = api("POST", "/v1/invites", json!({ "role": val(role), "team": null, "group": group.peek().as_ref().map(|g| g.0) })).await?;
-                    link.set(r["token"].as_str().map(|x| format!("{}/#invite={x}", base())));
-                    Ok(())
-                }),
-                Select { label: t("set.invite_role"), value: role(), onchange: move |v| role.set(v), options: roles(&["member", "newcomer", "guest", "bot", "admin"]) }
-                if *role.read() != "newcomer" { GroupChoice { label: t("admin.invite_group"), value: group } }
-            }
-            if let Some(l) = link() { div { role: "status", p { {t("set.invite_done")} } p { class: "code small", "{l}" } CopyButton { text: l } } }
+        Form { task, submit: t("set.invite_create"),
+            onsubmit: move |()| task.run(async move {
+                let r = api("POST", "/v1/invites", json!({ "role": val(role), "team": null, "group": group.peek().as_ref().map(|g| g.0) })).await?;
+                link.set(r["token"].as_str().map(|x| format!("{}/#invite={x}", base())));
+                Ok(())
+            }),
+            Select { label: t("set.invite_role"), value: role(), onchange: move |v| role.set(v), options: roles(&["member", "newcomer", "guest", "bot", "admin"]) }
+            if *role.read() != "newcomer" { GroupChoice { label: t("admin.invite_group"), value: group } }
         }
+        if let Some(l) = link() { div { role: "status", p { {t("set.invite_done")} } p { class: "code small", "{l}" } CopyButton { text: l } } }
     }
 }
 
@@ -453,25 +473,28 @@ fn Data() -> Element {
     let password = use_signal(String::new);
     let save = use_task();
     let erase = use_task();
+    let error = (save.error)();
+    let download = move |_| save.run(async move {
+        let v = api("GET", "/v1/me/export", Value::Null).await?;
+        let name = me().map(|u| u.name().to_owned()).unwrap_or_default();
+        let at = platform::save(&format!("relay-{name}.json"), serde_json::to_vec_pretty(&v).unwrap_or_default()).await?;
+        saved.set(if let Saved::At(p) = at { Some(p) } else { None });
+        Ok(())
+    });
+    let profile = SNAPSHOT.read().as_ref().map(|s| word(s.server.crypto_profile)).unwrap_or_default();
     rsx! {
-        section {
-            h3 { {t("set.data")} }
-            Form { task: save, submit: t("set.export"),
-                onsubmit: move |()| save.run(async move {
-                    let v = api("GET", "/v1/me/export", Value::Null).await?;
-                    let name = me().map(|u| u.name().to_owned()).unwrap_or_default();
-                    let at = platform::save(&format!("relay-{name}.json"), serde_json::to_vec_pretty(&v).unwrap_or_default()).await?;
-                    saved.set(if let Saved::At(p) = at { Some(p) } else { None });
-                    Ok(())
-                }),
-                p { {t("set.export_text")} }
+        Group {
+            Line { text: t("set.export_text"), note: saved().map(|p| tv("file.saved", &[("path", &p)])).unwrap_or_default(), open: error.is_some(),
+                action: rsx! { button { aria_disabled: "{save.busy}", onclick: download, {t("set.export")} } },
+                Problem { text: error }
             }
-            p { role: "status", class: "hint", if let Some(p) = saved() { {tv("file.saved", &[("path", &p)])} } }
-            button { aria_expanded: "{sure}", onclick: move |_| sure.toggle(), {t("set.erase")} }
-            if sure() {
+            p { class: "quiet small", {tv("set.profile_info", &[("profile", &profile)])} }
+        }
+        Group {
+            Line { text: t("set.erase_text"), open: sure(),
+                action: rsx! { button { class: "final", aria_expanded: "{sure}", onclick: move |_| sure.toggle(), {t("set.erase")} } },
                 Form { task: erase, danger: true, submit: t("set.erase"), working: t("auth.deriving"),
                     onsubmit: move |()| erase.run(async move { client()?.erase_account(&Secret::Password(val(password))).await?; if let Some(u) = me() { platform::remember_password(&base(), u.name(), None).await; } signed_out(); Ok(()) }),
-                    p { {t("set.erase_text")} }
                     Field { label: t("set.current"), kind: "password", value: password, autocomplete: "current-password", required: true }
                 }
             }

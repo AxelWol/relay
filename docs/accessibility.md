@@ -14,6 +14,7 @@ Goal: WCAG 2.2, levels A and AA. This is also the basis of [EN 301 549 V4.1.1](h
 | Writing | The buttons for formats are one stop for the Tab key, arrows lead through them; emojis have names and can be searched; headings in messages leave no gaps | 2.1.1, 1.3.1 |
 | Low vision | Contrast at least 4.5 : 1, also with the colour of an organisation, which Relay adjusts, usable at 400 percent, own zoom allowed, light and dark | 1.4.3, 1.4.10, 1.4.12 |
 | Colour blindness | Levels have a sign and a word, not only a colour; new messages have a line and a word | 1.4.1 |
+| Keeping the overview | Settings in areas with one name in the list and as heading; what belongs together is in one frame; icons always have a name; on phones the keyboard goes on at the heading of the chosen area | 2.4.6, 2.4.3 |
 | Reading difficulties | Short words, [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) | 3.1.5 (AAA) |
 | Motor difficulties | Targets of at least 24, usually 44 pixels; no dragging needed | 2.5.8 |
 | Sensitivity to motion | Follows the setting of the device | 2.3.3 (AAA) |
@@ -27,7 +28,7 @@ Goal: WCAG 2.2, levels A and AA. This is also the basis of [EN 301 549 V4.1.1](h
 * [axe](https://github.com/dequelabs/axe-core) checks each screen in light and dark, in both clients and in the Windows app, with every change. Such tools find only a part of all problems.
 * A test goes through signing in, writing and settings with the keyboard alone.
 * A test checks that new messages are announced.
-* A test checks a narrow screen without scrolling sideways, in all languages.
+* A test checks a narrow screen without scrolling sideways, in all languages, and that nothing is under the clock of a phone.
 
 ## Known gaps
 

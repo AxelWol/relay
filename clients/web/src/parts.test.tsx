@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import headers from '../security-headers.json';
 
@@ -11,6 +11,7 @@ const { address, short } = await import('./People');
 const { deviceName, set } = await import('./relay');
 const { bytes } = await import('./passkey');
 const { Unread } = await import('./Sidebar');
+const { Adder } = await import('./ui');
 
 const plain = { style: 'text', bold: false, italic: false } as const;
 test('message text is shown as text, never as markup', () => {
@@ -23,6 +24,21 @@ test('message text is shown as text, never as markup', () => {
   expect(a.getAttribute('rel')).toContain('noopener');
   expect(a.textContent).toBe('https://a.org/?q="><script>');
 });
+test('the form for something new goes away once it is done', () => {
+  render(<Adder label="New team">{(close) => <button onClick={close}>Create</button>}</Adder>);
+  const button = screen.getByRole('button', { name: 'New team' });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole('status').textContent).toBe('Saved');
+  // Opened again, it no longer says so.
+  fireEvent.click(button);
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
 test('the number of unread messages', () => {
   const at = (n: number, mentions = 0) => { const { container, unmount } = render(<Unread n={n} mentions={mentions} />); const r = [container.querySelector('[aria-hidden]')?.textContent, container.querySelector('.sr')?.textContent]; unmount(); return r; };
   expect(at(0)).toEqual([undefined, undefined]);

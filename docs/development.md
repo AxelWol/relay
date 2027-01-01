@@ -81,6 +81,23 @@ iOS 27 ends apps that were built with Xcode 27 and do not use scenes. The window
 
 `.github/workflows/apps.yml` builds all of them, starts all except the one for Windows, and checks a picture of the first page. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
 
+## Dialogs
+
+Both clients build dialogs from the same few parts with the same names, in `clients/web/src/ui.tsx` and `crates/relay-app/src/ui.rs`. Their look is in `design/relay.css`, their icons in `design/icons.json`.
+
+| Part | For |
+|---|---|
+| `Panes` | A dialog with areas: names at the left, on phones behind a button |
+| `Group` | What belongs together, in one frame under one heading |
+| `Line` | One thing in a group: what it is, how it stands, and the button for it. Its form opens below |
+| `Adder` | A button for something new, whose form goes away when it is done |
+| `Form` | `stick`: the button of a long form stays in sight. `inline`: one field with its button beside it |
+| `IconButton` | Only for actions that repeat in a list. Always with a label |
+
+The phone apps draw to the edges of the screen. Whatever uses the whole screen leaves `--top` and `--bottom` free, for the clock and the bar at the bottom.
+
+Choices apply at once; texts need *Save*. What cannot be undone is last, in red, and asks first.
+
 ## Languages and emojis
 
 `locales/en.json` is the original; every other language has the same keys in the same order. Tests in both clients and in the server compare the keys and the gaps such as `{name}`.

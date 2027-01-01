@@ -6,7 +6,7 @@ import { Avatar } from './Avatar';
 import { GroupAccess, More, usePages } from './Lists';
 import { often } from './Settings';
 import type { ChannelView, Member, Notify, Role } from './types';
-import { Check, Copy, Field, Form, LevelText, Problem, Select, useAsk, useChoices, useTask } from './ui';
+import { Check, CloseButton, Copy, Field, Form, IconButton, LevelText, Problem, Select, useAsk, useChoices, useTask } from './ui';
 import { AddPeople, PersonPicker, short } from './People';
 
 export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () => void; onPerson: (user: string, name: string) => void }) {
@@ -37,7 +37,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
   const change = (f: () => Promise<unknown>) => task.run(async () => { await act(f()); if (large) await paged.reload(); });
   return (
     <aside ref={pane} className="details" aria-label={t('details.title')}>
-      <header><h2 ref={head} tabIndex={-1} className="grow">{t('details.title')}</h2><button className="plain" onClick={onClose}>{t('common.close')}</button></header>
+      <header><h2 ref={head} tabIndex={-1} className="grow">{t('details.title')}</h2><CloseButton onClick={onClose} /></header>
       <p><LevelText level={c.info.level} /></p>
       <p>{t(`level.${c.info.level}_text`)}</p>
       {c.other_servers.length > 0 && <p>{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
@@ -54,7 +54,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
               ? <Select hideLabel label={t('details.role', { name: m.display_name })} value={m.role} options={(['reader', 'member', 'admin'] as const).map((r) => [r, t(`role.${r}`)])} onChange={(r) => void change(() => core.set_role(c.id, m.user, r as Role))} />
               : <span className="small">{t(`role.${m.role}`)}</span>)}
             {c.can.remove && m.user !== me && (
-              <button className="plain" aria-label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove_ask', { name: m.display_name }), t('common.remove'))) void change(() => core.remove_member(c.id, m.user)); }}>{t('common.remove')}</button>
+              <IconButton icon="close" label={t('details.remove', { name: m.display_name })} onClick={async () => { if (await ask(t('details.remove_ask', { name: m.display_name }), t('common.remove'))) void change(() => core.remove_member(c.id, m.user)); }} />
             )}
           </li>
         ))}
@@ -66,9 +66,11 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
       <p role="status" className="hint">{task.busy ? t('common.working') : ''}</p>
       {channel && c.info.hub === snapshot?.server.server && ['member', 'admin'].includes(snapshot.me.role) && <GroupAccess kind="channels" id={c.id} admin={c.can.settings} onChange={paged.reload} />}
       <Place c={c} />
-      <Notices c={c} />
-      {c.can.settings && <Edit c={c} />}
-      {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
+      <div className="box more-box">
+        <Notices c={c} />
+        {c.can.settings && <Edit c={c} />}
+        {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
+      </div>
       {channel && <button onClick={async () => { if (await ask(t('details.leave_ask'), t('details.leave'))) void task.run(async () => { await core.remove_member(c.id, me); await open(undefined); await act(Promise.resolve()); }); }}>{t('details.leave')}</button>}
     </aside>
   );
@@ -102,13 +104,12 @@ function Edit({ c }: { c: ChannelView }) {
   return (
     <details>
       <summary>{t('details.edit')}</summary>
-      <Form task={task} submit={t('common.save')} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null, ...(open && { newcomers: fresh }), ...(canFed && { federated: fed }) })); setSaved(true); }}>
+      <Form task={task} submit={t('common.save')} saved={saved} onSubmit={async () => { setSaved(false); await act(core.update_channel(c.id, { name, topic, retention_days: keep ? Number(keep) : null, ...(open && { newcomers: fresh }), ...(canFed && { federated: fed }) })); setSaved(true); }}>
         <Field label={t('channel.name')} value={name} onChange={setName} required />
         <Field label={t('channel.topic')} value={topic} onChange={setTopic} optional />
         <Select label={t('details.keep')} value={keep} onChange={setKeep} options={[['', t('details.forever')], ...days.map((d): [string, string] => [d, t('details.days', { n: d })])]} />
         {open && <Check label={t('channel.newcomers')} hint={t('channel.newcomers_hint')} checked={fresh} onChange={setFresh} />}
         {canFed && <Check label={t('channel.federated')} hint={t('channel.federated_hint')} checked={fed} onChange={setFed} />}
-        <p role="status">{saved && t('common.saved')}</p>
       </Form>
       <button onClick={() => void task.run(() => act(core.update_channel(c.id, { archived: !c.info.archived })))}>{c.info.archived ? t('details.unarchive') : t('details.archive')}</button>
     </details>
@@ -132,7 +133,7 @@ function Webhook({ c }: { c: ChannelView }) {
         {hooks.map((h) => (
           <li key={h.id} className="row">
             <span className="grow">{h.name}</span>
-            <button className="plain" aria-label={t('details.remove', { name: h.name })} onClick={async () => { if (await ask(t('details.webhook_ask', { name: h.name }), t('common.remove'))) void task.run(async () => { await core.api('DELETE', `${url}/${h.id}`, {}); await load(); }); }}>{t('common.remove')}</button>
+            <IconButton icon="close" label={t('details.remove', { name: h.name })} onClick={async () => { if (await ask(t('details.webhook_ask', { name: h.name }), t('common.remove'))) void task.run(async () => { await core.api('DELETE', `${url}/${h.id}`, {}); await load(); }); }} />
           </li>
         ))}
       </ul>}

@@ -5,7 +5,7 @@ import { MessageRow } from './Message';
 import { act, core, useRelay } from './relay';
 import { t } from './i18n';
 import type { ChannelView, Message } from './types';
-import { Problem, useTask } from './ui';
+import { CloseButton, Problem, useTask } from './ui';
 
 interface Props { c: ChannelView; id: string; onClose: () => void; onPerson: (user: string, name: string) => void; onMedia: (key: string) => void }
 export function Thread({ c, id, onClose, onPerson, onMedia }: Props) {
@@ -37,7 +37,7 @@ export function Thread({ c, id, onClose, onPerson, onMedia }: Props) {
   const jump = useCallback((m: string) => { const x = document.getElementById(`t-${m}`); x?.scrollIntoView({ block: 'center' }); x?.focus(); }, []);
   return (
     <aside ref={pane} className="details thread" aria-label={t('thread.title')}>
-      <header><h2 ref={head} tabIndex={-1} className="grow">{t('thread.title')}</h2><button className="plain" onClick={onClose}>{t('common.close')}</button></header>
+      <header><h2 ref={head} tabIndex={-1} className="grow">{t('thread.title')}</h2><CloseButton onClick={onClose} /></header>
       <div ref={list} className="scroll" role="region" aria-label={t('thread.label')} tabIndex={0}>
         {task.busy && <p className="hint">{t('common.working')}</p>}
         {timeline && !task.busy && !byId.has(id) && <p className="quiet">{t('thread.gone')}</p>}

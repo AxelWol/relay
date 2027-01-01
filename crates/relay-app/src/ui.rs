@@ -155,33 +155,145 @@ pub fn Select(label: String, value: String, options: Vec<(String, String)>, onch
 }
 pub fn roles(all: &[&str]) -> Vec<(String, String)> { all.iter().map(|r| ((*r).to_owned(), t(&format!("role.{r}")))).collect() }
 
+/// Decoration: what it means is said by the text or the label beside it. Both clients use the same file.
 #[component]
-pub fn Form(task: Task, onsubmit: EventHandler<()>, submit: String, children: Element, #[props(default)] danger: bool, #[props(default)] working: Option<String>) -> Element {
+pub fn Icon(name: &'static str, #[props(default = "20")] size: &'static str) -> Element {
+    rsx! { svg { class: "icon", view_box: "0 0 24 24", width: size, height: size, "aria-hidden": "true", path { d: icon(name) } } }
+}
+fn icon(name: &str) -> &'static str {
+    static ICONS: std::sync::LazyLock<std::collections::HashMap<&str, &str>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../../design/icons.json")).expect("icons are checked by a test"));
+    ICONS.get(name).copied().unwrap_or_default()
+}
+
+/// The chevron of something that folds. The same way round as in the list of conversations.
+pub fn fold(open: bool) -> &'static str { if open { "open" } else { "closed" } }
+
+/// Things that belong together, in one frame under one heading. `top`: in a dialog without areas.
+#[component]
+pub fn Group(#[props(default)] title: String, #[props(default)] text: String, #[props(default)] top: bool, children: Element) -> Element {
+    rsx! {
+        section { class: "group",
+            if !title.is_empty() { if top { h3 { "{title}" } } else { h4 { "{title}" } } }
+            if !text.is_empty() { p { class: "hint", "{text}" } }
+            div { class: "box", {children} }
+        }
+    }
+}
+/// One line of a group: what it is, how it stands, and at the right what can be done about it. What that opens is below.
+#[component]
+pub fn Line(
+    #[props(default)] title: String, #[props(default)] tag: String, #[props(default)] mono: String, #[props(default)] text: String, #[props(default)] note: String,
+    #[props(default = VNode::empty())] action: Element, #[props(default)] open: bool, #[props(default = VNode::empty())] children: Element,
+) -> Element {
+    rsx! {
+        div { class: "line",
+            div { class: "grow",
+                if !title.is_empty() { strong { "{title}" } }
+                if !tag.is_empty() { " " span { class: "tag", "{tag}" } }
+                if !mono.is_empty() { p { class: "quiet small mono", "{mono}" } }
+                if !text.is_empty() { p { class: if !title.is_empty() { "quiet small" }, "{text}" } }
+                p { role: "status", class: "done", "{note}" }
+            }
+            {action}
+            if open { div { class: "opened", {children} } }
+        }
+    }
+}
+/// A button for something new, and below it the form, as long as it is needed.
+#[component]
+pub fn Adder(label: String, open: Signal<bool>, children: Element) -> Element {
+    let mut open = open;
+    let id = use_id();
+    let mut pressed = use_signal(|| true);
+    let mut done = use_signal(|| false);
+    // The form disappears once it is done: go on at its button, and say that it worked.
+    use_effect(move || {
+        if open() { pressed.set(false); done.set(false) } else if !*pressed.peek() { dom::relay_focus(&id.peek()); done.set(true) }
+    });
+    rsx! {
+        button { id: "{id}", class: "with-icon", aria_expanded: "{open}", onclick: move |_| { pressed.set(true); open.toggle() }, Icon { name: "plus" } "{label}" }
+        p { role: "status", class: "sr", if done() { {t("common.saved")} } }
+        if open() { div { class: "adding", {children} } }
+    }
+}
+
+/// `look`: with "stick", the button of a long form stays in sight; with "inline", one field and its button are side by side.
+#[component]
+pub fn Form(
+    task: Task, onsubmit: EventHandler<()>, submit: String, children: Element, #[props(default)] danger: bool, #[props(default)] working: Option<String>, #[props(default)] saved: bool,
+    #[props(default)] look: &'static str, #[props(default = VNode::empty())] extra: Element,
+) -> Element {
     let busy = (task.busy)();
     rsx! {
-        form { onsubmit: move |e| { e.prevent_default(); if !*task.busy.peek() { onsubmit.call(()) } },
+        form { class: if !look.is_empty() { look }, onsubmit: move |e| { e.prevent_default(); if !*task.busy.peek() { onsubmit.call(()) } },
             {children}
-            Problem { text: (task.error)() }
-            p { role: "status", class: "hint", if busy { {working.unwrap_or_else(|| t("common.working"))} } }
-            div { class: "buttons", button { class: if danger { "danger" } else { "primary" }, aria_disabled: "{busy}", "{submit}" } }
+            div { class: "end",
+                Problem { text: (task.error)() }
+                p { role: "status", class: "hint", if busy { {working.unwrap_or_else(|| t("common.working"))} } else if saved { {t("common.saved")} } }
+                div { class: "buttons", button { class: if danger { "danger" } else { "primary" }, aria_disabled: "{busy}", "{submit}" } {extra} }
+            }
         }
     }
 }
 
 /// The dialog of the browser keeps the focus inside, closes with Escape and gives the focus back.
 #[component]
-pub fn Dialog(title: String, onclose: EventHandler<()>, children: Element, #[props(default)] wide: bool) -> Element {
+pub fn Dialog(title: String, onclose: EventHandler<()>, children: Element, #[props(default)] look: &'static str, #[props(default = VNode::empty())] lead: Element, #[props(default)] onescape: Option<EventHandler<()>>) -> Element {
     let id = use_id();
     use_drop(dom::relay_closed);
     rsx! {
-        dialog { id: "{id}", class: if wide { "wide" }, aria_labelledby: "{id}t",
+        dialog { id: "{id}", class: if !look.is_empty() { look }, aria_labelledby: "{id}t",
             onmounted: move |_| dom::relay_show(&id.peek()),
-            oncancel: move |e| { e.prevent_default(); onclose.call(()) },
+            oncancel: move |e| { e.prevent_default(); onescape.unwrap_or(onclose).call(()) },
             header {
-                h2 { id: "{id}t", "{title}" }
-                button { class: "plain", r#type: "button", onclick: move |_| onclose.call(()), {t("common.close")} }
+                {lead}
+                h2 { id: "{id}t", class: "grow", "{title}" }
+                CloseButton { onclick: move |()| onclose.call(()) }
             }
             {children}
+        }
+    }
+}
+#[component]
+pub fn CloseButton(onclick: EventHandler<()>) -> Element {
+    rsx! { button { class: "icon-button", r#type: "button", "data-do": "close", aria_label: t("common.close"), title: t("common.close"), onclick: move |_| onclick.call(()), Icon { name: "close", size: "22" } } }
+}
+
+/// One area of `Panes`. Its icon has the same name. `apart`: begins a new group in the list.
+#[derive(Clone, PartialEq)]
+pub struct Area { pub id: &'static str, pub label: String, pub apart: bool }
+/// A dialog with several areas: their names at the left, the chosen one beside them. On phones the
+/// names are behind a button at the top, and cover the area while somebody chooses.
+#[component]
+pub fn Panes(title: String, areas: Vec<Area>, area: Signal<&'static str>, onclose: EventHandler<()>, children: Element) -> Element {
+    let mut area = area;
+    let mut menu = use_signal(|| false);
+    let id = use_id();
+    let head = format!("{id}h");
+    let shown = areas.iter().find(|a| a.id == area()).map(|a| a.label.clone()).unwrap_or_default();
+    let choose = { let head = head.clone(); move |a: &'static str| {
+        // The pressed button disappears with the list: go on at the heading of what was chosen.
+        if *menu.peek() { dom::relay_head(&head); }
+        menu.set(false);
+        if *area.peek() != a { area.set(a); }
+    } };
+    let look = if menu() { "panes unfolded" } else { "panes" };
+    rsx! {
+        Dialog { title, onclose, look, onescape: move |()| if *menu.peek() { menu.set(false) } else { onclose.call(()) },
+            lead: rsx! { button { r#type: "button", class: "icon-button burger", aria_expanded: "{menu}", aria_controls: "{id}", aria_label: t("admin.areas"), title: t("admin.areas"), onclick: move |_| menu.toggle(), Icon { name: "menu", size: "22" } } },
+            nav { id: "{id}", aria_label: t("admin.areas"),
+                ul {
+                    for a in areas {
+                        li { key: "{a.id}", class: if a.apart { "apart" },
+                            button { r#type: "button", aria_current: if a.id == area() { "page" }, onclick: { let mut choose = choose.clone(); move |_| choose(a.id) }, Icon { name: a.id } "{a.label}" }
+                        }
+                    }
+                }
+            }
+            // A new area is a new element, so it begins at its top.
+            for a in [area()] {
+                div { key: "{a}", class: "pane", h3 { id: "{head}", tabindex: "-1", "{shown}" } {children.clone()} }
+            }
         }
     }
 }
@@ -224,13 +336,12 @@ pub fn CopyButton(text: String) -> Element {
     }
 }
 
-/// A star or a person with a plus. The label says what it does.
+/// Only a picture to see: the label says what it does.
 #[component]
-pub fn IconButton(icon: &'static str, label: String, #[props(default)] pressed: Option<bool>, onclick: EventHandler<()>) -> Element {
-    let d = if icon == "star" { "m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" } else { "M9.5 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4ZM2.5 20c.4-3.6 3.2-5.6 7-5.6 2 0 3.7.5 5 1.5M18.5 14v7M15 17.5h7" };
+pub fn IconButton(icon: &'static str, label: String, #[props(default)] pressed: Option<bool>, #[props(default)] risky: bool, onclick: EventHandler<()>) -> Element {
     rsx! {
-        button { r#type: "button", class: "icon-button", aria_label: "{label}", title: "{label}", aria_pressed: pressed.map(|p| p.to_string()), onclick: move |_| onclick.call(()),
-            svg { view_box: "0 0 24 24", width: "22", height: "22", "aria-hidden": "true", path { d } }
+        button { r#type: "button", class: if risky { "icon-button final" } else { "icon-button" }, aria_label: "{label}", title: "{label}", aria_pressed: pressed.map(|p| p.to_string()), onclick: move |_| onclick.call(()),
+            Icon { name: icon, size: "22" }
         }
     }
 }
@@ -255,3 +366,16 @@ pub fn word(v: impl serde::Serialize) -> String { serde_json::to_value(v).ok().a
 /// The present value, without keeping it borrowed. Needed wherever an action then waits for the
 /// server: typing in the meantime would otherwise collide with the borrow.
 pub fn val<T: Clone + 'static>(s: Signal<T>) -> T { s.peek().clone() }
+
+#[cfg(test)]
+mod tests {
+    /// A wrong name would only show as an empty place.
+    #[test]
+    fn every_icon_exists() {
+        let code = [include_str!("admin.rs"), include_str!("arrange.rs"), include_str!("conversation.rs"), include_str!("details.rs"), include_str!("lists.rs"), include_str!("people.rs"), include_str!("settings.rs"), include_str!("sidebar.rs"), include_str!("ui.rs")].concat();
+        let used: Vec<&str> = ["icon: \"", "Icon { name: \""].iter().flat_map(|mark| code.split(mark).skip(1)).filter_map(|rest| rest.split('"').next()).filter(|n| n.chars().all(|c| c.is_ascii_lowercase())).collect();
+        assert!(used.len() > 20, "{used:?}");
+        let areas = ["profile", "look", "notices", "security", "devices", "data", "overview", "accounts", "groups", "teams", "channels", "settings", "log", "open", "closed"];
+        for name in used.into_iter().chain(areas) { assert!(!super::icon(name).is_empty(), "{name}"); }
+    }
+}

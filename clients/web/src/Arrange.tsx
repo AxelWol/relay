@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { t } from './i18n';
 import { act, core, open, prefer, useRelay } from './relay';
 import type { ChannelView } from './types';
-import { Check, Dialog, Field, Form, LevelIcon, Problem, saveText, Select, type Task, useAsk, useTask } from './ui';
+import { Check, Dialog, Field, Form, Group, Icon, IconButton, LevelIcon, Line, Problem, saveText, Select, type Task, useAsk, useTask } from './ui';
 
 /** What this person may do to bring a conversation out of the archive, or to get rid of it. */
 const closed = (c: ChannelView) => c.info.archived;
@@ -49,9 +49,7 @@ export function Place({ c }: { c: ChannelView }) {
   const now = categories.find((x) => x.channels.includes(c.id))?.id ?? '';
   const sort = (category: string | null) => prefer({ kind: 'sort', channel: c.id, category });
   return (
-    <section>
-      <h3>{t('place.title')}</h3>
-      <p className="hint">{t('place.text')}</p>
+    <Group top title={t('place.title')} text={t('place.text')}>
       <Check label={t('place.favourite')} checked={favourites.includes(c.id)} onChange={(on) => void task.run(() => prefer({ kind: 'favourite', channel: c.id, on }))} />
       <Select label={t('place.category')} value={fresh ? 'new' : now} options={[['', t('place.none')], ...categories.map((x): [string, string] => [x.id, x.name]), ['new', `${t('place.new')} …`]]}
         onChange={(v) => { setFresh(v === 'new'); if (v !== 'new') void task.run(() => sort(v || null)); }} />
@@ -67,16 +65,13 @@ export function Place({ c }: { c: ChannelView }) {
         </Form>
       )}
       {!fresh && <Problem text={task.error} />}
-      <div className="buttons">
-        {!c.archived && <button aria-describedby={`put${c.id}`} onClick={() => void archive.put()}>{t('archive.put')}</button>}
-        {c.archived && (archive.mine || c.can.settings) && <button onClick={() => void archive.restore()}>{t('archive.back')}</button>}
-        <button onClick={() => setBackup(true)}>{t('backup.title')} …</button>
-        {mayDelete(c) && (c.archived || c.info.kind === 'direct') && <button className="danger" onClick={() => void archive.remove()}>{t('archive.delete')}</button>}
-      </div>
-      {!c.archived && <p className="hint" id={`put${c.id}`}>{t('archive.put_text')}</p>}
+      {!c.archived && <Line text={t('archive.put_text')} action={<button onClick={() => void archive.put()}>{t('archive.put')}</button>} />}
+      {c.archived && (archive.mine || c.can.settings) && <Line text={t(c.info.archived ? 'archive.closed' : 'archive.mine')} action={<button onClick={() => void archive.restore()}>{t('archive.back')}</button>} />}
+      <Line text={t('backup.text')} action={<button onClick={() => setBackup(true)}>{t('backup.title')} …</button>} />
+      {mayDelete(c) && (c.archived || c.info.kind === 'direct') && <div><button className="with-icon final" onClick={() => void archive.remove()}><Icon name="bin" />{t('archive.delete')}</button></div>}
       <Problem text={archive.task.error} />
       {backup && <BackupDialog c={c} onClose={() => setBackup(false)} />}
-    </section>
+    </Group>
   );
 }
 
@@ -111,11 +106,9 @@ function Put({ c, onOpen }: { c: ChannelView; onOpen: () => void }) {
       <div className="row">
         {c.info.kind === 'channel' && <LevelIcon level={c.info.level} />}
         <span className="grow"><button className="link" aria-label={t('archive.open', { name })} onClick={onOpen}>{name}</button><br /><span className="quiet small">{t(c.info.archived ? 'archive.closed' : 'archive.mine')}</span></span>
-      </div>
-      <div className="buttons">
         {(archive.mine || c.can.settings) && <button aria-label={t('archive.back_name', { name })} onClick={() => void archive.restore()}>{t('archive.back')}</button>}
-        <button aria-label={t('backup.name', { name })} onClick={() => setBackup(true)}>{t('backup.title')} …</button>
-        {mayDelete(c) && <button className="danger" aria-label={t('archive.delete_name', { name })} onClick={() => void archive.remove()}>{t('archive.delete')}</button>}
+        <IconButton icon="data" label={t('backup.name', { name })} onClick={() => setBackup(true)} />
+        {mayDelete(c) && <IconButton icon="bin" final label={t('archive.delete_name', { name })} onClick={() => void archive.remove()} />}
       </div>
       <Problem text={archive.task.error} />
       {backup && <BackupDialog c={c} onClose={() => setBackup(false)} />}
@@ -132,7 +125,7 @@ export function ArchiveDialog({ onClose }: { onClose: () => void }) {
       <p>{t('archive.text')}</p>
       {all.length > 0 && <Field label={t('archive.find')} value={q} onChange={setQ} focus />}
       <p role="status" className="hint">{!all.length ? t('archive.none') : !list.length ? t('common.none') : ''}</p>
-      <ul className="plain-list">{list.map((c) => <Put key={c.id} c={c} onOpen={() => { onClose(); void open(c.id); }} />)}</ul>
+      <ul className="box">{list.map((c) => <Put key={c.id} c={c} onOpen={() => { onClose(); void open(c.id); }} />)}</ul>
     </Dialog>
   );
 }
@@ -149,21 +142,23 @@ export function ArrangeDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title={t('side.arrange')} onClose={onClose}>
       <p className="hint">{t('place.text')}</p>
-      <Select label={t('place.newest')} value={String(newest ?? 5)} options={[['0', t('place.newest_none')], ...[5, 10].map((n): [string, string] => [String(n), t('place.newest_n', { n })])]} onChange={(v) => void change.run(() => prefer({ kind: 'newest', count: Number(v) }))} />
+      <Group top>
+        <Select label={t('place.newest')} value={String(newest ?? 5)} options={[['0', t('place.newest_none')], ...[5, 10].map((n): [string, string] => [String(n), t('place.newest_n', { n })])]} onChange={(v) => void change.run(() => prefer({ kind: 'newest', count: Number(v) }))} />
+      </Group>
       <h3>{t('place.category')}</h3>
       {!categories.length && <p>{t('place.empty')}</p>}
-      <ul className="plain-list">
+      <ul className="box">
         {categories.map((c, i) => (
           <li key={c.id}>
             {edit?.id === c.id
-              ? <Form task={change} submit={t('common.save')} extra={<button type="button" onClick={() => setEdit(undefined)}>{t('common.cancel')}</button>} onSubmit={async () => { await prefer({ kind: 'category', id: c.id, name: edit.name.trim() }); setEdit(undefined); }}><Field label={t('place.new_name')} value={edit.name} onChange={(v) => setEdit({ id: c.id, name: v })} required focus /></Form>
+              ? <Form look="inline" task={change} submit={t('common.save')} extra={<button type="button" onClick={() => setEdit(undefined)}>{t('common.cancel')}</button>} onSubmit={async () => { await prefer({ kind: 'category', id: c.id, name: edit.name.trim() }); setEdit(undefined); }}><Field label={t('place.new_name')} value={edit.name} onChange={(v) => setEdit({ id: c.id, name: v })} required focus /></Form>
               : (
                 <div className="row">
                   <span className="grow">{c.name} <span className="quiet small">{t('place.count', { n: c.channels.length })}</span></span>
-                  {i > 0 && <button className="plain" aria-label={t('place.up', { name: c.name })} title={t('place.up', { name: c.name })} onClick={() => void change.run(() => prefer({ kind: 'move_category', id: c.id, to: i - 1 }))}>▲</button>}
-                  {i < categories.length - 1 && <button className="plain" aria-label={t('place.down', { name: c.name })} title={t('place.down', { name: c.name })} onClick={() => void change.run(() => prefer({ kind: 'move_category', id: c.id, to: i + 1 }))}>▼</button>}
-                  <button className="plain" aria-label={t('place.rename', { name: c.name })} onClick={() => setEdit({ id: c.id, name: c.name })}>{t('place.rename_short')}</button>
-                  <button className="plain" aria-label={t('place.remove', { name: c.name })} onClick={async () => { if (await ask(t('place.remove_ask', { name: c.name }), t('common.remove'))) void change.run(() => prefer({ kind: 'remove_category', id: c.id })); }}>{t('common.remove')}</button>
+                  {i > 0 && <IconButton icon="up" label={t('place.up', { name: c.name })} onClick={() => void change.run(() => prefer({ kind: 'move_category', id: c.id, to: i - 1 }))} />}
+                  {i < categories.length - 1 && <IconButton icon="down" label={t('place.down', { name: c.name })} onClick={() => void change.run(() => prefer({ kind: 'move_category', id: c.id, to: i + 1 }))} />}
+                  <IconButton icon="edit" label={t('place.rename', { name: c.name })} onClick={() => setEdit({ id: c.id, name: c.name })} />
+                  <IconButton icon="bin" label={t('place.remove', { name: c.name })} onClick={async () => { if (await ask(t('place.remove_ask', { name: c.name }), t('common.remove'))) void change.run(() => prefer({ kind: 'remove_category', id: c.id })); }} />
                 </div>
               )}
           </li>
@@ -171,7 +166,7 @@ export function ArrangeDialog({ onClose }: { onClose: () => void }) {
       </ul>
       {!edit && <Problem text={change.error} />}
       <h3>{t('place.new')}</h3>
-      <Form task={task} submit={t('place.create')} onSubmit={async () => { await prefer({ kind: 'category', id: crypto.randomUUID(), name: name.trim() }); setName(''); }}>
+      <Form look="inline" task={task} submit={t('place.create')} onSubmit={async () => { await prefer({ kind: 'category', id: crypto.randomUUID(), name: name.trim() }); setName(''); }}>
         <Field label={t('place.new_name')} value={name} onChange={setName} required />
       </Form>
     </Dialog>

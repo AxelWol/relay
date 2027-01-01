@@ -63,7 +63,7 @@ fn Chosen(mut list: Signal<Vec<Someone>>) -> Element {
         ul { class: "plain-list chosen",
             for c in list() {
                 li { key: "{c.user}", "{c.name} "
-                    button { class: "plain", aria_label: "{t(\"common.remove\")}: {c.name}", onclick: move |_| list.write().retain(|x| x.user != c.user), {t("common.remove")} }
+                    IconButton { icon: "close", label: format!("{}: {}", t("common.remove"), c.name), onclick: move |()| list.write().retain(|x| x.user != c.user) }
                 }
             }
         }
@@ -166,7 +166,15 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
     let avatar = SNAPSHOT.read().iter().flat_map(|s| &s.channels).flat_map(|c| &c.info.members).find(|m| m.user == who.user).and_then(|m| m.avatar.clone());
     rsx! {
         Dialog { title: name.clone(), onclose,
-            p { class: "with-face quiet", Face { user: who.user.to_string(), name: name.clone(), avatar, size: "large" } " {who.user}" }
+            div { class: "with-face",
+                Face { user: who.user.to_string(), name: name.clone(), avatar, size: "large" }
+                div { class: "grow",
+                    p { class: "quiet mono", "{who.user}" }
+                    if me().as_ref() != Some(&who.user) {
+                        div { class: "buttons", button { class: "primary", onclick: move |_| task.run(async move { write_to(vec![val(user)], onclose).await }), {t("person.write")} } }
+                    }
+                }
+            }
             Problem { text: (task.error)() }
             if changed() {
                 div { class: "warning",
@@ -176,18 +184,14 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
             }
             if let Some(v) = p() {
                 if let (Some(n), false) = (&v.safety_number, changed()) {
-                    section {
-                        h3 { if v.verified { {t("person.verified")} } else { {t("person.unverified")} } }
+                    Group { top: true, title: t(if v.verified { "person.verified" } else { "person.unverified" }), div {
                         p { {tv("person.how", &[("name", &name)])} }
                         p { class: "code", role: "group", aria_label: t("person.number"), "{n}" }
                         if v.verified { button { onclick: move |_| change(Do::Verify(false)), {t("person.undo")} } }
-                        else { button { class: "primary", onclick: move |_| change(Do::Verify(true)), {t("person.same")} } }
-                    }
+                        else { button { onclick: move |_| change(Do::Verify(true)), {t("person.same")} } }
+                    } }
                 }
                 if !v.known { p { {tv("person.no_key", &[("name", &name)])} } }
-            }
-            if me().as_ref() != Some(&who.user) {
-                div { class: "buttons", button { onclick: move |_| task.run(async move { write_to(vec![val(user)], onclose).await }), {t("person.write")} } }
             }
         }
     }

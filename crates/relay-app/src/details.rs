@@ -44,7 +44,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
         aside { class: "details", aria_label: t("details.title"), onkeydown: move |e| if e.key() == Key::Escape { onclose.call(()) },
             header {
                 h2 { id: "details-title", tabindex: "-1", class: "grow", onmounted: move |_| dom::relay_focus("details-title"), {t("details.title")} }
-                button { class: "plain", onclick: move |_| onclose.call(()), {t("common.close")} }
+                CloseButton { onclick: move |()| onclose.call(()) }
             }
             p { LevelText { level: level.clone() } }
             p { {t(&format!("level.{level}_text"))} }
@@ -67,9 +67,8 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
                             } else { span { class: "small", {t(&format!("role.{}", word(m.role)))} } }
                         }
                         if c.can.remove && own.as_ref() != Some(&m.user) {
-                            button { class: "plain", aria_label: tv("details.remove", &[("name", &m.display_name)]),
-                                onclick: { let m = m.clone(); move |_| { let u = m.user.clone(); ask(tv("details.remove_ask", &[("name", &m.display_name)]), t("common.remove"), move |()| remove(u.clone())) } },
-                                {t("common.remove")}
+                            IconButton { icon: "close", label: tv("details.remove", &[("name", &m.display_name)]),
+                                onclick: { let m = m.clone(); move |()| { let u = m.user.clone(); ask(tv("details.remove_ask", &[("name", &m.display_name)]), t("common.remove"), move |()| remove(u.clone())) } },
                             }
                         }
                     }
@@ -85,9 +84,11 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
             p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
             if groups { GroupAccess { kind: "channels", id: ch.to_string(), admin: c.can.settings, onchange } }
             Place { c: c.clone() }
-            Notices { c: c.clone() }
-            if c.can.settings { Edit { c: c.clone() } }
-            if c.can.settings && c.info.level == SecurityLevel::Open { Webhook { ch } }
+            div { class: "box more-box",
+                Notices { c: c.clone() }
+                if c.can.settings { Edit { c: c.clone() } }
+                if c.can.settings && c.info.level == SecurityLevel::Open { Webhook { ch } }
+            }
             if channel { button { onclick: move |_| ask(t("details.leave_ask"), t("details.leave"), leave), {t("details.leave")} } }
         }
     }
@@ -140,7 +141,7 @@ fn Edit(c: ChannelView) -> Element {
     rsx! {
         details {
             summary { {t("details.edit")} }
-            Form { task, submit: t("common.save"),
+            Form { task, submit: t("common.save"), saved: saved(),
                 onsubmit: move |()| task.run(async move {
                     saved.set(false);
                     let u = UpdateChannel { name: Some(val(name)), topic: Some(val(topic)), archived: None, federated: can_fed.then(|| val(fed)), newcomers: public.then(|| val(fresh)), retention_days: Some(keep.peek().parse().ok()) };
@@ -154,7 +155,6 @@ fn Edit(c: ChannelView) -> Element {
                 Select { label: t("details.keep"), value: keep(), onchange: move |v| keep.set(v), options }
                 if public { Check { label: t("channel.newcomers"), hint: t("channel.newcomers_hint"), checked: fresh(), onchange: move |v| fresh.set(v) } }
                 if can_fed { Check { label: t("channel.federated"), hint: t("channel.federated_hint"), checked: fed(), onchange: move |v| fed.set(v) } }
-                p { role: "status", if saved() { {t("common.saved")} } }
             }
             button { onclick: move |_| task.run(async move { client()?.update_channel(ch, &UpdateChannel { archived: Some(!archived), ..Default::default() }).await?; refresh().await; Ok(()) }),
                 if archived { {t("details.unarchive")} } else { {t("details.archive")} }
@@ -183,9 +183,8 @@ fn Webhook(ch: ChannelId) -> Element {
                 for h in hooks().unwrap_or_default() {
                     li { key: "{h.id}", class: "row",
                         span { class: "grow", "{h.name}" }
-                        button { class: "plain", aria_label: tv("details.remove", &[("name", &h.name)]),
-                            onclick: move |_| { let id = h.id.clone(); ask(tv("details.webhook_ask", &[("name", &h.name)]), t("common.remove"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/channels/{ch}/webhooks/{id}"), json!({})).await?; again += 1; Ok(()) }) }) },
-                            {t("common.remove")}
+                        IconButton { icon: "close", label: tv("details.remove", &[("name", &h.name)]),
+                            onclick: move |()| { let id = h.id.clone(); ask(tv("details.webhook_ask", &[("name", &h.name)]), t("common.remove"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/channels/{ch}/webhooks/{id}"), json!({})).await?; again += 1; Ok(()) }) }) },
                         }
                     }
                 }

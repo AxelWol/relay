@@ -1,13 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
-import { PASSWORD, person, START, test } from './help';
+import { PASSWORD, person, settings, signOut, START, test } from './help';
 
-async function signOut(page: Page) {
-  await page.getByRole('button', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: 'Sign out', exact: true }).last().click();
-  await page.getByRole('dialog', { name: 'Sign out' }).getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeVisible();
-}
 const inside = (page: Page) => expect(page.getByRole('navigation', { name: 'Conversations' })).toBeVisible();
 
 test('only one tab uses the keys', async ({ browser }) => {
@@ -26,7 +20,7 @@ test('a passkey opens the account without a password', async ({ browser }) => {
   const cdp = await anna.context.newCDPSession(anna.page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true } });
-  await anna.page.getByRole('button', { name: 'Settings' }).click();
+  await settings(anna.page, 'Sign-in and security');
   await anna.page.getByRole('button', { name: 'Add passkey' }).click();
   await anna.page.getByLabel('Current password').fill(PASSWORD);
   await anna.page.getByRole('button', { name: 'Add passkey' }).last().click();
@@ -42,7 +36,7 @@ test('a passkey opens the account without a password', async ({ browser }) => {
 test('second factor, wrong password and recovery code', async ({ browser }) => {
   const anna = await person(browser, 'Anna');
   const { page } = anna;
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await settings(page, 'Sign-in and security');
   await page.getByRole('button', { name: /Second factor/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();

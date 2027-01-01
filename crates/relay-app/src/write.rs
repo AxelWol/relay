@@ -123,7 +123,7 @@ pub fn Help(postcard: bool, commands: Vec<Command>, onclose: EventHandler<()>) -
     let none = commands.is_empty();
     let all: Vec<_> = [("/help".to_owned(), text("help.help"))].into_iter().chain(commands.into_iter().map(|c| (format!("/{}", c.name), rsx! { "{c.help}" }))).collect();
     rsx! {
-        Dialog { title: t("write.help"), onclose, wide: true,
+        Dialog { title: t("write.help"), onclose, look: "wide",
             section {
                 h3 { {t("help.format")} }
                 p { class: "hint", {t("help.format_text")} }

@@ -285,7 +285,7 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await expect(part(page, 'Latest unread')).toHaveCount(0);
 
   // Colours and language go along, too.
-  const s = await settings(page);
+  const s = await settings(page, 'Display');
   await s.getByLabel('Colours').selectOption('dark');
   await expect(other.page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await s.getByLabel('Language').selectOption('de');

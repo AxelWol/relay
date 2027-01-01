@@ -10,21 +10,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const AREAS: [&str; 7] = ["overview", "settings", "accounts", "groups", "teams", "channels", "log"];
+// People and what they share, then the server itself.
+const AREAS: [&str; 7] = ["overview", "accounts", "groups", "teams", "channels", "settings", "log"];
 
 #[component]
 pub fn Admin(onclose: EventHandler<()>) -> Element {
     let mut area = use_signal(|| AREAS[0]);
+    // Whoever comes from the number of waiting people sees only them at first.
+    let mut waiting = use_signal(|| false);
+    use_effect(move || if area() != "accounts" { waiting.set(false) });
+    let areas = AREAS.map(|id| Area { id, label: t(&format!("admin.{id}")), apart: matches!(id, "accounts" | "settings") }).to_vec();
     rsx! {
-        Dialog { title: t("admin.title"), onclose, wide: true,
-            nav { class: "areas", aria_label: t("admin.areas"),
-                for a in AREAS { button { key: "{a}", aria_current: if a == area() { "page" }, onclick: move |_| area.set(a), {t(&format!("admin.{a}"))} } }
-            }
-            h3 { {t(&format!("admin.{area}"))} }
+        Panes { title: t("admin.title"), areas, area, onclose,
             match area() {
-                "overview" => rsx! { OverviewArea {} },
+                "overview" => rsx! { OverviewArea { ongo: move |(a, new): (&'static str, bool)| { waiting.set(new); area.set(a) } } },
                 "settings" => rsx! { SettingsArea {} },
-                "accounts" => rsx! { Accounts {} },
+                "accounts" => rsx! { Accounts { waiting: *waiting.peek() } },
                 "groups" => rsx! { Groups {} },
                 "teams" => rsx! { TeamsArea {} },
                 "channels" => rsx! { Channels {} },
@@ -41,34 +42,51 @@ struct Backup { at: DateTime<Utc>, bytes: u64 }
 #[derive(Clone, PartialEq, Deserialize)]
 struct Stats { users: i64, teams: i64, channels: i64, encrypted_channels: i64, files: i64, file_bytes: u64, peers: i64 }
 
+/// A name and a value. Some names lead to the area with more about it.
 #[component]
-fn OverviewArea() -> Element {
+fn Fact(name: String, #[props(default)] onclick: Option<EventHandler<()>>, children: Element) -> Element {
+    rsx! { div { dt { if let Some(go) = onclick { button { class: "link", onclick: move |_| go.call(()), "{name}" } } else { "{name}" } } dd { {children} } } }
+}
+
+#[component]
+fn OverviewArea(ongo: EventHandler<(&'static str, bool)>) -> Element {
     let mut o = use_signal(|| None::<Overview>);
     let to = use_signal(String::new);
     let mut sent = use_signal(|| false);
     let load = use_task();
     let mail = use_task();
     use_hook(move || load.run(async move { o.set(Some(get("/v1/admin/overview").await?)); Ok(()) }));
-    let facts = o().map(|o| {
-        let s = &o.stats;
-        [
-            (t("admin.o_accounts"), s.users.to_string()), (t("admin.o_newcomers"), o.newcomers.to_string()), (t("admin.teams"), s.teams.to_string()),
-            (t("admin.o_channels"), tv("admin.o_channels_value", &[("all", &s.channels), ("encrypted", &s.encrypted_channels)])),
-            (t("admin.o_files"), tn("admin.o_files_value", usize::try_from(s.files).unwrap_or(0), &[("size", &size(s.file_bytes))])),
-            (t("admin.o_peers"), s.peers.to_string()), (t("admin.o_mail"), o.mail.clone().unwrap_or_else(|| t("admin.o_mail_off"))),
-            (t("admin.o_backup"), o.last_backup.as_ref().map_or_else(|| t("admin.o_backup_none"), |b| format!("{} ({})", date_time(b.at), size(b.bytes)))),
-            (t("admin.o_version"), o.version.clone()),
-        ]
-    });
     rsx! {
         p { {t("admin.no_content")} }
         Problem { text: (load.error)() }
-        if let Some(f) = facts { dl { class: "facts", for (name, value) in f { div { key: "{name}", dt { "{name}" } dd { "{value}" } } } } }
-        if o.read().as_ref().is_some_and(|o| o.mail.is_some()) {
-            Form { task: mail, submit: t("admin.mail_test"),
-                onsubmit: move |()| mail.run(async move { sent.set(false); api("POST", "/v1/admin/mail-test", json!({ "address": to.peek().trim(), "language": LANG.peek().code() })).await?; sent.set(true); Ok(()) }),
-                Field { label: t("admin.mail_test_to"), kind: "email", value: to, autocomplete: "email", required: true }
-                p { role: "status", if sent() { {t("admin.mail_test_done")} } }
+        if let Some(o) = o() {
+            section { class: "group",
+                h4 { {t("admin.o_people")} }
+                dl { class: "box facts",
+                    Fact { name: t("admin.o_accounts"), onclick: move |()| ongo.call(("accounts", false)), "{o.stats.users}" }
+                    Fact { name: t("admin.o_newcomers"), onclick: move |()| ongo.call(("accounts", true)), "{o.newcomers}" }
+                    Fact { name: t("admin.teams"), onclick: move |()| ongo.call(("teams", false)), "{o.stats.teams}" }
+                    Fact { name: t("admin.o_channels"), onclick: move |()| ongo.call(("channels", false)), {tv("admin.o_channels_value", &[("all", &o.stats.channels), ("encrypted", &o.stats.encrypted_channels)])} }
+                    Fact { name: t("admin.o_files"), {tn("admin.o_files_value", usize::try_from(o.stats.files).unwrap_or(0), &[("size", &size(o.stats.file_bytes))])} }
+                }
+            }
+            section { class: "group",
+                h4 { {t("admin.o_running")} }
+                dl { class: "box facts",
+                    Fact { name: t("admin.o_backup"), if let Some(b) = &o.last_backup { {format!("{} ({})", date_time(b.at), size(b.bytes))} } else { strong { {t("admin.o_backup_none")} } } }
+                    Fact { name: t("admin.o_mail"), {o.mail.clone().unwrap_or_else(|| t("admin.o_mail_off"))} }
+                    Fact { name: t("admin.o_peers"), "{o.stats.peers}" }
+                    Fact { name: t("admin.o_version"), "{o.version}" }
+                }
+            }
+            if o.mail.is_some() {
+                Group { title: t("admin.o_mail"),
+                    Form { look: "inline", task: mail, submit: t("admin.mail_test"),
+                        onsubmit: move |()| mail.run(async move { sent.set(false); api("POST", "/v1/admin/mail-test", json!({ "address": to.peek().trim(), "language": LANG.peek().code() })).await?; sent.set(true); Ok(()) }),
+                        Field { label: t("admin.mail_test_to"), kind: "email", value: to, autocomplete: "email", required: true }
+                    }
+                    p { role: "status", class: "done", if sent() { {t("admin.mail_test_done")} } }
+                }
             }
         }
     }
@@ -166,47 +184,44 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
         Item { value: Registration::Member, label: rsx! { {t("admin.s_member")} }, text: None },
     ];
     rsx! {
-        Form { task, submit: t("common.save"), onsubmit: save,
-            fieldset {
-                legend { {t("admin.s_general")} }
+        Form { look: "stick", task, submit: t("common.save"), saved: saved(), onsubmit: save,
+            Group { title: t("admin.s_general"),
                 Field { label: t("admin.s_name"), value: name, required: true }
                 Field { label: t("admin.s_imprint"), kind: "url", value: imprint, optional: true }
                 Field { label: t("admin.s_privacy"), kind: "url", value: privacy, optional: true }
             }
-            fieldset {
-                legend { {t("admin.s_look")} }
-                Field { label: t("admin.s_color"), hint: t("admin.s_color_hint"), value: color, pattern: "#[0-9a-fA-F]{{6}}", optional: true }
-                input { class: "color", r#type: "color", aria_label: t("admin.s_color_pick"), value: if color.read().len() == 7 { color() } else { "#0b5c6b".into() }, oninput: move |e| color.set(e.value()) }
+            Group { title: t("admin.s_look"),
+                div { class: "with-color",
+                    Field { label: t("admin.s_color"), hint: t("admin.s_color_hint"), value: color, pattern: "#[0-9a-fA-F]{{6}}", optional: true }
+                    input { class: "color", r#type: "color", aria_label: t("admin.s_color_pick"), value: if color.read().len() == 7 { color() } else { "#0b5c6b".into() }, oninput: move |e| color.set(e.value()) }
+                }
                 LogoField {}
             }
-            fieldset {
-                legend { {t("admin.s_joining")} }
+            Group { title: t("admin.s_joining"),
                 Choice { label: t("admin.s_registration"), value: joining(), onchange: move |v| joining.set(v), options: ways }
                 if joining() == Registration::Newcomer { Field { label: t("admin.s_newcomer_days"), hint: t("admin.s_newcomer_days_hint"), kind: "number", min: 1, max: 3650, value: days, optional: true } }
-                if !groups.read().is_empty() {
-                    ul { class: "plain-list chosen", aria_label: t("admin.s_groups"),
-                        for g in groups() { li { key: "{g.id}", "{g.name} " button { r#type: "button", class: "plain", aria_label: tv("details.remove", &[("name", &g.name)]), onclick: move |_| groups.write().retain(|x| x.id != g.id), {t("common.remove")} } } }
+                div {
+                    if !groups.read().is_empty() {
+                        ul { class: "plain-list chosen", aria_label: t("admin.s_groups"),
+                            for g in groups() { li { key: "{g.id}", "{g.name} " IconButton { icon: "close", label: tv("details.remove", &[("name", &g.name)]), onclick: move |()| groups.write().retain(|x| x.id != g.id) } } }
+                        }
                     }
+                    GroupPicker { label: t("admin.s_groups"), exclude: groups.read().iter().map(|g| g.id).collect::<Vec<_>>(), onpick: move |g| groups.write().push(g) }
                 }
-                GroupPicker { label: t("admin.s_groups"), exclude: groups.read().iter().map(|g| g.id).collect::<Vec<_>>(), onpick: move |g| groups.write().push(g) }
             }
-            fieldset {
-                legend { {t("admin.s_rights")} }
+            Group { title: t("admin.s_rights"),
                 Check { label: t("admin.s_teams"), checked: teams(), onchange: move |v| teams.set(v) }
                 Check { label: t("admin.s_channels"), hint: t("admin.s_channels_hint"), checked: channels(), onchange: move |v| channels.set(v) }
                 Field { label: t("admin.s_retention"), hint: t("admin.s_retention_hint"), kind: "number", min: 1, max: 36500, value: keep, optional: true }
             }
-            fieldset {
-                legend { {t("admin.o_mail")} }
+            Group { title: t("admin.o_mail"),
                 Check { label: t("admin.s_email_notices"), checked: notices(), onchange: move |v| notices.set(v) }
                 Check { label: t("admin.s_email_reset"), checked: reset(), onchange: move |v| reset.set(v) }
             }
-            fieldset {
-                legend { {t("admin.s_limits")} }
+            Group { title: t("admin.s_limits"),
                 Field { label: t("admin.s_upload"), kind: "number", min: 1, max: 10000, value: upload, required: true }
                 Field { label: t("admin.s_session"), kind: "number", min: 1, max: 365, value: session, required: true }
             }
-            p { role: "status", if saved() { {t("common.saved")} } }
         }
     }
 }
@@ -256,10 +271,12 @@ const DEEDS: [(&str, &str); 7] = [("role", "a_set_role"), ("join", "a_join"), ("
 #[derive(Clone, PartialEq)]
 enum Picked { These(HashSet<UserAddr>), All }
 
+/// `waiting`: shows at first only people who signed up on their own.
 #[component]
-fn Accounts() -> Element {
+fn Accounts(waiting: bool) -> Element {
     let q = use_signal(String::new);
-    let mut role = use_signal(String::new);
+    let mut role = use_signal(|| if waiting { "newcomer".to_owned() } else { String::new() });
+    let adding = use_signal(|| false);
     let mut state = use_signal(String::new);
     let group = use_signal(|| None::<(GroupId, String)>);
     let mut picked = use_signal(|| Picked::These(HashSet::new()));
@@ -290,16 +307,19 @@ fn Accounts() -> Element {
     };
     let filters: Vec<_> = [(String::new(), t("admin.a_all_roles"))].into_iter().chain(roles(&ROLES)).collect();
     rsx! {
-        div { class: "filters",
+        div { class: "toolbar",
             Field { label: t("admin.a_find"), value: q }
+            Adder { label: t("set.invite"), open: adding, Invite {} }
+        }
+        div { class: "filters",
             Select { label: t("admin.a_role"), value: role(), onchange: move |v| role.set(v), options: filters }
             Select { label: t("admin.a_state"), value: state(), onchange: move |v| state.set(v), options: vec![(String::new(), t("admin.a_all")), ("false".into(), t("admin.a_active")), ("true".into(), t("admin.a_blocked"))] }
+            GroupChoice { label: t("admin.a_group"), value: group }
         }
-        GroupChoice { label: t("admin.a_group"), value: group }
         Problem { text: (list.error)() }
         if !items.is_empty() { Check { label: t("admin.a_select_page"), checked: page, onchange: move |on| picked.set(if on { all_shown() } else { Picked::These(HashSet::new()) }) } }
         if page && total > items.len() { Check { label: tv("admin.a_select_all", &[("total", &total)]), checked: every, onchange: move |on| picked.set(if on { Picked::All } else { all_shown() }) } }
-        ul { class: "plain-list accounts",
+        ul { class: "box accounts",
             for a in items.iter() {
                 li { key: "{a.info.user}", class: "row",
                     input { r#type: "checkbox", aria_label: tv("admin.a_select", &[("name", &format!("{} {}", a.info.display_name, short(&a.info.user)))]), checked: has(&a.info.user),
@@ -321,7 +341,6 @@ fn Accounts() -> Element {
         if n > 0 {
             Bulk { n, whom: Callback::new(move |()| whom()), ondone }
         }
-        Invite {}
     }
 }
 
@@ -357,7 +376,7 @@ fn Bulk(n: usize, whom: Callback<(), Whom>, ondone: Later<usize>) -> Element {
     rsx! {
         section { class: "bulk",
             h4 { {tn("admin.a_selected", n, &[])} }
-            Form { task, submit: t("admin.a_apply"), onsubmit: submit,
+            Form { look: "inline", task, submit: t("admin.a_apply"), onsubmit: submit,
                 Select { label: t("admin.a_action"), value: deed(), onchange: move |v| deed.set(v), options: DEEDS.iter().map(|(d, k)| ((*d).to_owned(), t(&format!("admin.{k}")))).collect::<Vec<_>>() }
                 if *deed.read() == "role" { Select { label: t("admin.a_role"), value: role(), onchange: move |v| role.set(v), options: roles(&ROLES) } }
                 if grouped { GroupChoice { label: t("admin.a_group"), value: group } }
@@ -369,11 +388,11 @@ fn Bulk(n: usize, whom: Callback<(), Whom>, ondone: Later<usize>) -> Element {
 
 /// A line that opens to show more.
 #[component]
-fn Line(title: String, about: String, children: Element) -> Element {
+fn Fold(title: String, about: String, children: Element) -> Element {
     let mut open = use_signal(|| false);
     rsx! {
         li {
-            button { class: "row", aria_expanded: "{open}", onclick: move |_| open.toggle(), strong { "{title}" } " " span { class: "quiet", "{about}" } }
+            button { class: "row", aria_expanded: "{open}", onclick: move |_| open.toggle(), strong { "{title}" } " " span { class: "quiet grow", "{about}" } Icon { name: fold(open()) } }
             if open() { div { class: "inside", {children} } }
         }
     }
@@ -381,14 +400,14 @@ fn Line(title: String, about: String, children: Element) -> Element {
 
 /// Name and description of something new, or of something that is there already.
 #[component]
-fn NameForm(#[props(default)] name: Option<String>, #[props(default)] about: String, submit: String, method: &'static str, path: String, ondone: Later) -> Element {
+fn NameForm(label: String, #[props(default)] name: Option<String>, #[props(default)] about: String, submit: String, method: &'static str, path: String, ondone: Later) -> Element {
     let new = name.is_none();
     let mut name = use_signal(|| name.unwrap_or_default());
     let mut about = use_signal(|| about);
     let mut saved = use_signal(|| false);
     let task = use_task();
     rsx! {
-        Form { task, submit,
+        Form { task, submit, saved: saved(),
             onsubmit: move |()| { let path = path.clone(); task.run(async move {
                 saved.set(false);
                 api(method, &path, json!({ "name": val(name), "description": val(about) })).await?;
@@ -397,19 +416,18 @@ fn NameForm(#[props(default)] name: Option<String>, #[props(default)] about: Str
                 ondone.call(());
                 Ok(())
             }) },
-            Field { label: t("admin.g_name"), value: name, required: true }
+            Field { label, value: name, required: true, focus: new }
             Field { label: t("admin.g_description"), value: about, optional: true }
-            p { role: "status", if saved() { {t("common.saved")} } }
         }
     }
 }
-/// Deletes something after a question.
+/// Deletes something after a question. At the end of everything else.
 #[component]
 fn Delete(label: String, question: String, path: String, ondone: Later) -> Element {
     let task = use_task();
     rsx! {
         Problem { text: (task.error)() }
-        button { onclick: { let label = label.clone(); move |_| { let path = path.clone(); ask(question.clone(), label.clone(), move |()| { let path = path.clone(); task.run(async move { api("DELETE", &path, Value::Null).await?; ondone.call(()); Ok(()) }) }) } }, "{label}" }
+        div { class: "buttons", button { class: "with-icon final", onclick: { let label = label.clone(); move |_| { let path = path.clone(); ask(question.clone(), label.clone(), move |()| { let path = path.clone(); task.run(async move { api("DELETE", &path, Value::Null).await?; ondone.call(()); Ok(()) }) }) } }, Icon { name: "bin" } "{label}" } }
     }
 }
 
@@ -418,14 +436,17 @@ fn Groups() -> Element {
     let q = use_signal(String::new);
     let list = use_pages::<GroupInfo>(move || Some(query("/v1/groups", &[("q", &q())])));
     let reload = use_later(move |()| go(list.reload()));
+    let mut adding = use_signal(|| false);
+    let made = use_later(move |()| { adding.set(false); reload.call(()) });
     rsx! {
         p { {t("admin.g_text")} }
-        Field { label: t("details.find"), value: q }
+        div { class: "toolbar",
+            Field { label: t("details.find"), value: q }
+            Adder { label: t("admin.g_new"), open: adding, NameForm { label: t("admin.g_name"), submit: t("admin.g_create"), method: "POST", path: "/v1/admin/groups", ondone: made } }
+        }
         Problem { text: (list.error)() }
-        ul { class: "plain-list", for g in list.items.read().iter() { Line { key: "{g.id}", title: g.name.clone(), about: people(g.members), GroupPane { g: g.clone(), reload } } } }
+        ul { class: "box", for g in list.items.read().iter() { Fold { key: "{g.id}", title: g.name.clone(), about: people(g.members), GroupPane { g: g.clone(), reload } } } }
         More { shown: list.items.read().len(), total: (list.total)(), loaded: (list.loaded)(), onmore: move |()| list.more() }
-        h4 { {t("admin.g_create")} }
-        NameForm { submit: t("admin.g_create"), method: "POST", path: "/v1/admin/groups", ondone: reload }
     }
 }
 
@@ -450,12 +471,12 @@ fn GroupPane(g: GroupInfo, reload: Later) -> Element {
             for a in people.items.read().iter() {
                 li { key: "{a.info.user}", class: "row",
                     span { class: "grow", "{a.info.display_name} " span { class: "quiet", {short(&a.info.user)} } }
-                    button { class: "plain", aria_label: tv("details.remove", &[("name", &a.info.display_name)]), onclick: { let u = a.info.user.clone(); move |_| change(u.clone(), "leave") }, {t("common.remove")} }
+                    IconButton { icon: "close", label: tv("details.remove", &[("name", &a.info.display_name)]), onclick: { let u = a.info.user.clone(); move |()| change(u.clone(), "leave") } }
                 }
             }
         }
         More { shown: people.items.read().len(), total, loaded: (people.loaded)(), onmore: move |()| people.more() }
-        NameForm { name: g.name.clone(), about: g.description.clone(), submit: t("common.save"), method: "PATCH", path: "/v1/admin/groups/{id}", ondone: reload }
+        NameForm { label: t("admin.g_name"), name: g.name.clone(), about: g.description.clone(), submit: t("common.save"), method: "PATCH", path: "/v1/admin/groups/{id}", ondone: reload }
         Delete { label: t("admin.g_delete"), question: tv("admin.g_delete_ask", &[("name", &g.name)]), path: "/v1/admin/groups/{id}", ondone: reload }
     }
 }
@@ -469,21 +490,24 @@ fn TeamsArea() -> Element {
     let list = use_pages::<TeamRow>(move || Some(query("/v1/admin/teams", &[("q", &q())])));
     let reload = use_later(move |()| go(list.reload()));
     let about = |x: &TeamRow| format!("{}, {}", people(x.members), tn("admin.t_channels", usize::try_from(x.channels).unwrap_or(0), &[]));
+    let mut adding = use_signal(|| false);
+    let made = use_later(move |()| { adding.set(false); reload.call(()) });
     rsx! {
-        Field { label: t("details.find"), value: q }
+        div { class: "toolbar",
+            Field { label: t("details.find"), value: q }
+            Adder { label: t("teams.new"), open: adding, NameForm { label: t("teams.name"), submit: t("teams.create"), method: "POST", path: "/v1/teams", ondone: made } }
+        }
         Problem { text: (list.error)() }
-        ul { class: "plain-list",
+        ul { class: "box",
             for x in list.items.read().iter() {
-                Line { key: "{x.id}", title: x.name.clone(), about: about(x),
+                Fold { key: "{x.id}", title: x.name.clone(), about: about(x),
                     TeamMembers { id: x.id, name: x.name.clone(), admin: true, leave: false, reload }
-                    NameForm { name: x.name.clone(), about: x.description.clone(), submit: t("common.save"), method: "PATCH", path: "/v1/admin/teams/{x.id}", ondone: reload }
+                    NameForm { label: t("teams.name"), name: x.name.clone(), about: x.description.clone(), submit: t("common.save"), method: "PATCH", path: "/v1/admin/teams/{x.id}", ondone: reload }
                     Delete { label: t("admin.t_delete"), question: tv("admin.t_delete_ask", &[("name", &x.name)]), path: "/v1/admin/teams/{x.id}", ondone: reload }
                 }
             }
         }
         More { shown: list.items.read().len(), total: (list.total)(), loaded: (list.loaded)(), onmore: move |()| list.more() }
-        h4 { {t("teams.create")} }
-        NameForm { submit: t("teams.create"), method: "POST", path: "/v1/teams", ondone: reload }
     }
 }
 
@@ -508,7 +532,7 @@ fn Channels() -> Element {
         p { {t("admin.c_text")} }
         Field { label: t("details.find"), value: q }
         Problem { text: (list.error)() }
-        ul { class: "plain-list", for c in list.items.read().iter() { Line { key: "{c.id}", title: c.name.clone(), about: about(c), ChannelPane { c: c.clone(), reload } } } }
+        ul { class: "box", for c in list.items.read().iter() { Fold { key: "{c.id}", title: c.name.clone(), about: about(c), ChannelPane { c: c.clone(), reload } } } }
         More { shown: list.items.read().len(), total: (list.total)(), loaded: (list.loaded)(), onmore: move |()| list.more() }
     }
 }
@@ -528,7 +552,7 @@ fn ChannelPane(c: ChannelRow, reload: Later) -> Element {
         PersonPicker { label: t("admin.c_admin"), exclude: vec![], focus: false, onpick: move |s: Someone| change(json!({ "admin": s.user })) }
         div { class: "buttons",
             button { onclick: move |_| change(json!({ "archived": !archived })), if archived { {t("details.unarchive")} } else { {t("details.archive")} } }
-            button { aria_expanded: "{sure}", onclick: move |_| sure.toggle(), {t("admin.c_delete")} }
+            button { class: "with-icon final", aria_expanded: "{sure}", onclick: move |_| sure.toggle(), Icon { name: "bin" } {t("admin.c_delete")} }
         }
         if sure() {
             Form { task: erase, danger: true, submit: t("admin.c_delete"), working: t("auth.deriving"),
@@ -567,7 +591,7 @@ fn Log() -> Element {
     rsx! {
         p { {t("admin.l_text")} }
         Problem { text: (task.error)() }
-        ul { class: "plain-list log",
+        ul { class: "box log",
             for e in list.read().iter() {
                 li { key: "{e.id}",
                     span { class: "quiet small", time { datetime: e.at.to_rfc3339(), {date_time(e.at)} } " " {who(&e.actor)} } br {}
