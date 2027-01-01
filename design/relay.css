@@ -11,6 +11,7 @@
   --on-petrol: light-dark(#ffffff, #0b121e);
   --stamp: #f2b705;
   --on-stamp: #14213a;
+  --stamp-edge: light-dark(#8a6400, #f2b705);
   --wax: light-dark(#a3243b, #ff9aab);
   --on-wax: light-dark(#ffffff, #2a0810);
   font: 1rem/1.5 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
@@ -107,6 +108,7 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 .side h2 { font-size: 0.95rem; }
 .fold { display: flex; align-items: center; gap: 0.4rem; width: 100%; min-height: 2.2rem; background: none; border: 0; padding: 0.2rem 2.6rem 0.2rem 0.6rem; color: var(--quiet); font-weight: 600; text-align: start; }
 .fold:hover { background: var(--fold); color: var(--ink); }
+.fold.news { color: var(--ink); }
 .fold svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 @media (pointer: coarse) { .fold, .menu button { min-height: 2.75rem; } }
 /* At the right of each entry there is room for its menu. */
@@ -120,6 +122,9 @@ button.row { padding-inline: 0.7rem; margin-bottom: 0.3rem; }
 .entry { display: flex; align-items: center; gap: 0.6rem; width: 100%; background: none; border: 0; padding: 0.4rem 2.6rem 0.4rem 0.6rem; text-align: start; }
 .entry:hover, .item:hover .entry { background: var(--fold); }
 .entry[aria-current], .item:hover .entry[aria-current] { background: var(--paper); font-weight: 600; box-shadow: inset 4px 0 0 var(--petrol); }
+/* Something unread: seen by the name, too, not only by the colour of the number. */
+.entry.news { font-weight: 600; }
+.entry.news .quiet { font-weight: 400; }
 /* Like the stamp on a letter: small, straight edges. */
 .face { flex: none; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 4px; overflow: hidden; font-size: 0.85rem; font-weight: 700; line-height: 1; color: #fff; background: #1b5e93; user-select: none; }
 .face img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -136,8 +141,9 @@ input.color:not([type='checkbox']) { flex: none; width: 4rem; padding: 0.2rem; c
 .icon-button:hover { background: var(--fold); }
 .icon-button svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .icon-button[aria-pressed='true'] svg { fill: var(--stamp); }
-.badge { background: var(--stamp); color: var(--on-stamp); font-weight: 700; font-size: 0.85rem; padding: 0.05rem 0.45rem; min-width: 1.5rem; text-align: center; border-radius: 2px; }
-.badge.strong { outline: 2px solid var(--ink); }
+/* The number of unread messages, round like a postmark. Yellow is pale on light paper, so there it has an edge. */
+.badge { flex: none; display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; padding-inline: 0.4rem; border: 1px solid var(--stamp-edge); border-radius: 1rem; background: var(--stamp); color: var(--on-stamp); font-weight: 700; font-size: 0.8rem; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge.strong { box-shadow: 0 0 0 2px var(--ink); }
 .more { padding-inline: 0.6rem; }
 
 .chat { display: flex; flex-direction: column; min-height: 0; background: var(--paper); position: relative; }

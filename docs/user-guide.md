@@ -101,7 +101,8 @@ Only you see how your list is arranged, and it is the same on all your devices.
 * **Latest unread:** what is new stands at the top. *Arrange this list* sets how many: 5, 10 or none.
 * **Favourites:** the star above a conversation.
 * **Categories** of your own, for people and channels: in the details of a conversation under *In my list*. *Arrange this list* renames and sorts them. A favourite in a category stands in both places.
-* **Fold a group:** click its heading, such as *Favourites*, *Channels*, *People* or a category. The arrow points up while the group is open and down while it is folded. A folded group still shows the conversation you have open, and how many unread messages the others have.
+* **Fold a group:** click its heading, such as *Favourites*, *Channels*, *People* or a category. The arrow points down while the group is open and up while it is folded. A folded group still shows the conversation you have open.
+* **The yellow number** at a channel or person says how many messages you have not read; its name is bold until you have. With *@* somebody has mentioned you. The heading of a folded group shows the sum of everything in it.
 * **The menu •••** at the right of each channel and person has the most important things in one place: quick info, mark as read, favourite, category, notifications, add people, archive and leave. It appears when the mouse is over the entry; on phones it is always there. With the keyboard, go to it with Tab and move inside with the arrow keys.
 * **Archive:** *Move to my archive* puts a conversation out of the way, only for you. A private conversation comes back when somebody writes. An administrator of a channel can also close it for everybody.
 

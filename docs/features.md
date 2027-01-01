@@ -42,7 +42,7 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Start without instruction | Name, password, one code to write down |
 | Be sure who can read this | Three levels with plain names, always visible beside the title |
 | Everything on every device | Signing in opens the whole history; read marks and personal settings stay the same everywhere |
-| Keep order | The latest unread at the top; favourites; categories of one's own; groups that fold; an archive that can be searched; a menu with all of it at each conversation |
+| Keep order | The latest unread at the top; favourites; categories of one's own; groups that fold; the number of unread messages at each conversation and each folded group; an archive that can be searched; a menu with all of it at each conversation |
 | Follow an answer | Threads beside the conversation |
 | Recognise people | A photo, a drawn face or the initials |
 | Bring somebody in | One button above each conversation, with or without what was written before |

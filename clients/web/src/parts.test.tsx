@@ -10,6 +10,7 @@ const { Text } = await import('./Message');
 const { address, short } = await import('./People');
 const { deviceName, set } = await import('./relay');
 const { bytes } = await import('./passkey');
+const { Unread } = await import('./Sidebar');
 
 const plain = { style: 'text', bold: false, italic: false } as const;
 test('message text is shown as text, never as markup', () => {
@@ -21,6 +22,16 @@ test('message text is shown as text, never as markup', () => {
   const a = screen.getByRole('link');
   expect(a.getAttribute('rel')).toContain('noopener');
   expect(a.textContent).toBe('https://a.org/?q="><script>');
+});
+test('the number of unread messages', () => {
+  const at = (n: number, mentions = 0) => { const { container, unmount } = render(<Unread n={n} mentions={mentions} />); const r = [container.querySelector('[aria-hidden]')?.textContent, container.querySelector('.sr')?.textContent]; unmount(); return r; };
+  expect(at(0)).toEqual([undefined, undefined]);
+  expect(at(1)[0]).toBe('1');
+  expect(at(99)[0]).toBe('99');
+  // What is seen stays short, what is heard is exact.
+  expect(at(100)[0]).toBe('99+');
+  expect(at(1234)[1]).toContain('1234');
+  expect(at(5, 2)[0]).toBe('@5');
 });
 test('suggestions while writing', () => {
   for (const w of ['', 'a', 'anna', 'anna.h', 'hub']) expect(called('anna.huber', w)).toBe(true);

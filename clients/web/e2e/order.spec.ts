@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { a11y, device, entries, entry, newChannel, person, settings, startChat, test, write } from './help';
 
 const part = (page: Page, name: string) => page.getByRole('navigation', { name: 'Conversations' }).getByRole('region', { name, exact: true });
@@ -14,10 +14,13 @@ test('groups fold and stay so, on all devices', async ({ browser }) => {
   const other = await device(browser, anna.user);
   const head = (p: Page, name: string) => part(p, name).getByRole('heading').getByRole('button');
   await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'true');
+  const arrow = head(page, 'Channels').locator('path'), down = 'm5 9 7 7 7-7', up = 'm5 15 7-7 7 7';
+  await expect(arrow).toHaveAttribute('d', down);
 
   // The open conversation stays, the others hide. By mouse here, by keyboard below.
   await head(page, 'Channels').click();
   await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'false');
+  await expect(arrow).toHaveAttribute('d', up);
   await expect(entry(page, /Garten/)).toHaveCount(0);
   await expect(entry(page, /Keller/)).toBeVisible();
   await expect(head(other.page, 'Channels')).toHaveAttribute('aria-expanded', 'false');
@@ -47,6 +50,67 @@ test('groups fold and stay so, on all devices', async ({ browser }) => {
   await expect(head(page, 'Channels')).toHaveAttribute('aria-expanded', 'true');
   await expect(entry(page, /Garten/)).toBeVisible();
   await expect(head(other.page, 'People')).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('the number of unread messages, at each conversation and at folded groups', async ({ browser }) => {
+  test.slow();
+  const [anna, ben, cem] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben'), person(browser, 'Cem')]);
+  const { page } = anna;
+  await startChat(page, ben.user);
+  await write(page, 'Hallo Ben');
+  await startChat(page, cem.user);
+  await write(page, 'Hallo Cem');
+  await newChannel(page, 'Garten');
+  const tag = (within: Locator) => within.locator('.badge > [aria-hidden]');
+  const people = part(page, 'People').getByRole('heading').getByRole('button');
+  const at = (name: RegExp) => entries(part(page, 'People'), name);
+  await expect(tag(page.getByRole('navigation', { name: 'Conversations' }))).toHaveCount(0);
+
+  // It counts on, and only where something is new.
+  await entry(ben.page, /Anna/).click();
+  await write(ben.page, 'Eins');
+  await expect(tag(at(/^Ben/))).toHaveText('1');
+  await write(ben.page, 'Zwei');
+  await expect(tag(at(/^Ben/))).toHaveText('2');
+  await expect(at(/^Ben/)).toHaveAccessibleName(/2 unread messages$/);
+  await expect(at(/^Ben/)).toHaveCSS('font-weight', '600');
+  await expect(tag(at(/^Cem/))).toHaveCount(0);
+  await expect(at(/^Cem/)).toHaveCSS('font-weight', '400');
+  await entry(cem.page, /Anna/).click();
+  await write(cem.page, `@${anna.user}, kommst du?`);
+  await expect(tag(at(/^Cem/))).toHaveText('@1');
+  await expect(at(/^Cem/)).toHaveAccessibleName(/1 unread message, .+/);
+
+  // The sum is at the heading only while the group is folded.
+  await expect(tag(people)).toHaveCount(0);
+  await people.click();
+  await expect(tag(people)).toHaveText('@3');
+  await expect(people).toHaveAccessibleName(/^People.*3 unread messages/);
+  await write(ben.page, 'Drei');
+  await expect(tag(people)).toHaveText('@4');
+
+  // Easy to read and to see in both colour schemes.
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'light dark');
+    const [text, edge] = await people.locator('.badge').evaluate((b) => {
+      const light = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => Number(v) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+      const contrast = (x: string, y: string) => { const [a, c] = [light(x), light(y)]; return (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05); };
+      const s = getComputedStyle(b);
+      return [contrast(s.color, s.backgroundColor), contrast(s.borderTopColor, getComputedStyle(document.documentElement).backgroundColor)];
+    });
+    expect(text, `${colorScheme}: number`).toBeGreaterThan(7);
+    expect(edge, `${colorScheme}: edge`).toBeGreaterThan(3);
+    await a11y(page, `unread, ${colorScheme}`);
+  }
+
+  // Reading takes it away, here and from the sum.
+  await people.click();
+  await expect(tag(people)).toHaveCount(0);
+  await at(/^Ben/).click();
+  await expect(tag(at(/^Ben/))).toHaveCount(0);
+  await people.click();
+  await expect(tag(people)).toHaveText('@1');
 });
 
 test('the menu at a conversation in the list', async ({ browser }) => {

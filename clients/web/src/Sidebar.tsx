@@ -22,11 +22,12 @@ export function useTeams() {
   return { teams, load };
 }
 
-function Unread({ n, mentions }: { n: number; mentions: number }) {
+/** The number of unread messages. Above 99 it only gets wider; screen readers still hear all of it. */
+export function Unread({ n, mentions }: { n: number; mentions: number }) {
   if (!n) return null;
   return (
     <span className={mentions ? 'badge strong' : 'badge'}>
-      <span aria-hidden="true">{mentions > 0 && '@'}{n}</span>
+      <span aria-hidden="true">{mentions > 0 && '@'}{n > 99 ? '99+' : n}</span>
       <span className="sr">, {t('side.unread', { n })}{mentions > 0 && `, ${t('side.mentioned')}`}</span>
     </span>
   );
@@ -41,7 +42,7 @@ function Entry({ c, current, twin, menu, onMenu }: { c: ChannelView; current: bo
   const one = others.length === 1 ? others[0] : undefined;
   return (
     <li className="item">
-      <button className="entry" aria-current={current ? 'page' : undefined} onClick={() => void open(c.id)}>
+      <button className={c.unread ? 'entry news' : 'entry'} aria-current={current ? 'page' : undefined} onClick={() => void open(c.id)}>
         {c.info.kind === 'channel' ? <LevelIcon level={c.info.level} /> : <Avatar user={one?.user ?? c.id} name={c.title} avatar={one?.avatar} size="small" />}
         <span className="grow">
           {c.title}
@@ -56,18 +57,18 @@ function Entry({ c, current, twin, menu, onMenu }: { c: ChannelView; current: bo
   );
 }
 
-/** A folded group still shows the open conversation, and how much is unread in the hidden ones. */
+/** A folded group still shows the open conversation, and at its heading how much is unread in all of them. */
 function Group({ name, list, current, twin, folded, onFold, ...menu }: { name: string; list: ChannelView[]; current?: string; twin: (c: ChannelView) => boolean; folded: boolean; onFold: () => void } & WithMenu) {
-  const hidden = folded ? list.filter((c) => c.id !== current) : [];
-  const shown = list.filter((c) => !hidden.includes(c));
-  const sum = (f: (c: ChannelView) => number) => hidden.reduce((n, c) => n + f(c), 0);
+  const shown = folded ? list.filter((c) => c.id === current) : list;
+  const sum = (f: (c: ChannelView) => number) => (folded ? list.reduce((n, c) => n + f(c), 0) : 0);
+  const unread = sum((c) => c.unread);
   return (
     <section aria-label={name}>
       <h2>
-        <button className="fold" aria-expanded={!folded} onClick={onFold}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={folded ? 'm5 9 7 7 7-7' : 'm5 15 7-7 7 7'} /></svg>
+        <button className={unread ? 'fold news' : 'fold'} aria-expanded={!folded} onClick={onFold}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={folded ? 'm5 15 7-7 7 7' : 'm5 9 7 7 7-7'} /></svg>
           <span className="grow">{name}</span>
-          <Unread n={sum((c) => c.unread)} mentions={sum((c) => c.mentions)} />
+          <Unread n={unread} mentions={sum((c) => c.mentions)} />
         </button>
       </h2>
       {shown.length > 0 && <ul>{shown.map((c) => <Entry key={c.id} c={c} current={c.id === current} twin={twin(c)} {...menu} />)}</ul>}

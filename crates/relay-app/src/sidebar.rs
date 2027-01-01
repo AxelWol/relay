@@ -10,29 +10,34 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, PartialEq)]
 enum Open { Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Admin }
 
+/// Above 99 the number would only get wider.
+fn capped(n: usize) -> String { if n > 99 { "99+".into() } else { n.to_string() } }
+
+/// The number of unread messages. Screen readers hear all of it.
 #[component]
 fn Unread(n: usize, mentions: usize) -> Element {
     if n == 0 { return rsx! {} }
     rsx! {
         span { class: if mentions > 0 { "badge strong" } else { "badge" },
-            span { "aria-hidden": "true", if mentions > 0 { "@" } "{n}" }
+            span { "aria-hidden": "true", if mentions > 0 { "@" } "{capped(n)}" }
             span { class: "sr", ", " {tn("side.unread", n, &[])} if mentions > 0 { ", " {t("side.mentioned")} } }
         }
     }
 }
 
-/// A folded group still shows the open conversation, and how much is unread in the hidden ones.
+/// A folded group still shows the open conversation, and at its heading how much is unread in all of them.
 #[component]
 fn Group(name: String, list: Vec<ChannelView>, twins: HashSet<String>, folded: bool, onfold: EventHandler<()>, menu: Menu) -> Element {
     let current = CURRENT();
-    let (shown, hidden): (Vec<_>, Vec<_>) = list.into_iter().partition(|c| !folded || Some(c.id) == current);
+    let (unread, mentions) = if folded { (list.iter().map(|c| c.unread).sum(), list.iter().map(|c| c.mentions).sum()) } else { (0, 0) };
+    let shown: Vec<_> = list.into_iter().filter(|c| !folded || Some(c.id) == current).collect();
     rsx! {
         section { aria_label: "{name}",
             h2 {
-                button { class: "fold", aria_expanded: "{!folded}", onclick: move |_| onfold.call(()),
-                    svg { view_box: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true", path { d: if folded { "m5 9 7 7 7-7" } else { "m5 15 7-7 7 7" } } }
+                button { class: if unread > 0 { "fold news" } else { "fold" }, aria_expanded: "{!folded}", onclick: move |_| onfold.call(()),
+                    svg { view_box: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true", path { d: if folded { "m5 15 7-7 7 7" } else { "m5 9 7 7 7-7" } } }
                     span { class: "grow", "{name}" }
-                    Unread { n: hidden.iter().map(|c| c.unread).sum::<usize>(), mentions: hidden.iter().map(|c| c.mentions).sum::<usize>() }
+                    Unread { n: unread, mentions }
                 }
             }
             if !shown.is_empty() { ul { for c in shown { Entry { key: "{c.id}", current: Some(c.id) == current, twin: twins.contains(&c.title), menu, c } } } }
@@ -50,7 +55,7 @@ fn Entry(c: ChannelView, current: bool, twin: bool, menu: Menu) -> Element {
     let (user, avatar) = match others.as_slice() { [m] => (m.user.to_string(), m.avatar.clone()), _ => (c.id.to_string(), None) };
     rsx! {
         li { class: "item",
-            button { class: "entry", aria_current: if current { "page" }, onclick: move |_| go(open(Some(c.id))),
+            button { class: if c.unread > 0 { "entry news" } else { "entry" }, aria_current: if current { "page" }, onclick: move |_| go(open(Some(c.id))),
                 if channel { LevelIcon { level: level.clone() } } else { Face { user, name: c.title.clone(), avatar, size: "small" } }
                 span { class: "grow", "{c.title}"
                     if twin { span { class: "quiet small", " " {tv("side.on_server", &[("server", &c.info.hub)])} } }
@@ -352,5 +357,15 @@ fn Search(onclose: EventHandler<()>) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_numbers_stay_short() {
+        assert_eq!([1, 99, 100, 1234].map(capped), ["1", "99", "99+", "99+"]);
     }
 }
