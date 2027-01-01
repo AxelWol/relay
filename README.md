@@ -80,12 +80,12 @@ All clients use the same Rust library for encryption, sync and search.
 | Web, at `/` | React, TypeScript, Vite | Tested in Chromium and Edge |
 | Web, at `/app-rs/` | Rust, WebAssembly | Tested in Chromium and Edge |
 | Windows | Rust | Tested |
-| Linux with a keyring, such as gnome-keyring | Rust | The package starts on Ubuntu 24.04; not tested by hand |
+| Linux with a keyring, such as gnome-keyring | Rust | Tested by hand on Ubuntu 26.04; the package starts on Ubuntu 24.04 |
 | macOS 15 and newer, Apple Silicon | Rust | The package starts on macOS 15 and 26; not tested by hand |
 | Android 11 and newer, with *Android System WebView* 123 or newer | Rust | Starts in the emulator with Android 15 and 16; not yet run on a device |
 | iPhone and iPad, version 26 and 27 | Rust | Starts in the simulator; not yet run on a device |
 
-"Starts" means: a check on GitHub starts the app and looks at a picture of its first page. Signing in and chatting is tested on Windows and in the browser, with the same code.
+"Starts" means: a check on GitHub starts the app and looks at a picture of its first page. Signing in and chatting is tested automatically on Windows and in the browser, with the same code.
 
 There are no signed packages yet. [Development](docs/development.md#build-the-apps) shows how to build them. Passkeys work only in the React client.
 

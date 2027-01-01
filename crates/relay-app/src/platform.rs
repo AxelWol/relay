@@ -121,6 +121,8 @@ mod imp {
         // Tests and parallel installations get their own entry.
         let name = std::env::var("RELAY_DATA").unwrap_or_else(|_| "state".into());
         let e = keyring::Entry::new("Relay", &name).map_err(bad)?;
+        #[cfg(target_os = "linux")]
+        first_keyring()?;
         match e.get_password() {
             Ok(s) => client::parse_storage_key(&s).ok_or_else(|| bad("the key in the keychain is damaged")),
             Err(keyring::Error::NoEntry) => {
@@ -130,6 +132,17 @@ mod imp {
             }
             Err(e) => Err(bad(e)),
         }
+    }
+    /// Some systems have a keyring program but no keyring yet, for example Ubuntu in WSL or after an
+    /// automatic sign-in. `keyring` fails then, even when it only reads. The system asks for a password for the new one.
+    #[cfg(target_os = "linux")]
+    fn first_keyring() -> Result<()> {
+        use dbus_secret_service::{EncryptionType, Error, SecretService};
+        let s = SecretService::connect(EncryptionType::Dh).map_err(bad)?;
+        if let Err(Error::NoResult) = s.get_default_collection() {
+            s.create_collection("Default keyring", "default").map_err(bad)?;
+        }
+        Ok(())
     }
     /// Android: wrapped by a key that never leaves the Android Keystore.
     #[cfg(target_os = "android")]

@@ -40,6 +40,11 @@ jobs:
           rustup toolchain install $RUST --profile minimal && rustup default $RUST
       - *dx
       - run: dx bundle --desktop --release -p relay-app --package-types deb --out-dir out
+      - name: The package brings everything it needs, also on a fresh system
+        run: |
+          for system in ubuntu:24.04 ubuntu:26.04 debian:trixie-slim; do
+            docker run --rm -v "$PWD/out:/out:ro" "$system" sh -ec 'apt-get update -qq; apt-get install -y -qq --no-install-recommends /out/*.deb > /dev/null; libs=$(ldd /usr/bin/relay); ! echo "$libs" | grep "not found"'
+          done
       - name: It starts and shows its first page
         run: |
           sudo apt-get install -y ./out/*.deb

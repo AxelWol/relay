@@ -6923,6 +6923,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "console_error_panic_hook",
+ "dbus-secret-service",
  "dioxus",
  "dioxus-ssr",
  "dirs 7.0.0",
