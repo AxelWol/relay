@@ -355,8 +355,10 @@ test('threads, and more people for a conversation', async ({ browser }) => {
   const people = entries(part(kim.page, 'People'));
   await expect(people).toHaveCount(2);
   await people.nth(0).click();
-  if (await kim.page.locator('.body', { hasText: 'Zu dritt' }).count()) await people.nth(1).click();
-  await expect(kim.page.locator('.body', { hasText: 'Etwas ganz anderes' })).toBeVisible();
+  // Both have the same name. The page needs a moment to change.
+  const before = kim.page.locator('.body', { hasText: 'Etwas ganz anderes' });
+  if (!(await before.waitFor({ timeout: 5000 }).then(() => true, () => false))) await people.nth(1).click();
+  await expect(before).toBeVisible();
   await newChannel(anna.page, 'Fahrt');
   await add();
   await expect(entry(kim.page, /Fahrt/)).toBeVisible();
