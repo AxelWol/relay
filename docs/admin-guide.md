@@ -158,7 +158,7 @@ relay-admin mail test you@example.org
 
 * An e-mail is in the language that the person uses in Relay.
 * People enter their address themselves and confirm it with a code. Administrators do not see it.
-* A notice says that there is something new. Whoever wants can have the names of open channels in it, with numbers; for encrypted ones there is never more than a number. **Never** a message or a sender.
+* A notice says that there is something new. It contains neither names nor numbers. Whoever wants can have the names of open channels in it, with numbers; for encrypted ones there is never more than a number. **Never** a message or a sender.
 * People also get an e-mail when their password, their devices or the ways to sign in change.
 * Both uses can be switched off separately in the server settings.
 
@@ -234,7 +234,7 @@ It writes directly to the database, so it also works while the server is stopped
 | Settings, also the [welcome message](#welcome-new-people) | `settings show`, `settings set registration newcomer`, `settings reset registration`, `settings logo FILE` |
 | Groups | `group list`, `group create`, `group add`, `group remove`, `group members`, `group link`, `group unlink`, `group delete` |
 | Somebody leaves | `relay-admin user block kim` |
-| Laptop stolen | `relay-admin user sign-out kim` |
+| Laptop stolen | `relay-admin user sign-out kim`. That is not enough: ask Kim to choose *Settings → Your devices → A device was stolen* on another device |
 | Phone with the second factor lost | `relay-admin user reset-totp kim`. Check who is asking! |
 | Teams | `relay-admin team create Sales`, `team add Sales kim --role admin`, `team remove Sales kim`, `team delete Sales` |
 | Channels, without contents | `channel list`, `channel archive`, `channel restore`, `channel newcomers NAME on` |
@@ -243,7 +243,8 @@ It writes directly to the database, so it also works while the server is stopped
 | Is e-mail working? | `relay-admin mail test you@example.org` |
 | Backup | `backup create`, `backup verify`, `backup restore`, see [below](#backup-and-restore) |
 | Reported messages | `relay-admin report list`, `report resolve ID` |
-| Who changed what | `relay-admin audit show`, `audit verify` |
+| Who changed what | `relay-admin audit show` |
+| Was the log of that changed? | `relay-admin audit verify`, see [below](#watch) |
 | Request for information | `relay-admin privacy export kim > kim.json` |
 | Request for erasure | `relay-admin privacy erase kim`, optionally `--keep-messages` |
 
@@ -324,11 +325,20 @@ Changes to the database run by themselves. Going back to an older version needs 
 * `relay-admin channels` is now `relay-admin channel list`.
 * Backups have a new format. Make one right after the update; the old `.tar.gz` files can be restored only with the old version.
 
-Base images get security updates too: `docker compose build --pull && docker compose up -d`, once a month.
+The images below Relay, also that of PostgreSQL, are named by their checksum, so that everybody gets the same. Their security updates come with `git pull`, so update once a month even if you need nothing new.
 
 ## Watch
 
 `docker compose ps` shows the health of each container and `docker compose logs server` its messages. They contain no texts and no network addresses. For monitoring, call `relay-admin --json doctor` and check that each `ok` is true. Watch the free disk space, because everything is kept.
+
+**The audit log** shows by itself if somebody changed it in the database. To find out as well if somebody who controls the whole machine has cut off its end or written it anew, keep its last value somewhere else, for example once a month on paper:
+
+```bash
+relay-admin audit head                        # prints something like 1234:9f2c…
+relay-admin audit verify --head 1234:9f2c…    # later: is everything up to there still the same?
+```
+
+If you collect the logs of your servers on another machine, you have it already: once a day the server writes *last entry of the audit log*. Look out for two more lines: *AUDIT LOG: an entry was removed or changed*, and *this server sent messages in the name of people from here*. The second means that a connected server is lying or broken. Talk to its administrators, and disconnect it if they have no explanation.
 
 ## Problems
 

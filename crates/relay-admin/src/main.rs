@@ -205,7 +205,13 @@ enum ReportCmd {
 enum AuditCmd {
     Show { #[arg(long, default_value_t = 50)] limit: i64 },
     /// Check that no entry was changed or removed.
-    Verify,
+    Verify {
+        /// A value from `audit head` or from the server's log, kept somewhere else.
+        #[arg(long)] head: Option<relay_store::AuditHead>,
+    },
+    /// Print the number and the check value of the last entry. Kept somewhere else, it proves later
+    /// that nothing was removed.
+    Head,
 }
 #[derive(Subcommand)]
 enum PrivacyCmd {
@@ -398,7 +404,11 @@ async fn run(cli: Cli) -> Res {
             let v = c.s.audit_log(None, limit).await?;
             c.out.show(&v, || table(&["#", "WHEN (UTC)", "WHO", "ACTION", "TARGET", "DETAIL"], v.iter().map(|e| vec![e.id.to_string(), e.at.format("%Y-%m-%d %H:%M:%S").to_string(), e.actor.clone(), e.action.clone(), e.target.clone(), e.detail.to_string()]).collect()))
         }
-        Cmd::Audit(AuditCmd::Verify) => match c.s.verify_audit().await? {
+        Cmd::Audit(AuditCmd::Head) => {
+            let h = c.s.audit_head().await?.ok_or("there is no entry yet")?;
+            c.out.show(&json!({ "head": h.to_string() }), || h.to_string())
+        }
+        Cmd::Audit(AuditCmd::Verify { head }) => match check_audit(&c, head).await? {
             Ok(n) => c.out.show(&json!({ "ok": true, "entries": n }), || format!("All {n} entries are intact.")),
             Err(id) => Err(format!("the audit log was changed at or before entry {id}").into()),
         },
@@ -411,11 +421,19 @@ async fn run(cli: Cli) -> Res {
     }
 }
 
+/// With the value that the server has written down, and with one the administrator has kept.
+async fn check_audit(c: &Ctx, kept: Option<relay_store::AuditHead>) -> Res<Result<i64, i64>> {
+    let file = relay_store::audit::read_head(&c.cfg.data_dir).await.map_err(|e| format!("cannot read {}: {e}", c.cfg.data_dir.join(relay_store::audit::HEAD_FILE).display()))?;
+    let mut r = c.s.verify_audit(file.as_ref()).await?;
+    if let (Ok(_), Some(h)) = (&r, kept) { r = c.s.verify_audit(Some(&h)).await?; }
+    Ok(r)
+}
+
 async fn doctor(c: &Ctx) -> Res {
     let set = c.s.settings().with(&c.cfg);
     let mut checks: Vec<(&str, bool, String)> = vec![("Database", c.s.ping().await.is_ok(), "reachable, tables up to date".into())];
     checks.push(("Encryption profile", true, c.cfg.profile.as_str().into()));
-    let audit = c.s.verify_audit().await?;
+    let audit = check_audit(c, None).await?;
     checks.push(("Audit log", audit.is_ok(), match audit { Ok(n) => format!("{n} entries, intact"), Err(n) => format!("changed at entry {n}") }));
     let admins = c.s.users("", 100_000).await?.iter().filter(|u| u.info.role == ServerRole::Admin && !u.info.deactivated).count();
     checks.push(("Administrators", admins > 0, if admins == 0 { "none yet; run: relay-admin invite --role admin".into() } else { admins.to_string() }));

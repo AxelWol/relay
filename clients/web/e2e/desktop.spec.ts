@@ -215,6 +215,37 @@ test('Windows app: remembers what it should, and a key file opens the account', 
   }, (data) => [`password of ${user} at http://${server} in ${data}`]);
 });
 
+test('Windows app: nothing foreign ever runs in the window', async () => {
+  await installed(async (_, start) => {
+    const page = await start();
+    const ran = await page.evaluate(async () => {
+      const w = window as unknown as Record<string, unknown>;
+      const blocked: string[] = [];
+      document.addEventListener('securitypolicyviolation', (e) => blocked.push(e.effectiveDirective));
+      const add = (html: string) => document.body.insertAdjacentHTML('beforeend', html);
+      const script = document.createElement('script');
+      script.textContent = 'window.ran1 = 1';
+      document.body.append(script);
+      const module = Object.assign(document.createElement('script'), { type: 'module', src: 'data:text/javascript,window.ran2=1' });
+      document.body.append(module);
+      add('<img src="x:y" onerror="window.ran3 = 1">');
+      add('<iframe srcdoc="<script>parent.ran4 = 1</script>"></iframe>');
+      const link = Object.assign(document.createElement('a'), { href: 'javascript:window.ran5=1' });
+      document.body.append(link);
+      link.click();
+      // In a timer: what a debugger evaluates directly is exempt.
+      await new Promise((ok) => setTimeout(() => { try { new Function('window.ran6 = 1')(); } catch { /* as it should be */ } ok(0); }));
+      const sent = await new Promise((ok) => setTimeout(() => void fetch('https://example.org/?secret').then(() => ok(true), () => ok(false))));
+      await new Promise((ok) => setTimeout(ok, 500));
+      return { ran: Object.keys(w).filter((k) => k.startsWith('ran')), sent, blocked: [...new Set(blocked)].sort() };
+    });
+    expect(ran).toEqual({ ran: [], sent: false, blocked: expect.arrayContaining(['connect-src', 'script-src', 'script-src-attr', 'script-src-elem']) });
+    await expect(page.getByLabel('Address of the server')).toBeVisible();
+    expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).not.toBe('');
+    expect(await page.evaluate(() => document.fonts.size)).toBeGreaterThan(0);
+  });
+});
+
 test('Windows app: a card is published, found and seen', async () => {
   test.setTimeout(90_000);
   await installed(async (_data, start) => {

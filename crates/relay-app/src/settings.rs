@@ -2,7 +2,7 @@
 
 use crate::{auth::{RecoveryCode, apply_look, set_language}, cards::MyCardForm, confirm::confirmed, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, privacy::PrivacyArea, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
 use dioxus::prelude::*;
-use relay_client::{EarlierKeys, Secret, prefs::Change};
+use relay_client::{EarlierKeys, NewStart, Secret, prefs::Change};
 use relay_proto::{CredentialKind, DefaultNotify, DeviceInfo, GroupId, Notify, OrgRecoveryInfo};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -465,6 +465,49 @@ fn Devices() -> Element {
                 li { key: "{d.id}",
                     if d.current { SignOut { title: d.name.clone(), tag: t("set.device_this"), text: tv("set.device_seen", &[("date", &date_time(d.last_seen))]) } } else {
                         OtherDevice { d, list }
+                    }
+                }
+            }
+        }
+        Stolen {}
+    }
+}
+
+/// Whoever has a stolen device has the keys of the account. Signing the device out does not change that.
+#[component]
+fn Stolen() -> Element {
+    let org = SNAPSHOT.read().as_ref().and_then(|s| s.server.org_recovery.clone()).filter(|_| ME().is_some_and(|m| m["org_recovery"] == true));
+    let allow = org.is_some();
+    let mut open = use_signal(|| false);
+    let input = use_secret(CredentialKind::RecoveryCode);
+    let (password, totp) = (use_signal(String::new), use_signal(String::new));
+    let mut ask_totp = use_signal(|| false);
+    let task = use_task();
+    let start = move |()| task.run(async move {
+        let proof = input.read().await?.0;
+        let r = client()?.new_identity(NewStart { proof, totp: ask_totp.peek().then(|| totp.peek().clone()), password: val(password), device_name: platform::device_name(), allow_org_recovery: allow, cookie: platform::WEB }).await;
+        match r {
+            Ok(r) => {
+                if !platform::WEB && platform::setting("keep_password").is_some_and(|v| !v.is_empty()) && let Some(u) = me() { platform::remember_password(&base(), u.name(), Some(&password.peek())).await; }
+                *CODE.write() = Some(r.recovery_code);
+                signed_in(r.client).await;
+            }
+            Err(e) if e.code() == "totp_required" && !*ask_totp.peek() => ask_totp.set(true),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    });
+    rsx! {
+        Group { title: t("set.stolen"),
+            Line { text: t("set.stolen_text"), open: open(), action: rsx! { button { class: "final", aria_expanded: "{open}", onclick: move |_| open.toggle(), {t("set.stolen_go")} } },
+                if open() {
+                    Form { task, submit: t("set.stolen_go"), working: t("auth.deriving"), onsubmit: start,
+                        ul { class: "points", for n in 1..5 { li { key: "{n}", {t(&format!("set.stolen_{n}"))} } } }
+                        Select { label: t("set.stolen_proof"), value: word((input.kind)()), options: vec![("recovery_code".to_owned(), t("auth.code")), ("key_file".to_owned(), t("auth.key_file"))], onchange: move |v: String| input.ask_for(v.parse().unwrap_or(CredentialKind::RecoveryCode)) }
+                        SecretField { input }
+                        Field { label: t("set.new_password"), hint: t("auth.password_hint"), kind: "password", name: "password", value: password, autocomplete: "new-password", required: true, minlength: 12 }
+                        if ask_totp() { Field { label: t("auth.totp"), hint: t("auth.totp_hint"), value: totp, inputmode: "numeric", autocomplete: "one-time-code", required: true, focus: true } }
+                        if let Some(o) = &org { p { class: "quiet small", {tv("set.org_yes", &[("threshold", &o.threshold)])} } }
                     }
                 }
             }

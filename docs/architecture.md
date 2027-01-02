@@ -43,6 +43,7 @@ reached from outside.
 | `crates/relay-store` | PostgreSQL: schema and all queries. |
 | `crates/relay-federation` | How servers talk to each other. |
 | `crates/relay-plugin-host`, `crates/relay-plugin-sdk`, `plugins/poll` | Runs plugins, helps to write them, and an example. |
+| `crates/relay-fuzz` | Gives damaged data to everything that reads data from others. |
 | `crates/relay-server` | The server. |
 | `crates/relay-admin` | The command line tool for administrators. |
 | `clients/web` | The React client. |
@@ -83,7 +84,7 @@ An administrator can **close** a channel for everybody. **Putting away** is pers
 
 ### Personal settings on all devices
 
-Favourites, categories, folded groups, archive, colours, language, compared safety numbers and the levels of encrypted channels are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
+Favourites, categories, folded groups, archive, colours, language, compared safety numbers, known and replaced keys of people, and the levels of encrypted channels are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
 
 ### Who may reach whom
 
@@ -170,6 +171,8 @@ server, but needs *state resolution*, the part of Matrix that is hardest to impl
 security problems. With a hub there is one place that decides who is a member. The price is honest and easy
 to explain: if the hub is down, its channels are read-only elsewhere.
 
+In encrypted channels the hub cannot invent anything, because people sign. For *Postcards*, each server remembers checksums of what its people sent to other hubs (`sent_elsewhere`) and puts a note in place of whatever a hub claims beyond that. Requests that were seen are in the database as well (`peer_requests`), for ten minutes.
+
 People find **public shared channels** of connected servers with the ordinary search. Their server asks the others at that moment and keeps no list. It gets name, topic and number of members, and no names of people. Joining goes through the hub.
 
 Administrators connect servers explicitly and compare a fingerprint. There is no open federation with
@@ -213,7 +216,7 @@ only a marker, in encrypted channels with the SHA-256 of the ciphertext. Open ch
 
 A **backup** is one encrypted stream of all tables and files, made within one database transaction, so it is consistent while people write. Restoring happens in one transaction too: it succeeds completely or changes nothing.
 
-The server process keeps no state, except for rate limits and the plugins it has loaded. Relay is
+The server process keeps no state, except for rate limits and the plugins it has loaded. The last entry of the audit log is also in the file `audit-head` of the data folder. Relay is
 tested with one server process per database.
 
 ## Choices

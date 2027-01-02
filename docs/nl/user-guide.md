@@ -173,6 +173,8 @@ Zoeken gaat door al je gesprekken. Versleutelde berichten worden op je apparaat 
 
 Gebruik Relay op zoveel apparaten als je wilt, tegelijk: computers met Windows, macOS en Linux, telefoons, tablets en browsers. Open het daar en log in. Je gesprekken en hun geschiedenis verschijnen vanzelf, en je apparaten houden elkaar bij: wat je hebt gelezen, favorieten, categorieën, archief, afbeelding, kleuren, taal en wiens veiligheidsnummer je hebt vergeleken. Onder *Instellingen → Je apparaten* kun je een verloren apparaat uitloggen.
 
+**Is het gestolen**, dan is uitloggen niet genoeg, want de dief heeft misschien je sleutels. Kies op dezelfde plek *Een apparaat is gestolen*. Je hebt je herstelcode of een sleutelbestand nodig en kiest een nieuw wachtwoord. Je account begint dan met nieuwe sleutels: het oude wachtwoord, de oude code en het oude sleutelbestand zijn niets meer waard. Je berichten blijven op dit apparaat. Je contacten krijgen één keer de vraag of jij het echt bent, dus bel ze.
+
 ## Nooit de toegang verliezen
 
 Je berichten zijn afgesloten met je wachtwoord. Wij kunnen ze niet voor je openen, dus bewaar **minstens twee** van deze sleutels:

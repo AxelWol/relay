@@ -1,0 +1,35 @@
+# Gives made-up data to everything that reads data from others, for longer than the normal tests do.
+# What was interesting last time is the beginning of the next time.
+name: Fuzzing
+on:
+  schedule: [{ cron: "11 2 * * 3" }]
+  workflow_dispatch:
+    inputs: { minutes: { description: "Minutes for each", default: "30" } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: always, NIGHTLY: "nightly-2026-12-15" }
+
+jobs:
+  fuzz:
+    name: ${{ matrix.reader }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: { reader: [text, json, group, message, file, picture, pdf] }
+    env: { RELAY_READER: "${{ matrix.reader }}" }
+    defaults: { run: { working-directory: crates/relay-fuzz } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install $NIGHTLY --profile minimal && rustup default $NIGHTLY
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with: { tool: cargo-fuzz }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "crates/relay-fuzz/fuzz/corpus", key: "fuzz-${{ matrix.reader }}-${{ github.run_id }}", restore-keys: "fuzz-${{ matrix.reader }}-" }
+      # The same versions of everything as in the programs.
+      - run: cp ../../Cargo.lock fuzz/Cargo.lock && cargo run --example samples fuzz/corpus
+      - env: { MINUTES: "${{ inputs.minutes || '30' }}" }
+        run: cargo fuzz run reader "fuzz/corpus/$RELAY_READER" -- -max_total_time=$((MINUTES * 60)) -timeout=10 -rss_limit_mb=3000 -max_len=300000
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "fuzz-${{ matrix.reader }}", path: crates/relay-fuzz/fuzz/artifacts, if-no-files-found: ignore }

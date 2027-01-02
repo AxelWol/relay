@@ -28,7 +28,7 @@ async function follow(c: core.RelayClient) {
       pause = 1000;
       if (changed) send({ event: 'changed' });
     } catch (e) {
-      if (client !== c) return;
+      if (client !== c || failure(e).code === 'moved') return;
       if (failure(e).code === 'unauthorized') {
         client = undefined;
         await c.logout().catch(() => {});
@@ -58,6 +58,12 @@ const special: Record<string, Fn> = {
   },
   reset_account: async (...a) => {
     const [c, code] = await core.RelayClient.reset_account(...(a as Parameters<typeof core.RelayClient.reset_account>)) as [core.RelayClient, string];
+    start(c);
+    return code;
+  },
+  new_identity: async (...a) => {
+    if (!client) throw { code: 'unauthorized', message: 'not signed in' };
+    const [c, code] = await client.new_identity(...(a as Parameters<core.RelayClient['new_identity']>)) as [core.RelayClient, string];
     start(c);
     return code;
   },

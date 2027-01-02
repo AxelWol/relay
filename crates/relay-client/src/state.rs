@@ -1,6 +1,6 @@
 use crate::{Error, Result, prefs::{Change, Synced}, transcript::{Doubt, Seen, Turn}};
 use chrono::{DateTime, Utc};
-use relay_crypto::{Key, group::Device, identity::Account, suite::Suite, vault};
+use relay_crypto::{Key, group::Device, identity::{Account, FINGERPRINT, fingerprint}, suite::Suite, vault};
 use relay_proto::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -93,7 +93,7 @@ pub struct Notified {
     pub channels: BTreeMap<ChannelId, (i64, DateTime<Utc>)>,
 }
 
-/// The identity key first seen for a person.
+/// The identity key first seen for a person, or its fingerprint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pin {
     pub key: B64,
@@ -110,9 +110,30 @@ impl Pin {
     pub fn new(key: B64, verified: bool) -> Self {
         Self { key, verified, old: vec![], since: None }
     }
+    pub fn is(&self, key: &B64) -> bool {
+        same_key(&self.key, key)
+    }
+    /// Whether the person had this key once and then started anew. It never counts again: somebody
+    /// else may have it.
+    pub fn replaced(&self, key: &B64) -> bool {
+        self.old.iter().any(|o| same_key(o, key))
+    }
     /// Whether `key` counted at that time.
     pub fn was(&self, key: &B64, at: DateTime<Utc>) -> bool {
-        self.old.contains(key) && self.since.is_some_and(|s| at < s)
+        self.replaced(key) && self.since.is_some_and(|s| at < s)
+    }
+    /// Another device of this person has met them, this one has not: only the fingerprint is known.
+    pub fn is_short(&self) -> bool {
+        self.key.0.len() == FINGERPRINT
+    }
+}
+/// Compares keys of which one may only be a fingerprint.
+pub(crate) fn same_key(a: &B64, b: &B64) -> bool {
+    a == b || match (a.0.len(), b.0.len()) {
+        (FINGERPRINT, FINGERPRINT) => false,
+        (FINGERPRINT, _) => a.0 == fingerprint(&b.0),
+        (_, FINGERPRINT) => b.0 == fingerprint(&a.0),
+        _ => false,
     }
 }
 
@@ -236,6 +257,28 @@ impl State {
             keys.entry(c).or_default().entry(e).or_default().push(Held { key: Key::from_slice(&k.0)?, sure: true });
         }
         Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, known: s.known, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored), prefs: s.prefs, privacy: Privacy::default(), requests: vec![], blocked: vec![], notes: vec![], noise: HashMap::new() })
+    }
+
+    /// After a theft: everything this person knows moves on to the new keys.
+    pub fn take_over(&mut self, old: &State) {
+        self.known = old.known.clone();
+        // This is a new device. It has to be let in everywhere, and counts its messages from the start.
+        for k in self.known.values_mut() { (k.seen, k.sent, k.turned) = (vec![], 0, None); }
+        (self.notified, self.restored) = (old.notified.clone(), old.restored.clone());
+        let me = self.me().clone();
+        // The clock of this device may be behind the server's.
+        let since = old.chans.values().filter_map(|c| c.items.values().next_back()).map(|i| i.event.at + chrono::Duration::seconds(1)).max().max(Some(Utc::now()));
+        let mut before = old.pins.get(&me).map(|p| p.old.clone()).unwrap_or_default();
+        before.push(old.account.identity.public.clone().into());
+        self.pins.extend(old.pins.iter().filter(|(u, _)| **u != me).map(|(u, p)| (u.clone(), p.clone())));
+        if let Some(p) = self.pins.get_mut(&me) { (p.old, p.since) = (before, since); }
+        self.prefs.now = old.prefs.now.clone();
+        self.prefs.waiting = vec![Change::Everything { prefs: Box::new(old.prefs.now.clone()) }];
+        for (c, m) in &old.keys {
+            for (e, v) in m {
+                for h in v.iter().filter(|h| h.sure) { self.learn(*c, *e, h.key.clone(), false); }
+            }
+        }
     }
 
     pub fn me(&self) -> &UserAddr {
@@ -402,7 +445,7 @@ impl State {
     /// People in the group whose key is not the one this device knows for them.
     pub fn changed(&self, c: ChannelId) -> Vec<UserAddr> {
         let mut v: Vec<UserAddr> = self.device.members(c).unwrap_or_default().into_iter()
-            .filter(|m| self.pins.get(&m.user).is_some_and(|p| p.key != m.identity_key && !p.old.contains(&m.identity_key))).map(|m| m.user).collect();
+            .filter(|m| self.pins.get(&m.user).is_some_and(|p| !p.is(&m.identity_key) && !p.replaced(&m.identity_key))).map(|m| m.user).collect();
         v.sort();
         v.dedup();
         v
@@ -522,7 +565,10 @@ impl State {
 
     /// Trust on first use: the first key seen for a person counts from then on.
     pub fn pin(&mut self, user: &UserAddr, key: &B64) -> bool {
-        self.pins.entry(user.clone()).or_insert_with(|| Pin::new(key.clone(), false)).key == *key
+        let p = self.pins.entry(user.clone()).or_insert_with(|| Pin::new(key.clone(), false));
+        let same = p.is(key);
+        if same && p.is_short() { p.key = key.clone(); }
+        same
     }
 
     /// Reads an event as far as the available keys allow.
@@ -534,6 +580,8 @@ impl State {
         match e.kind {
             // In an encrypted channel, nobody but the server can have written something readable.
             EventKind::Message if self.encrypted(e.channel).is_some() => problem = Some(Problem::Forged),
+            // The own server found out that another one has made it up.
+            EventKind::Message if e.payload["type"] == "forged" => problem = Some(Problem::Forged),
             EventKind::Message => content = serde_json::from_value(e.payload.clone()).ok(),
             EventKind::Encrypted => {
                 let p = serde_json::from_value::<EncryptedPayload>(e.payload.clone()).ok();
@@ -566,7 +614,7 @@ impl State {
                 if let Some((t, p)) = target.zip(e.payload.get("proof").and_then(|p| serde_json::from_value::<EncryptedPayload>(p.clone()).ok())) {
                     let opened = self.held(e.channel, p.epoch).iter().find_map(|h| relay_crypto::message::open_deletion(self.account.suite, &h.key, e.channel, t, &p).ok());
                     match opened {
-                        Some((_, cert)) if cert.user == e.sender && self.pins.get(&cert.user).is_none_or(|k| k.key == cert.identity_key || k.was(&cert.identity_key, e.at)) => i.deleted_by = Some(cert.user),
+                        Some((_, cert)) if cert.user == e.sender && self.pins.get(&cert.user).is_none_or(|k| k.is(&cert.identity_key) || k.was(&cert.identity_key, e.at)) => i.deleted_by = Some(cert.user),
                         Some(_) => {}
                         None if self.key(e.channel, p.epoch).is_none() => problem = Some(Problem::NoKey),
                         None => {}

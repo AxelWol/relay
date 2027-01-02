@@ -11,7 +11,7 @@ pub mod jobs;
 pub mod limit;
 pub mod mail;
 mod groups;
-mod manual;
+pub mod manual;
 pub mod plugins;
 pub mod routes;
 pub mod sync;
@@ -20,7 +20,7 @@ pub mod testing;
 mod texts;
 mod welcome;
 
-use relay_federation::{Client, Guard, ServerKey};
+use relay_federation::{Client, ServerKey};
 use relay_proto::*;
 use relay_store::{Config, Store};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Instant};
@@ -66,8 +66,9 @@ pub struct App {
     pub typing: Mutex<HashMap<(ChannelId, UserAddr), Instant>>,
     pub limits: limit::Limits,
     pub fed: Client,
-    pub guard: Guard,
     pub fed_public: Vec<u8>,
+    /// On which day the last entry of the audit log was written to the server's log.
+    pub head_told: Mutex<Option<chrono::NaiveDate>>,
     pub plugins: plugins::Plugins,
     pub mail: Option<mail::Mailer>,
     pub stopping: watch::Sender<bool>,
@@ -83,8 +84,8 @@ impl App {
         let key = ServerKey::derive(&cfg.master_key);
         let app = Arc::new(Self {
             fed_public: key.public(),
+            head_told: Mutex::default(),
             fed: Client::new(key, &cfg.server),
-            guard: Guard::default(),
             changes: broadcast::channel(1024).0,
             typing: Mutex::default(),
             limits: limit::Limits::default(),

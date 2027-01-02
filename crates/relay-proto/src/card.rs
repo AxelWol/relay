@@ -237,7 +237,9 @@ impl CardEntry {
         let mut put = |name: &str, value: &str| {
             // Lines have at most 75 bytes; the rest follows after a space.
             let mut n = 0;
-            for ch in format!("{name}:{value}").chars() {
+            // Cards come tidied from an honest server. From another one, control characters could begin a
+            // line of their own.
+            for ch in format!("{name}:{value}").chars().filter(|c| !c.is_control()) {
                 if n + ch.len_utf8() > 75 { out += "\r\n "; n = 1; }
                 out.push(ch);
                 n += ch.len_utf8();

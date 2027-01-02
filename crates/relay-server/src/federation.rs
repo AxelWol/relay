@@ -15,16 +15,23 @@ async fn from_peer<T: DeserializeOwned>(app: &App, h: &HeaderMap, uri: &Uri, bod
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_owned).ok_or(FedError::Signature);
     let s = Signed { origin: get(HEADER_ORIGIN)?, time: get(HEADER_TIME)?.parse().map_err(|_| FedError::Signature)?, nonce: get(HEADER_NONCE)?, signature: get(HEADER_SIGNATURE)? };
     let peer = app.store.peer(&s.origin).await.map_err(|_| FedError::Signature)?;
-    app.guard.check(&s, &peer.public_key, &app.cfg.server, uri.path(), body)?;
+    relay_federation::check(&s, &peer.public_key, &app.cfg.server, uri.path(), body)?;
     if !app.limits.allow(format!("peer {}", peer.server), 6000.0, 1000.0) {
         return Err(fail(ErrorCode::RateLimited, "too many requests"));
+    }
+    if !app.store.first_time(&s.origin, &s.nonce).await? {
+        return Err(FedError::Replay.into());
     }
     Ok((peer, serde_json::from_slice(body).map_err(|e| fail(ErrorCode::BadRequest, e.to_string()))?))
 }
 
 pub async fn push(State(app): State<Shared>, h: HeaderMap, uri: Uri, body: Bytes) -> Answer<Json<PushAnswer>> {
     let (peer, p) = from_peer::<Push>(&app, &h, &uri, &body).await?;
-    let a = app.store.mirror(&peer.server, &p).await?;
+    let (a, forged) = app.store.mirror(&peer.server, &p).await?;
+    if !forged.is_empty() {
+        tracing::error!(peer = peer.server, channel = %p.channel.id, people = forged.join(", "), "this server sent messages in the name of people from here who did not write them");
+        app.store.audit(&peer.server, "federation.forged", &p.channel.id.to_string(), json!({ "people": forged })).await?;
+    }
     if p.events.iter().any(|e| e.kind == EventKind::Deleted) {
         let app = app.clone();
         tokio::spawn(async move { jobs::clean(&app).await });
@@ -259,11 +266,20 @@ pub async fn dispatch(app: &Shared, a: &Actor, channel: ChannelId, what: What) -
         What::Send(SendEvent::Message { id, content: Content::Text { attachments, .. } }) => Some((*id, attachments.iter().map(|a| a.blob).collect())),
         _ => None,
     };
+    // Before it leaves: the answer may get lost, and the message comes back all the same.
+    let noted = if let What::Send(SendEvent::Message { id, content }) = &what {
+        app.store.note_sent(channel, *id, &a.addr, content).await?;
+        Some(*id)
+    } else { None };
     let plain = if let What::Retract { target, .. } = &what { Some(What::Delete(*target)) } else { None };
     let act = |what| Act { user: a.addr.clone(), device: a.device, channel, what };
     let v = match (app.fed.act(&peer, &act(what)).await, plain) {
         // An older server does not know signed deletions. The message goes all the same.
         (Err(relay_federation::FedError::Refused(e)), Some(plain)) if e.code == ErrorCode::BadRequest => app.fed.act(&peer, &act(plain)).await?,
+        (Err(e @ relay_federation::FedError::Refused(_)), None) => {
+            if let Some(id) = noted { app.store.not_sent(channel, id, &a.addr).await?; }
+            return Err(e.into());
+        }
         (r, _) => r?,
     };
     if let Some((id, blobs)) = files {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
-import { a11y, DEV, entry, mailCode, PASSWORD, person, settings, signOut, startChat, test, write } from './help';
+import { a11y, DEV, device, entry, mailCode, PASSWORD, person, settings, signOut, START, startChat, test, write } from './help';
 
 test.skip(!DEV, 'needs the throw-away server');
 
@@ -127,6 +127,53 @@ test('a new start by e-mail, and the way back to the old messages', async ({ bro
   await expect(d.getByText('You can read the earlier messages again.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.body', { hasText: 'nur für mich' })).toBeVisible();
+  anna.check();
+  ben.check();
+});
+
+test('a stolen device is worth nothing after new keys', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  await startChat(anna.page, ben.user);
+  await write(anna.page, 'vor dem Diebstahl');
+  const { page } = ben;
+  await entry(page, /^Anna/).click();
+  await expect(page.locator('.body', { hasText: 'vor dem Diebstahl' })).toBeVisible();
+  const { page: stolen } = await device(browser, ben.user);
+
+  const d = await settings(page, 'Your devices');
+  await expect(d.getByRole('heading', { name: 'A device was stolen' })).toBeVisible();
+  await d.getByRole('button', { name: 'Start with new keys' }).click();
+  await a11y(page, 'a stolen device');
+  await d.getByLabel('Recovery code', { exact: true }).fill(anna.code);
+  await d.getByLabel('New password').fill(NEW);
+  await d.getByRole('button', { name: 'Start with new keys' }).last().click();
+  await expect(d.getByRole('alert').filter({ hasText: 'not correct' })).toBeVisible();
+  await d.getByLabel('Recovery code', { exact: true }).fill(ben.code);
+  await d.getByRole('button', { name: 'Start with new keys' }).last().click();
+  const code = (await page.getByTestId('recovery-code').textContent()) ?? '';
+  expect(code).not.toBe(ben.code);
+  await page.getByLabel('I wrote the code down').check();
+  await page.getByRole('button', { name: 'Start chatting' }).click();
+  await inside(page);
+
+  // Whoever has the device is out, and the old password does not help.
+  await expect(stolen.getByRole('heading', { name: /^Sign in to / })).toBeVisible({ timeout: 30_000 });
+  await stolen.goto(START);
+  await stolen.getByLabel('User name').fill(ben.user);
+  await stolen.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await stolen.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(stolen.getByRole('alert').filter({ hasText: 'not correct' })).toBeVisible();
+
+  // What was there moved along. Anna is asked once.
+  await entry(page, /^Anna/).click();
+  await expect(page.locator('.body', { hasText: 'vor dem Diebstahl' })).toBeVisible();
+  await expect(anna.page.getByText(/Ben started with new keys, for example/)).toBeVisible();
+  await anna.page.getByRole('button', { name: 'Let Ben in again' }).click();
+  await write(anna.page, 'nur für das neue Gerät');
+  await expect(page.locator('.body', { hasText: 'nur für das neue Gerät' })).toBeVisible();
+  await write(page, 'ich bin es');
+  await expect(anna.page.locator('.body', { hasText: 'ich bin es' })).toBeVisible();
   anna.check();
   ben.check();
 });

@@ -4,8 +4,25 @@ use crate::{CryptoError, Key, Result, group::Device, identity::verify_certificat
 use relay_proto::{B64, ChannelId, Content, Deletion, DeviceCertificate, EncryptedPayload, EpochLinkPayload, EventId, Evidence, Log};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// Ciphertext length reveals only which multiple of this a message fits into.
-const PAD: usize = 256;
+/// What the length of the ciphertext reveals: for everything up to 16 KiB only the number of KiB, so
+/// that reactions and all ordinary messages look the same. Above that, steps of a sixteenth to an
+/// eighth of the length.
+fn padded(n: usize) -> usize {
+    let step = if n <= 16 * 1024 { 1024 } else { n.next_power_of_two() / 16 };
+    // Never over the limit of the servers because of the padding alone.
+    n.next_multiple_of(step).min(n.max(relay_proto::MAX_EVENT_BYTES - 1024))
+}
+
+#[test]
+fn lengths_say_little() {
+    assert_eq!((padded(1), padded(1024), padded(1025), padded(16 * 1024)), (1024, 1024, 2048, 16 * 1024));
+    for n in (16 * 1024..relay_proto::MAX_EVENT_BYTES).step_by(777) {
+        assert!(padded(n) >= n && padded(n) - n <= n / 8);
+        assert!(padded(n) <= n.max(relay_proto::MAX_EVENT_BYTES - 1024));
+    }
+    let all: std::collections::BTreeSet<_> = (0..relay_proto::MAX_EVENT_BYTES - 1024).map(padded).collect();
+    assert!(all.len() < 60, "{}", all.len());
+}
 
 #[derive(Serialize, Deserialize)]
 struct Envelope {
@@ -60,7 +77,7 @@ fn seal_signed(device: &Device, purpose: &str, epoch_key: &Key, channel: Channel
     let env = Envelope { content, certificate: device.certificate.clone(), signature };
     let mut plain = serde_json::to_vec(&env).map_err(|_| CryptoError::Malformed("content"))?;
     // JSON ignores trailing spaces, so they serve as padding.
-    plain.resize(plain.len().next_multiple_of(PAD), b' ');
+    plain.resize(padded(plain.len()), b' ');
     Ok(EncryptedPayload { epoch, ciphertext: seal(epoch_key, &ctx, &plain).into() })
 }
 

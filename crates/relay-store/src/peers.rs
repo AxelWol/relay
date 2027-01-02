@@ -96,8 +96,56 @@ impl Store {
         Ok(())
     }
 
-    /// Stores what a hub sent about one of its channels.
-    pub async fn mirror(&self, from: &str, p: &Push) -> Result<PushAnswer> {
+    /// Remembers what somebody from here is about to send to a channel of another server, so that the
+    /// server there cannot put words into their mouth later.
+    pub async fn note_sent(&self, channel: ChannelId, id: EventId, sender: &UserAddr, c: &Content) -> Result<()> {
+        let (rest, body) = self.said(c)?;
+        sqlx::query("INSERT INTO sent_elsewhere (channel_id,event_id,sender,target,rest,body) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (channel_id,event_id,sender) DO UPDATE SET target = EXCLUDED.target, rest = EXCLUDED.rest, body = EXCLUDED.body")
+            .bind(channel.0).bind(id.0).bind(sender.to_string()).bind(if let Content::Edit { target, .. } = c { Some(target.0) } else { None }).bind(rest).bind(body).execute(&self.pool).await?;
+        Ok(())
+    }
+    /// The other server did not take it.
+    pub async fn not_sent(&self, channel: ChannelId, id: EventId, sender: &UserAddr) -> Result<()> {
+        sqlx::query("DELETE FROM sent_elsewhere WHERE channel_id = $1 AND event_id = $2 AND sender = $3").bind(channel.0).bind(id.0).bind(sender.to_string()).execute(&self.pool).await?;
+        Ok(())
+    }
+    /// Keyed hashes of the text and of everything else. Corrections change only the text.
+    /// A field that comes to `Content` later has to stay out of this as long as there are servers that
+    /// do not know it: they leave it out.
+    fn said(&self, c: &Content) -> Result<(Vec<u8>, Vec<u8>)> {
+        let mut v = serde_json::to_value(c)?;
+        let body = v.as_object_mut().and_then(|o| o.remove("body")).unwrap_or_default();
+        Ok((self.mac("sent rest", &[v.to_string().as_bytes()]), self.mac("sent body", &[body.to_string().as_bytes()])))
+    }
+    /// Whether somebody from here has really sent this. `have`: the position before it.
+    async fn really_sent(&self, tx: &mut sqlx::PgConnection, e: &Event, c: Option<&Content>, have: i64) -> Result<bool> {
+        let Some(c) = c else { return Ok(false) };
+        let (rest, body) = self.said(c)?;
+        let noted: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT rest, body FROM sent_elsewhere WHERE channel_id = $1 AND event_id = $2 AND sender = $3")
+            .bind(e.channel.0).bind(e.id.0).bind(e.sender.to_string()).fetch_optional(&mut *tx).await?;
+        if let Some((r, b)) = noted {
+            // When a channel is copied anew, messages come with the text of their last correction.
+            return Ok(r == rest && (b == body || sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM sent_elsewhere WHERE channel_id = $1 AND target = $2 AND sender = $3 AND body = $4)")
+                .bind(e.channel.0).bind(e.id.0).bind(e.sender.to_string()).bind(body).fetch_one(&mut *tx).await?));
+        }
+        // Nothing was written down before this was introduced, and what was sent after the last backup is
+        // not known any more. The other server can only claim that for what comes before everything newer.
+        // A server that began with this version has no such time.
+        let updated: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT installed_on FROM _sqlx_migrations WHERE version = 8 AND installed_on > (SELECT min(installed_on) FROM _sqlx_migrations) + interval '1 minute'").fetch_optional(&mut *tx).await?;
+        let Some(since) = updated.max(self.restored_at) else { return Ok(false) };
+        let since = since + chrono::Duration::minutes(2);
+        let last: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT at FROM events WHERE channel_id = $1 AND seq = $2").bind(e.channel.0).bind(have).fetch_optional(tx).await?;
+        Ok(e.at < since && last.is_none_or(|l| l < since))
+    }
+
+    /// Whether this request of another server is new.
+    pub async fn first_time(&self, origin: &str, nonce: &str) -> Result<bool> {
+        Ok(sqlx::query("INSERT INTO peer_requests (origin,nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(origin).bind(nonce).execute(&self.pool).await?.rows_affected() == 1)
+    }
+
+    /// Stores what a hub sent about one of its channels. Comes with the people from here whom it has
+    /// quoted wrongly.
+    pub async fn mirror(&self, from: &str, p: &Push) -> Result<(PushAnswer, Vec<String>)> {
         let ch = &p.channel;
         policy::validate_channel(ch.kind, None, ch.visibility, ch.level, ch.federated).map_err(StoreError::invalid)?;
         if ch.hub != from || !ch.federated || ch.hub == self.server || ch.members.len() > 10_000 {
@@ -106,6 +154,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let known = sqlx::query("SELECT hub, level, last_seq FROM channels WHERE id = $1 FOR UPDATE").bind(ch.id.0).fetch_optional(&mut *tx).await?;
         let (mut have, mut changed) = (0i64, known.is_none());
+        let mut forged: Vec<String> = vec![];
         if let Some(k) = &known {
             if k.try_get::<&str, _>("hub")? != from {
                 return Err(StoreError::Forbidden("this channel belongs to another server"));
@@ -131,6 +180,13 @@ impl Store {
                 break; // The answer tells the hub where to continue.
             }
             let content = (e.kind == EventKind::Message).then(|| serde_json::from_value::<Content>(e.payload.clone()).ok()).flatten();
+            if e.kind == EventKind::Message && self.local(&e.sender).is_some() && !self.really_sent(&mut tx, e, content.as_ref(), have).await? {
+                // The position stays, so that everything after it arrives.
+                insert_event(&mut tx, &Event { payload: serde_json::json!({ "type": "forged" }), ..e.clone() }, None).await?;
+                forged.push(e.sender.to_string());
+                have = e.seq;
+                continue;
+            }
             insert_event(&mut tx, e, content.as_ref().and_then(|c| c.search_text()).as_deref()).await?;
             if let Some(Content::Edit { target, body }) = &content {
                 crate::channels::apply_edit(&mut tx, ch.id, *target, &e.sender, body).await?;
@@ -179,7 +235,9 @@ impl Store {
         }
         if changed { bump(&mut tx, ch.id).await? } else { notify(&mut tx, ch.id).await? }
         tx.commit().await?;
-        Ok(PushAnswer { have_seq: have })
+        forged.sort();
+        forged.dedup();
+        Ok((PushAnswer { have_seq: have }, forged))
     }
 
     /// Channels a server still has a copy of although they were deleted here.

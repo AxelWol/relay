@@ -83,7 +83,7 @@ async fn everything_comes_back() {
     assert!(s.restored.is_some());
     let after: Vec<_> = everything(&s).await.into_iter().map(|(t, r)| (t, r.into_iter().filter(|x| !x.starts_with("(restored,")).collect::<Vec<_>>())).collect();
     assert_eq!(before, after);
-    assert!(s.verify_audit().await.unwrap().is_ok());
+    assert!(s.verify_audit(None).await.unwrap().is_ok());
     for (p, data) in &files {
         assert!(&std::fs::read(p).unwrap() == data);
     }

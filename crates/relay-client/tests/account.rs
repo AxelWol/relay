@@ -118,7 +118,10 @@ async fn forgotten_password_with_and_without_a_device() {
         assert!(anna.timeline(ch).await.messages.iter().any(|m| m.system == Some(System::NewKeys { user: "Ben".into() })));
         anna.send(ch, Content::text("noch ohne ben")).await.unwrap();
         assert!(texts(&ben, ch).await.is_empty());
-        anna.readmit(ch, &addr).await.unwrap();
+    }
+    // Asked once, Ben is back everywhere.
+    anna.readmit(dm, &addr).await.unwrap();
+    for ch in [dm, team] {
         assert!(view(&anna, ch).await.new_keys.is_empty());
         anna.send(ch, Content::text("willkommen zurueck")).await.unwrap();
         assert!(texts(&ben, ch).await.contains(&"willkommen zurueck".into()));
@@ -148,6 +151,74 @@ async fn forgotten_password_with_and_without_a_device() {
     let phone = login(&s, "ben", Secret::Password("wieder ein neues 42".into())).await.unwrap();
     assert!(texts(&phone, dm).await.contains(&"alt".into()));
     s.stop().await;
+}
+
+#[tokio::test]
+async fn a_stolen_device_is_worth_nothing_after_a_new_start() {
+    let s = TestServer::start("a.test").await;
+    let (anna, b) = (new(&s, "anna").await, register(&s, "ben", ServerRole::Member).await);
+    let (ben, recovery, addr) = { let a = b.client.me().await; (b.client, b.recovery_code, a) };
+    let (dm, team) = (anna.create_channel(direct(&addr)).await.unwrap(), anna.create_channel(channel("Projekt", SecurityLevel::Confidential)).await.unwrap());
+    anna.add_member(team, &addr, Role::Member).await.unwrap();
+    sync(&ben).await;
+    let alone = ben.create_channel(channel("Notizen", SecurityLevel::Protected)).await.unwrap();
+    let phone = login(&s, "ben", pw()).await.unwrap();
+    for ch in [dm, team, alone] {
+        sync(&ben).await;
+        ben.send(ch, Content::text("vorher")).await.unwrap();
+        texts(&phone, ch).await;
+    }
+    for ch in [dm, team] { texts(&anna, ch).await; }
+    // Anna's second device knows Ben, too, and has never asked anybody.
+    let tablet = login(&s, "anna", pw()).await.unwrap();
+    texts(&tablet, team).await;
+    ben.change_prefs(Change::Favourite { channel: team, on: true }).await.unwrap();
+
+    // The thief has the phone: signed in, and with the password. That is not enough to take the account over.
+    let start = |proof| NewStart { proof, totp: None, password: NEW.into(), device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    assert!(phone.new_identity(start(pw())).await.is_err());
+    assert!(phone.new_identity(start(Secret::RecoveryCode("AAAAA-AAAAA-AAAAA-AAAAA-AAAAA".into()))).await.is_err());
+    sync(&ben).await;
+
+    let r = ben.new_identity(start(Secret::RecoveryCode(recovery.clone()))).await.unwrap();
+    assert_ne!(r.recovery_code, recovery);
+    let now = r.client;
+    assert!(phone.poll(0).await.is_err() && ben.poll(0).await.is_err(), "everything else is signed out");
+    for old in [pw(), Secret::RecoveryCode(recovery)] { assert!(login(&s, "ben", old).await.is_err()); }
+    // Nothing is lost, and nothing is left behind for the old keys.
+    assert!(now.earlier_keys().await.unwrap().is_empty());
+    for ch in [dm, team] { assert_eq!(texts(&now, ch).await, ["vorher"]); }
+    assert_eq!(now.snapshot().await.prefs.favourites, [team]);
+    // Where nobody else is, nobody has to confirm anything.
+    now.send(alone, Content::text("geht weiter")).await.unwrap();
+    assert_eq!(texts(&now, alone).await, ["vorher", "geht weiter"]);
+    assert!(view(&now, dm).await.waiting);
+
+    // Anna hears of it, asks Ben, and confirms once. Her other device follows.
+    for ch in [dm, team] {
+        texts(&anna, ch).await;
+        assert_eq!(view(&anna, ch).await.new_keys, std::slice::from_ref(&addr));
+    }
+    anna.accept_new_identity(&addr).await.unwrap();
+    for ch in [dm, team] {
+        anna.send(ch, Content::text("da bist du ja")).await.unwrap();
+        assert_eq!(texts(&now, ch).await.last().unwrap(), "da bist du ja");
+        now.send(ch, Content::text("neue schluessel")).await.unwrap();
+        assert_eq!(texts(&anna, ch).await.last().unwrap(), "neue schluessel");
+        assert_eq!(texts(&tablet, ch).await.last().unwrap(), "neue schluessel");
+        assert!(view(&tablet, ch).await.new_keys.is_empty());
+    }
+    // All devices after this read everything, old and new.
+    let next = login(&s, "ben", Secret::Password(NEW.into())).await.unwrap();
+    assert!(texts(&next, team).await.contains(&"neue schluessel".into()) && texts(&next, team).await.contains(&"vorher".into()));
+    assert_eq!(now.safety_number_of(&anna).await, anna.safety_number_of(&now).await);
+    s.stop().await;
+}
+trait Shown {
+    async fn safety_number_of(&self, o: &Client) -> Option<String>;
+}
+impl Shown for Client {
+    async fn safety_number_of(&self, o: &Client) -> Option<String> { self.person(&o.me().await).await.unwrap().safety_number }
 }
 
 #[tokio::test]

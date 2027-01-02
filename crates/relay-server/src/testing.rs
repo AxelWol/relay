@@ -59,12 +59,18 @@ impl TestServer {
         }
     }
     /// Stops, brings back a backup and starts again at the same address.
-    pub async fn restore(mut self, file: &std::path::Path) -> Self {
+    pub async fn restore(self, file: &std::path::Path) -> Self {
+        self.restart(Some(file)).await
+    }
+    /// Stops and starts again at the same address, with the same data or with that of a backup.
+    pub async fn restart(mut self, backup: Option<&std::path::Path>) -> Self {
         self.pause().await;
         let _ = (&mut self.task).await;
         let cfg = self.app.cfg.clone();
-        let f = tokio::fs::File::open(file).await.unwrap();
-        relay_store::backup::restore(&cfg.database_url, &cfg.master_key, &cfg.server, &cfg.data_dir, true, f).await.unwrap();
+        if let Some(file) = backup {
+            let f = tokio::fs::File::open(file).await.unwrap();
+            relay_store::backup::restore(&cfg.database_url, &cfg.master_key, &cfg.server, &cfg.data_dir, true, f).await.unwrap();
+        }
         let listener = tokio::net::TcpListener::bind(self.url.trim_start_matches("http://")).await.unwrap();
         self.app = App::start(cfg).await.unwrap();
         let service = router(self.app.clone()).into_make_service_with_connect_info::<SocketAddr>();

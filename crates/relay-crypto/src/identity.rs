@@ -2,7 +2,7 @@
 
 use crate::{CryptoError, Key, Result, primitives::{encode, open, seal}, suite::{SigningKey, Suite}};
 use relay_proto::{B64, DeviceCertificate, DeviceId, UserAddr};
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha384, Sha512};
 
 /// The secrets of an account. They exist in clear only on the user's devices.
 #[derive(Clone)]
@@ -51,6 +51,13 @@ pub fn verify_certificate(suite: Suite, c: &DeviceCertificate) -> Result<()> {
     suite.verify("device", &[&tbs(&c.user, c.device, &c.device_key.0)], &c.identity_key.0, &c.signature.0)
         .map_err(|_| CryptoError::UntrustedMember(c.user.to_string()))
 }
+
+/// Short form of an identity key, enough to recognise it again.
+pub fn fingerprint(key: &[u8]) -> [u8; FINGERPRINT] {
+    let d = Sha384::digest(encode(&[b"relay known key v1", key]));
+    std::array::from_fn(|i| d[i])
+}
+pub const FINGERPRINT: usize = 16;
 
 /// Sixty digits that two people compare to rule out an impostor. Same result on both sides.
 pub fn safety_number(a: (&UserAddr, &[u8]), b: (&UserAddr, &[u8])) -> String {

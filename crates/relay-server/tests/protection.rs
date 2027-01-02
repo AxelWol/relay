@@ -473,3 +473,22 @@ async fn ten_strangers_a_day_and_a_word_to_the_administrators() {
     assert!(list.len() == 1 && list[0]["accused"] == json!(eve.addr), "{r}");
     s.stop().await;
 }
+
+/// Somebody recorded a request of another server and sends it again, also after this server restarted.
+#[tokio::test]
+async fn a_recorded_request_of_a_server_is_worth_nothing() {
+    let (a, b) = tokio::join!(TestServer::start("a.test"), TestServer::start("b.test"));
+    a.connect(&b).await;
+    let key = relay_federation::ServerKey::derive(&a.app.cfg.master_key);
+    let s = relay_federation::sign(&key, "a.test", "b.test", "/fed/v1/discover", b"\"x\"");
+    let (url, http) = (b.url.clone(), Client::new());
+    let send = async || {
+        use relay_federation::*;
+        http.post(format!("{url}/fed/v1/discover")).header(HEADER_ORIGIN, &s.origin).header(HEADER_TIME, s.time).header(HEADER_NONCE, &s.nonce).header(HEADER_SIGNATURE, &s.signature).body("\"x\"").send().await.unwrap().status()
+    };
+    assert_eq!(send().await, StatusCode::OK);
+    assert!(send().await.is_client_error());
+    let b = b.restart(None).await;
+    assert!(send().await.is_client_error(), "a restart forgets nothing");
+    a.stop().await; b.stop().await;
+}

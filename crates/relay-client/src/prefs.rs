@@ -4,9 +4,9 @@
 //! is a small step such as "make this a favourite", not a new copy of everything. So a device that
 //! was offline adds its steps to whatever the others did meanwhile, and nothing gets lost.
 
-use crate::{Client, Error, Result, state::{Pin, State}};
+use crate::{Client, Error, Result, state::{Pin, State, same_key}};
 use chrono::{DateTime, Utc};
-use relay_crypto::{Key, primitives};
+use relay_crypto::{Key, identity::fingerprint, primitives};
 use relay_proto::*;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -16,9 +16,10 @@ use std::collections::{BTreeMap, HashSet};
 const MAX_CATEGORIES: usize = 50;
 /// More than anybody has groups. Teams that are gone leave their entry behind.
 const MAX_FOLDED: usize = 200;
-/// The server takes settings of 512 KiB.
+/// The server takes settings of 700 KiB, older ones of 512 KiB.
 const MAX_CHANNELS: usize = 1500;
 const MAX_CONTACTS: usize = 2000;
+const MAX_MET: usize = 2000;
 /// Each try that fails means that another device got through.
 const TRIES: usize = 20;
 
@@ -51,9 +52,35 @@ pub struct Prefs {
     pub server_search: Option<bool>,
     /// People whose request was accepted or to whom this person has written first, and when.
     pub contacts: BTreeMap<UserAddr, DateTime<Utc>>,
+    /// Whom the devices of this person have met, with the key they had. So a new device notices when
+    /// the server shows it another one.
+    pub met: BTreeMap<UserAddr, Met>,
     /// Whatever a newer version of Relay keeps here stays untouched.
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+/// A known identity key. Only fingerprints, because the keys themselves are long.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Met {
+    pub key: B64,
+    /// Keys that the person has replaced. They never count again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub old: Vec<B64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<DateTime<Utc>>,
+}
+impl Met {
+    fn of(p: &Pin) -> Self {
+        let short = |k: &B64| B64(if k.0.len() == relay_crypto::identity::FINGERPRINT { k.0.clone() } else { fingerprint(&k.0).to_vec() });
+        Self { key: short(&p.key), old: p.old.iter().map(short).collect(), since: p.since }
+    }
+    /// Adds what another device knows. Of two different keys, the one that replaced the other counts,
+    /// otherwise the one that was known first.
+    fn add(&mut self, o: &Met) {
+        if self.key != o.key && o.old.contains(&self.key) { self.key = o.key.clone(); }
+        for k in &o.old { if *k != self.key && !self.old.contains(k) { self.old.push(k.clone()); } }
+        self.since = self.since.max(o.since);
+    }
 }
 /// What never changes about an encrypted conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +118,7 @@ pub enum Change {
     Fold { group: String, on: bool },
     Verified { user: UserAddr, key: B64, on: bool },
     Channel { channel: ChannelId, is: Promise },
+    Met { people: BTreeMap<UserAddr, Met> },
     Strip { on: bool },
     Media { when: String },
     ServerSearch { on: bool },
@@ -145,6 +173,9 @@ impl Prefs {
             Change::Channel { channel, is } => if let Some(p) = self.channels.get_mut(channel) {
                 (p.level, p.keys_stay) = (p.level.max(is.level), p.keys_stay || is.keys_stay);
             } else if self.channels.len() < MAX_CHANNELS { self.channels.insert(*channel, is.clone()); },
+            Change::Met { people } => for (u, m) in people {
+                if let Some(old) = self.met.get_mut(u) { old.add(m) } else if self.met.len() < MAX_MET { self.met.insert(u.clone(), m.clone()); }
+            },
             Change::Strip { on } => self.strip = Some(*on),
             Change::Media { when } => self.media = Some(when.clone()),
             Change::ServerSearch { on } => self.server_search = Some(*on),
@@ -197,6 +228,7 @@ impl State {
         for c in &self.prefs.waiting { p.apply(c); }
         self.prefs.version = Some(version);
         self.prefs.now = p;
+        self.meet_all();
         self.show_verified();
     }
     /// Tells the other devices of this person what this one knows about encrypted conversations.
@@ -207,6 +239,37 @@ impl State {
             self.prefs.now.apply(&c);
             if self.prefs.now.channels.get(id) != before.as_ref() { self.prefs.waiting.push(c); }
         }
+        // The same for the keys of people, and for the own ones that were replaced.
+        let me = self.me().clone();
+        let mut met = BTreeMap::new();
+        for (u, p) in self.pins.iter().filter(|(u, p)| **u != me || !p.old.is_empty()) {
+            let (m, have) = (Met::of(p), self.prefs.now.met.get(u));
+            let mut with = have.cloned();
+            match &mut with { Some(w) => w.add(&m), None if self.prefs.now.met.len() + met.len() < MAX_MET => with = Some(m.clone()), None => {} }
+            if with.as_ref() != have { met.insert(u.clone(), m); }
+        }
+        if !met.is_empty() {
+            let c = Change::Met { people: met };
+            self.prefs.now.apply(&c);
+            self.prefs.waiting.push(c);
+        }
+    }
+    /// Takes over what other devices of this person know about the keys of people.
+    fn meet_all(&mut self) {
+        let me = self.me().clone();
+        for (u, m) in &self.prefs.now.met {
+            let p = self.pins.entry(u.clone()).or_insert_with(|| Pin { key: m.key.clone(), verified: false, old: vec![], since: None });
+            if !p.is(&m.key) && *u != me {
+                // Accepted here, and the others do not know it yet.
+                if p.replaced(&m.key) || p.verified { continue }
+                // Replaced on another device. Or the server showed different keys to two devices: then
+                // the one that was known first counts, and this device warns.
+                if m.old.iter().any(|o| p.is(o)) { p.old.push(p.key.clone()); }
+                p.key = m.key.clone();
+            }
+            for o in &m.old { if !p.replaced(o) && !p.is(o) { p.old.push(o.clone()); } }
+            p.since = p.since.max(m.since);
+        }
     }
     /// Carries the marks over to the keys this device knows. A mark only counts for the key that
     /// was compared.
@@ -216,7 +279,9 @@ impl State {
             self.pins.entry(u.clone()).or_insert_with(|| Pin::new(key.clone(), true));
         }
         for (u, p) in self.pins.iter_mut().filter(|(u, _)| **u != me) {
-            p.verified = self.prefs.now.verified.get(u) == Some(&p.key);
+            let marked = self.prefs.now.verified.get(u);
+            p.verified = marked.is_some_and(|k| same_key(k, &p.key));
+            if p.verified && p.is_short() && let Some(k) = marked { p.key = k.clone(); }
         }
     }
 }

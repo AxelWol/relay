@@ -112,7 +112,7 @@ async fn only_administrators_manage_the_server() {
     let log = anna.get("/v1/admin/audit").await;
     let seen: Vec<_> = log.as_array().unwrap().iter().filter_map(|e| e["action"].as_str()).collect();
     assert!(seen.contains(&"settings.changed") && seen.iter().filter(|a| **a == "accounts.changed").count() == 2, "{seen:?}");
-    assert!(s.app.store.verify_audit().await.unwrap().is_ok());
+    assert!(s.app.store.verify_audit(None).await.unwrap().is_ok());
     let o = anna.get("/v1/admin/overview").await;
     assert_eq!((o["newcomers"].as_i64(), o["mail"].is_null()), (Some(1), true));
     s.stop().await;

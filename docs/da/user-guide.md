@@ -173,6 +173,8 @@ Søgningen går gennem alle dine samtaler. Krypterede beskeder gennemsøges på 
 
 Brug Relay på så mange enheder, du vil, på samme tid: computere med Windows, macOS og Linux, telefoner, tablets og browsere. Åbn det der, og log ind. Dine samtaler og deres historik kommer af sig selv, og dine enheder holder hinanden ajour: hvad du har læst, favoritter, kategorier, arkiv, billede, farver, sprog og hvis sikkerhedsnummer du har sammenlignet. Under *Indstillinger → Dine enheder* kan du logge en mistet enhed ud.
 
+**Er den blevet stjålet**, er det ikke nok at logge den ud, for tyven har måske dine nøgler. Vælg *En enhed er blevet stjålet* samme sted. Du skal bruge din gendannelseskode eller en nøglefil og vælge en ny adgangskode. Din konto begynder så med nye nøgler: den gamle adgangskode, kode og nøglefil er intet værd længere. Dine beskeder bliver på denne enhed. Dine kontakter bliver spurgt én gang, om det virkelig er dig, så ring til dem.
+
 ## Mist aldrig adgangen
 
 Dine beskeder er låst med din adgangskode. Vi kan ikke åbne dem for dig, så hav **mindst to** af disse nøgler:

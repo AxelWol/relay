@@ -455,7 +455,7 @@ impl Store {
     /// Stores the next version. Of two devices that change the same version, the second has to
     /// fetch the change of the first.
     pub async fn set_preferences(&self, u: &User, p: &SealedPreferences) -> Result<()> {
-        let Some(sealed) = p.sealed.as_ref().filter(|s| s.0.len() <= 512 * 1024) else { return Err(StoreError::invalid("missing or too many settings")) };
+        let Some(sealed) = p.sealed.as_ref().filter(|s| s.0.len() <= 700 * 1024) else { return Err(StoreError::invalid("missing or too many settings")) };
         let mut tx = self.pool.begin().await?;
         let n = sqlx::query("UPDATE users SET preferences = $2, preferences_version = $3 WHERE id = $1 AND preferences_version = $3 - 1").bind(u.id).bind(&sealed.0).bind(p.version).execute(&mut *tx).await?.rows_affected();
         if n == 0 {

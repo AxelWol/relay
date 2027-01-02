@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod audit;
 pub mod avatars;
 pub mod backup;
 pub mod cards;
@@ -27,6 +28,7 @@ pub mod testing;
 
 pub use accounts::*;
 pub use admin::*;
+pub use audit::AuditHead;
 pub use channels::*;
 pub use config::{Config, Effective, Limits, Mail, Rate};
 pub use files::*;
@@ -106,6 +108,7 @@ pub struct Store {
     logo: Arc<RwLock<Option<Arc<logo::Logo>>>>,
     /// Set when the database came out of a backup.
     pub restored: Option<String>,
+    pub(crate) restored_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Limits and defaults from the configuration.
     pub rules: Rules,
 }
@@ -118,9 +121,9 @@ impl Store {
             .connect(url)
             .await?;
         MIGRATIONS.run(&pool).await.map_err(|e| StoreError::Db(e.into()))?;
-        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), recovery: Arc::default(), logo: Arc::default(), restored: None, rules: Rules::default() };
+        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), recovery: Arc::default(), logo: Arc::default(), restored: None, restored_at: None, rules: Rules::default() };
         s.reload_settings().await?;
-        s.restored = s.setting::<backup::Restored>("restored").await?.map(|r| r.id);
+        (s.restored, s.restored_at) = s.setting::<backup::Restored>("restored").await?.map(|r| (r.id, r.at)).unzip();
         Ok(s)
     }
 

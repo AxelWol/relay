@@ -3,12 +3,15 @@
 //! Proving the e-mail address gives the account back, but not the old account key, because the
 //! server never had it. The old sealed keys are set aside: with the old password, recovery code or
 //! key file, their owner can still open earlier messages.
+//!
+//! The same happens when a device was stolen. Then the account key is not lost but known to
+//! somebody else, and the app takes everything along to the new one.
 
 use crate::*;
 use chrono::{DateTime, Utc};
 use relay_crypto::{primitives, totp};
 use relay_proto::*;
-use sqlx::{Row, types::Json};
+use sqlx::{PgConnection, Row, types::Json};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -33,15 +36,26 @@ pub struct RetiredKeys {
     pub vault: Vec<VaultEntry>,
 }
 
+/// What became of the second factor. Comes with its last time step.
+enum Second {
+    Fine(i64),
+    Wrong,
+    Missing,
+}
+fn check_fresh(k: &FreshKeys, addr: &UserAddr) -> Result<()> {
+    if !k.credentials.iter().any(|c| c.kind == CredentialKind::RecoveryCode) || !(2..=5).contains(&k.credentials.len()) {
+        return Err(StoreError::invalid("an account needs a sign-in method and a recovery code"));
+    }
+    if k.device.certificate.user != *addr || k.device.certificate.device != k.device.id || k.device.certificate.identity_key != k.identity_key {
+        return Err(StoreError::invalid("the device certificate does not match the account"));
+    }
+    Ok(())
+}
+
 impl Store {
     pub async fn reset_account(&self, r: &ResetRequest) -> Result<ResetOutcome> {
         let addr = self.addr(&r.username)?;
-        if !r.credentials.iter().any(|c| c.kind == CredentialKind::RecoveryCode) || !(2..=5).contains(&r.credentials.len()) {
-            return Err(StoreError::invalid("an account needs a sign-in method and a recovery code"));
-        }
-        if r.device.certificate.user != addr || r.device.certificate.device != r.device.id || r.device.certificate.identity_key != r.identity_key {
-            return Err(StoreError::invalid("the device certificate does not match the account"));
-        }
+        check_fresh(&r.keys, &addr)?;
         let mut tx = self.pool.begin().await?;
         let Some(u) = sqlx::query("SELECT * FROM users WHERE username = $1 AND NOT deactivated AND NOT erased FOR UPDATE").bind(addr.name()).fetch_optional(&mut *tx).await? else {
             // The same work as for an account with a wrong code.
@@ -53,19 +67,51 @@ impl Store {
             tx.commit().await?;
             return Ok(ResetOutcome::Denied);
         }
-        let mut step: i64 = u.try_get("totp_last_step")?;
-        if let Some(sealed) = u.try_get::<Option<Vec<u8>>, _>("totp_secret")? {
-            // An e-mail account alone must not be enough if somebody asked for more.
-            let hit = r.totp.as_ref().map(|c| self.open_totp(id, &sealed).map(|s| totp::verify(&s, c, Utc::now().timestamp() as u64, step as u64))).transpose()?;
-            match hit {
-                Some(Some(s)) => step = s as i64,
-                none_or_wrong => {
-                    // The attempt counts, unless the code was simply not asked for yet.
-                    if none_or_wrong.is_some() { tx.commit().await?; }
-                    return Ok(if none_or_wrong.is_some() { ResetOutcome::Denied } else { ResetOutcome::TotpNeeded });
-                }
-            }
+        // An e-mail account alone must not be enough if somebody asked for more.
+        let step = match self.second_factor(&u, id, r.totp.as_deref())? {
+            Second::Fine(s) => s,
+            // The attempt counts, unless the code was simply not asked for yet.
+            Second::Wrong => { tx.commit().await?; return Ok(ResetOutcome::Denied) }
+            Second::Missing => return Ok(ResetOutcome::TotpNeeded),
+        };
+        self.start_anew(&mut tx, id, &addr, &r.keys, step).await?;
+        tx.commit().await?;
+        Ok(ResetOutcome::Ok(Box::new(self.user_row(&u)?)))
+    }
+
+    /// New keys for somebody who is signed in, proved with the recovery code or the key file.
+    pub async fn new_identity(&self, who: &User, r: &NewIdentity) -> Result<ResetOutcome> {
+        let addr = &who.info.user;
+        if !matches!(r.kind, CredentialKind::RecoveryCode | CredentialKind::KeyFile) {
+            return Err(StoreError::invalid("this needs the recovery code or the key file"));
         }
+        check_fresh(&r.keys, addr)?;
+        let mut tx = self.pool.begin().await?;
+        let u = sqlx::query("SELECT * FROM users WHERE id = $1 AND NOT deactivated AND NOT erased FOR UPDATE").bind(who.id).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        if u.try_get::<Vec<u8>, _>("identity_key")? == r.keys.identity_key.0 {
+            return Err(StoreError::invalid("these are the old keys"));
+        }
+        if !self.check_secret(who.id, r.kind, &r.auth_key).await? { return Ok(ResetOutcome::Denied) }
+        let step = match self.second_factor(&u, who.id, r.totp.as_deref())? {
+            Second::Fine(s) => s,
+            Second::Wrong => return Ok(ResetOutcome::Denied),
+            Second::Missing => return Ok(ResetOutcome::TotpNeeded),
+        };
+        self.start_anew(&mut tx, who.id, addr, &r.keys, step).await?;
+        tx.commit().await?;
+        Ok(ResetOutcome::Ok(Box::new(self.user_row(&u)?)))
+    }
+
+    /// Checks the code of the authenticator app, if the account has one.
+    fn second_factor(&self, u: &sqlx::postgres::PgRow, id: Uuid, code: Option<&str>) -> Result<Second> {
+        let last: i64 = u.try_get("totp_last_step")?;
+        let Some(sealed) = u.try_get::<Option<Vec<u8>>, _>("totp_secret")? else { return Ok(Second::Fine(last)) };
+        let Some(code) = code else { return Ok(Second::Missing) };
+        Ok(totp::verify(&self.open_totp(id, &sealed)?, code, Utc::now().timestamp() as u64, last as u64).map_or(Second::Wrong, |s| Second::Fine(s as i64)))
+    }
+
+    /// Sets the old keys aside, signs everything out and puts the new keys in their place.
+    async fn start_anew(&self, tx: &mut PgConnection, id: Uuid, addr: &UserAddr, k: &FreshKeys, step: i64) -> Result<()> {
         let old = Uuid::now_v7();
         sqlx::query("INSERT INTO retired_keys (id,user_id,identity_key,sealed_identity) SELECT $1,id,identity_key,sealed_identity FROM users WHERE id = $2").bind(old).bind(id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO retired_credentials (retired,kind,salt,kdf,auth_mac,sealed_key) SELECT $1,kind,salt,kdf,auth_mac,sealed_key FROM credentials WHERE user_id = $2 AND kind <> 'passkey'").bind(old).bind(id).execute(&mut *tx).await?;
@@ -74,21 +120,20 @@ impl Store {
             sqlx::query(q).bind(id).execute(&mut *tx).await?;
         }
         sqlx::query("UPDATE users SET identity_key = $2, sealed_identity = $3, org_recovery = $4, preferences = NULL, preferences_version = 0, totp_last_step = $5 WHERE id = $1")
-            .bind(id).bind(&r.identity_key.0).bind(&r.sealed_identity.0).bind(r.org_recovery.as_ref().map(|b| &b.0)).bind(step).execute(&mut *tx).await?;
-        self.forget_tries(&mut tx, &[addr.name().to_owned()]).await?;
-        for c in &r.credentials {
-            self.insert_credential(&mut tx, id, c).await?;
+            .bind(id).bind(&k.identity_key.0).bind(&k.sealed_identity.0).bind(k.org_recovery.as_ref().map(|b| &b.0)).bind(step).execute(&mut *tx).await?;
+        self.forget_tries(tx, &[addr.name().to_owned()]).await?;
+        for c in &k.credentials {
+            self.insert_credential(tx, id, c).await?;
         }
-        insert_device(&mut tx, id, &r.device).await?;
+        insert_device(tx, id, &k.device).await?;
         // Tell the encrypted conversations. Their members decide whether to let the new keys in.
         let ch: Vec<Uuid> = sqlx::query_scalar("SELECT c.id FROM channels c JOIN channel_members m ON m.channel_id = c.id WHERE m.member = $1 AND c.level <> 'open' AND c.hub = $2 ORDER BY c.id FOR UPDATE OF c").bind(addr.to_string()).bind(&self.server).fetch_all(&mut *tx).await?;
         let a = Actor { addr: addr.clone(), role: ServerRole::Member, device: None };
         for c in ch {
-            self.append(&mut tx, ChannelId(c), &a, EventId::new(), EventKind::Membership, serde_json::to_value(MembershipPayload::NewKeys { user: addr.clone() })?, None).await?;
-            bump(&mut tx, ChannelId(c)).await?;
+            self.append(tx, ChannelId(c), &a, EventId::new(), EventKind::Membership, serde_json::to_value(MembershipPayload::NewKeys { user: addr.clone() })?, None).await?;
+            bump(tx, ChannelId(c)).await?;
         }
-        tx.commit().await?;
-        Ok(ResetOutcome::Ok(Box::new(self.user_row(&u)?)))
+        Ok(())
     }
 
     pub async fn retired(&self, user: Uuid) -> Result<Vec<Retired>> {

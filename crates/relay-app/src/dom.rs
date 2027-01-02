@@ -90,15 +90,54 @@ mod menu {
 #[cfg(target_arch = "wasm32")]
 pub use {js::*, media::*, menu::*, write::*};
 
+/// The text of a call. What comes from people stays JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn call(name: &str, args: &[&str]) -> String {
+    // `<` cannot end a script here, but there is no reason to find out.
+    format!("{name}(...{})", serde_json::Value::from(args).to_string().replace('<', "\\u003c"))
+}
+/// Tells the window to call one of the functions it already has. Not with `document::eval`: that makes
+/// programs out of text inside the page, which its policy forbids (see `page` in main.rs).
+#[cfg(not(target_arch = "wasm32"))]
+fn run(code: &str) {
+    // The part of the screen that wants this may be gone already, the window is not.
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
+    dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || {
+        #[cfg(feature = "desktop")]
+        let window = dioxus::desktop::window();
+        #[cfg(not(feature = "desktop"))]
+        let window = dioxus::mobile::window();
+        let _ = window.webview.evaluate_script(code);
+    });
+    #[cfg(not(any(feature = "desktop", feature = "mobile")))]
+    let _ = code;
+}
+#[cfg(not(target_arch = "wasm32"))]
+static ASKED: std::sync::Mutex<(u64, std::collections::BTreeMap<u64, tokio::sync::oneshot::Sender<String>>)> = std::sync::Mutex::new((0, std::collections::BTreeMap::new()));
+/// Calls a function and waits for what it returns. That comes back through a hidden field.
+#[cfg(not(target_arch = "wasm32"))]
+async fn ask(name: &str, args: &[&str]) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let n = { let mut a = ASKED.lock().unwrap(); a.0 += 1; let n = a.0; a.1.insert(n, tx); n };
+    run(&format!("relay_answer({n}, () => {})", call(name, args)));
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    ASKED.lock().unwrap().1.remove(&n);
+    answer.ok()?.ok()
+}
+/// What `relay_answer` in dom.js sends: the number of the question and the answer.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn answered(s: &str) {
+    let Some((n, answer)) = s.split_once(' ') else { return };
+    let Some(tx) = n.parse().ok().and_then(|n: u64| ASKED.lock().unwrap().1.remove(&n)) else { return };
+    let _ = tx.send(answer.to_owned());
+}
+#[cfg(target_arch = "wasm32")]
+pub fn answered(_: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
 macro_rules! page {
     ($($name:ident($($arg:ident),*);)*) => {$(
         pub fn $name($($arg: &str),*) {
-            let args: Vec<serde_json::Value> = vec![$($arg.into()),*];
-            // `<` cannot end a script here, but there is no reason to find out.
-            let args = serde_json::Value::from(args).to_string().replace('<', "\\u003c");
-            // The part of the screen that wants this may be gone already, the window is not.
-            dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval(&format!("{}(...{args})", stringify!($name))));
+            run(&call(stringify!($name), &[$($arg),*]));
         }
     )*};
 }
@@ -138,14 +177,11 @@ page! {
 /// Whether loading costs nothing, as far as the page knows.
 #[cfg(all(not(target_arch = "wasm32"), not(feature = "desktop")))]
 pub async fn relay_wifi() -> bool {
-    let answer = dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval("return relay_wifi()"));
-    answer.join::<bool>().await.unwrap_or(false)
+    ask("relay_wifi", &[]).await.as_deref() == Some("true")
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn relay_shrink(data: &str, what: &str) -> Option<String> {
-    let code = format!("return await relay_shrink({}, {})", serde_json::Value::from(data), serde_json::Value::from(what));
-    let answer = dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval(&code));
-    answer.join::<String>().await.ok()
+    ask("relay_shrink", &[data, what]).await
 }
 /// The same functions as an ordinary script for the window of the installed apps.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile", test)))]

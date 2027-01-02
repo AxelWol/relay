@@ -102,7 +102,12 @@ function tell(id, value) {
   e.value = value;
   e.dispatchEvent(new Event('input', { bubbles: true }));
 }
-/** Whether somebody looks at this window. */
+/** Only for the installed apps: what a function returns. */
+export async function relay_answer(n, what) {
+  let answer = '';
+  try { answer = await what(); } catch { /* as if there were none */ }
+  tell('window-answer', `${n} ${answer}`);
+}
 /** Tells the app that somebody uses it, at most every five seconds. */
 export function relay_use() {
   let last = 0;

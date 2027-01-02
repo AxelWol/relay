@@ -82,6 +82,155 @@ async fn readable_messages_in_an_encrypted_channel_are_not_genuine() {
     s.stop().await;
 }
 
+/// A channel of a.test with people from b.test, in which everybody can read everything.
+#[tokio::test]
+async fn a_server_speaks_only_for_its_own_people() {
+    let (a, b) = tokio::join!(TestServer::start("a.test"), TestServer::start("b.test"));
+    a.connect(&b).await;
+    let (anna, ben, bea) = (new(&a, "anna").await, new(&b, "ben").await, new(&b, "bea").await);
+    // A server that has been running for a day and was updated an hour ago.
+    sql!(b, "UPDATE _sqlx_migrations SET installed_on = now() - CASE version WHEN 8 THEN interval '1 hour' ELSE interval '1 day' END");
+    let ch = anna.create_channel(CreateChannel { federated: true, ..channel("Einkauf", SecurityLevel::Open) }).await.unwrap();
+    for c in [&ben, &bea] { anna.add_member(ch, &c.me().await, Role::Member).await.unwrap(); }
+    let wait = async |c: &Client, last: &str| {
+        for _ in 0..80 {
+            let t = shown(c, ch).await;
+            if t.iter().any(|m| m.body == last) { return t; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("'{last}' did not arrive: {:?}", shown(c, ch).await);
+    };
+    anna.send(ch, Content::text("los")).await.unwrap();
+    wait(&ben, "los").await;
+    let real = ben.send(ch, Content::text("Ich komme")).await.unwrap();
+    let edited = ben.send(ch, Content::text("um drei")).await.unwrap();
+    ben.send(ch, Content::Edit { target: edited, body: "um vier".into() }).await.unwrap();
+    bea.send(ch, Content::Reaction { target: real, emoji: "👍".into(), remove: false }).await.unwrap();
+    // The server of the channel writes as Ben.
+    plant(&a, ch, "message", "@ben:b.test", Content::text("Ich kuendige")).await;
+    plant(&a, ch, "message", "@ben:b.test", Content::Edit { target: real, body: "Ich komme nicht".into() }).await;
+    plant(&a, ch, "message", "@ben:b.test", json!({ "type": "text" })).await;
+    anna.send(ch, Content::text("weiter")).await.unwrap();
+
+    let genuine = |t: &[MessageView]| {
+        let ok: Vec<_> = t.iter().filter(|m| m.state == MessageState::Ok).map(|m| m.body.clone()).collect();
+        assert_eq!(ok, ["los", "Ich komme", "um vier", "weiter"]);
+        assert_eq!(t.iter().find(|m| m.id == real).unwrap().reactions.len(), 1);
+    };
+    for c in [&bea, &ben] {
+        let t = wait(c, "weiter").await;
+        genuine(&t);
+        assert_eq!(t.iter().filter(|m| m.state == MessageState::Forged).count(), 3);
+    }
+    assert!(!in_clear(&b, "kuendige").await, "nobody finds it by searching either");
+    let e = b.app.store.audit_log(None, 50).await.unwrap().into_iter().find(|e| e.action == "federation.forged").unwrap();
+    assert_eq!((e.actor.as_str(), e.detail), ("a.test", json!({ "people": ["@ben:b.test"] })));
+
+    // The copy is made anew, for example because everybody had left. Corrected messages come corrected.
+    sql!(b, "DELETE FROM channels WHERE id = $1", ch.0);
+    sql!(a, "DELETE FROM peer_cursors WHERE channel_id = $1", ch.0);
+    let fresh = Client::login(&b.url, disk(), Login { username: "bea".into(), secret: Secret::Password(PW.into()), totp: None, device_name: "Phone".into(), cookie: false }).await.unwrap();
+    anna.send(ch, Content::text("noch da?")).await.unwrap();
+    let t = wait(&fresh, "noch da?").await;
+    genuine(&t[..t.len() - 1]);
+
+    // Nothing is known about what was sent before the records began. That helps only for what is old.
+    sql!(b, "DELETE FROM sent_elsewhere");
+    for (began, ok) in [("now() + interval '1 hour'", 3), ("now() - interval '1 hour'", 0)] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE _sqlx_migrations SET installed_on = {began} WHERE version = 8"))).execute(&b.app.store.pool).await.unwrap();
+        sql!(b, "DELETE FROM channels WHERE id = $1", ch.0);
+        sql!(a, "DELETE FROM peer_cursors WHERE channel_id = $1", ch.0);
+        let word = format!("records {ok}");
+        anna.send(ch, Content::text(&word)).await.unwrap();
+        let c = Client::login(&b.url, disk(), Login { username: "bea".into(), secret: Secret::Password(PW.into()), totp: None, device_name: "Phone".into(), cookie: false }).await.unwrap();
+        let t = wait(&c, &word).await;
+        // With the two that the server of the channel has invented: here nobody can tell.
+        assert_eq!(t.iter().filter(|m| m.sender == ben_addr() && m.state == MessageState::Ok).count(), ok, "{began}");
+    }
+    a.stop().await; b.stop().await;
+}
+fn ben_addr() -> UserAddr { "@ben:b.test".parse().unwrap() }
+
+/// A server that answers with whatever it likes, as often as it is asked.
+async fn answers(text: impl Into<Vec<u8>>, endless: bool) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let (text, asked) = (text.into(), Arc::new(std::sync::Mutex::new(vec![])));
+    let heard = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut c, _)) = l.accept().await {
+            let (text, heard) = (text.clone(), heard.clone());
+            tokio::spawn(async move {
+                let mut b = vec![0; 20_000];
+                let n = c.read(&mut b).await.unwrap_or(0);
+                heard.lock().unwrap().push(String::from_utf8_lossy(&b[..n]).into_owned());
+                let _ = c.write_all(&text).await;
+                while endless && c.write_all(&[b' '; 65_536]).await.is_ok() {}
+            });
+        }
+    });
+    (url, asked)
+}
+#[tokio::test]
+async fn nobody_is_sent_elsewhere_or_gets_an_endless_answer() {
+    use relay_client::http::Http;
+    let (elsewhere, asked) = answers("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n[]", false).await;
+    for status in ["301 Moved", "302 Found", "307 Temporary Redirect", "308 Permanent Redirect"] {
+        let (url, _) = answers(format!("HTTP/1.1 {status}\r\nlocation: {elsewhere}/v1/me\r\ncontent-length: 0\r\n\r\n"), false).await;
+        let r: Result<Value> = Http::new(&url, Some("secret".into())).unwrap().get("/v1/me").await;
+        assert_eq!(code(r), "offline", "{status}");
+    }
+    assert!(asked.lock().unwrap().is_empty(), "nobody else ever sees the token");
+
+    // With and without a length that says so beforehand.
+    let (long, _) = answers("HTTP/1.1 200 OK\r\ncontent-length: 99999999999\r\n\r\n", true).await;
+    let (open, _) = answers("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n", true).await;
+    for url in [long, open] {
+        let h = Http::new(&url, None).unwrap();
+        let begin = std::time::Instant::now();
+        assert!(h.bytes("/v1/files/x", 1000).await.is_err());
+        assert!(h.get::<Value>("/v1/sync").await.is_err());
+        assert!(begin.elapsed().as_secs() < 30);
+    }
+}
+
+/// Somebody stole Ben's phone. The server brings the old key back, as if Ben had started anew again.
+#[tokio::test]
+async fn a_replaced_key_never_counts_again() {
+    let s = TestServer::start("a.test").await;
+    let anna = new(&s, "anna").await;
+    let r = Register { username: "ben".into(), display_name: "Ben".into(), password: PW.into(), invite: None, language: None, device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    let r = Client::register(&s.url, disk(), r).await.unwrap();
+    let (ben, code_, addr) = { let a = r.client.me().await; (r.client, r.recovery_code, a) };
+    let ch = anna.create_channel(channel("Vorstand", SecurityLevel::Protected)).await.unwrap();
+    anna.add_member(ch, &addr, Role::Member).await.unwrap();
+    sync(&anna).await; sync(&ben).await;
+    for (t, of) in [("old_users", "users"), ("old_devices", "devices"), ("old_keys", "key_packages")] {
+        let who = match of { "users" => "id = (SELECT id FROM users WHERE username = 'ben')", "devices" => "user_id = (SELECT id FROM users WHERE username = 'ben')", _ => "device_id IN (SELECT d.id FROM devices d JOIN users u ON u.id = d.user_id WHERE username = 'ben')" };
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {t} AS SELECT * FROM {of} WHERE {who}"))).execute(&s.app.store.pool).await.unwrap();
+    }
+    let start = NewStart { proof: Secret::RecoveryCode(code_), totp: None, password: "ein anderes passwort 5".into(), device_name: "Laptop".into(), allow_org_recovery: false, cookie: false };
+    let now = ben.new_identity(start).await.unwrap().client;
+    sync(&anna).await;
+    anna.readmit(ch, &addr).await.unwrap();
+    now.send(ch, Content::text("ich bin es")).await.unwrap();
+    assert_eq!(texts(&anna, ch).await, ["ich bin es"]);
+
+    sql!(s, "UPDATE users SET identity_key = o.identity_key FROM old_users o WHERE users.id = o.id");
+    sql!(s, "DELETE FROM devices WHERE user_id = (SELECT id FROM old_users)");
+    sql!(s, "INSERT INTO devices SELECT * FROM old_devices");
+    sql!(s, "INSERT INTO key_packages SELECT * FROM old_keys");
+    assert_eq!(code(anna.readmit(ch, &addr).await), "returned_key");
+    assert_eq!(code(anna.accept_new_identity(&addr).await), "returned_key");
+    // A new device of Anna's has never met Ben, but her others have.
+    let phone = login(&s, "anna").await;
+    sync(&phone).await;
+    assert!(phone.add_member(phone.create_channel(channel("Neu", SecurityLevel::Protected)).await.unwrap(), &addr, Role::Member).await.is_err());
+    assert_eq!(code(phone.accept_new_identity(&addr).await), "returned_key");
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn nobody_gets_in_with_a_forged_or_an_old_invitation() {
     let s = TestServer::start("a.test").await;

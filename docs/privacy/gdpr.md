@@ -29,6 +29,7 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Messages and files in *Postcard* channels | Communication | **yes** | deletion or storage period |
 | Questions to the welcome bot and its answers, only if you [switch it on](../admin-guide.md#welcome-new-people) | Help | **yes** | deletion by the person, erasure or storage period |
 | Messages and files in *Letter* and *Sealed letter* channels | Communication | no; sender, time and size: yes | deletion or storage period |
+| Keyed checksums of what somebody wrote in *Postcard* channels of other servers | Recognising messages that another server has invented | no | deletion of the message, or erasure |
 | Reports: reason, person, the messages that were chosen for it | Moderation | **yes**, also those from encrypted channels | until you close them |
 | Audit log | Proof | yes | 365 days, `RELAY_AUDIT_DAYS` |
 | Network addresses | Limits against attacks | in memory only | minutes |

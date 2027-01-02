@@ -340,6 +340,18 @@ Some requests need the person's secret again. `confirm` always looks like this, 
 | `POST /v1/me/erase` | `{"confirm": …, "keep_messages": false}` | Deletes the account for good |
 | `PUT /v1/me/org-recovery` | `{"sealed": bytes or null}` | Agrees to [recovery by the organisation](#recovery-by-the-organisation), or ends it |
 
+#### New keys after a theft
+
+Whoever has a device of somebody has the account key, and that cannot be taken back. `POST /v1/me/new-identity` gives a signed-in person **new** keys without the detour by e-mail:
+
+```json
+{ "kind": "recovery_code", "auth_key": "…", "totp": "123456", "credentials": [], "identity_key": "…", "sealed_identity": "…", "device": {}, "cookie": false }
+```
+
+`kind` is `recovery_code` or `key_file`; a password is not enough here, because the thief may have it. `totp` only if there is a second factor. The rest are the same fields as for a [new password by e-mail](#a-new-password-without-the-old-one), with a new password and a new recovery code, and all under new keys. All devices, old ways to sign in and old sessions end, and the answer is a new session. A wrong proof gives `wrong_code`.
+
+Before that, load the whole [vault](#the-vault), and afterwards store it again, sealed with the new account key. If that worked completely, delete the [earlier keys](#a-new-password-without-the-old-one). Write the settings again as well. In encrypted channels a member has to let the person in, as after a new start by e-mail.
+
 #### Proving it again
 
 Whoever finds a computer that is still signed in must not be able to take over the account. Some requests therefore answer `confirm_needed` unless somebody signed in or confirmed on this device within the last five minutes:
@@ -440,7 +452,7 @@ The server enforces these choices. `GET /v1/me/privacy` gives what applies, and 
 
 `GET /v1/me/preferences` → `{"version": 7, "sealed": bytes or null}`
 
-`PUT /v1/me/preferences` with `{"version": 8, "sealed": bytes}`. The version must be exactly one more than the stored one. If the answer is `conflict`, load again, repeat the change and store again. At most 512 KiB.
+`PUT /v1/me/preferences` with `{"version": 8, "sealed": bytes}`. The version must be exactly one more than the stored one. If the answer is `conflict`, load again, repeat the change and store again. At most 700 KiB.
 
 The server cannot read them. They are sealed with the account key and this context: `"preferences"`, address, version as 8 bytes (see [Notation](#notation)). Inside is JSON:
 
@@ -458,13 +470,14 @@ The server cannot read them. They are sealed with the account key and this conte
   "contacts": ["@ben:chat.example.org"],
   "folded": ["…"],
   "verified": { "@ben:chat.example.org": "identity key, base64" },
-  "channels": { "channel id": { "level": "protected", "hub": "chat.example.org", "direct": false, "keys_stay": false } }
+  "channels": { "channel id": { "level": "protected", "hub": "chat.example.org", "direct": false, "keys_stay": false } },
+  "met": { "@ben:chat.example.org": { "key": "fingerprint", "old": ["fingerprint"], "since": "2027-01-02T10:00:00Z" } }
 }
 ```
 
 `strip`: remove place, time and device from files. `media`: when pictures load on their own: `always`, `wifi`, `contacts` or `tap`. `server_search`: send search words for open channels to the server. `contacts`: people whose request was accepted, or to whom the person wrote first. All four can be missing; the values here are the usual ones.
 
-`verified` holds the people whose [safety number](#safety-number) was compared. `channels` holds what never changes about each encrypted channel, so that a server cannot tell something else to the next device of the same person: [compare it](#who-belongs-in-a-group), and add channels that are missing. Of two different entries, the higher `level` and `"keys_stay": true` count. **Keep every field that you do not know**, or you delete settings of other clients. At most 50 categories with names of up to 60 characters.
+`verified` holds the people whose [safety number](#safety-number) was compared. `met` holds which identity key belongs to whom (`key`), which ones were replaced (`old`) and since when (`since`), as the first 16 bytes of `SHA-384(encode("relay known key v1", identity key))`. **A key in `old` never counts again**, whoever presents it: it may be in the hands of a thief. So do not offer to confirm it. At most 2000 people. `channels` holds what never changes about each encrypted channel, so that a server cannot tell something else to the next device of the same person: [compare it](#who-belongs-in-a-group), and add channels that are missing. Of two different entries, the higher `level` and `"keys_stay": true` count. **Keep every field that you do not know**, or you delete settings of other clients. At most 50 categories with names of up to 60 characters.
 
 ## Following the news
 
@@ -695,7 +708,7 @@ Use these rules to hide what will not work, but expect refusals: the server deci
 
 | `kind` | `payload` |
 |---|---|
-| `message` | [Content](#content), only in open channels. `via` names the web service or plugin that wrote it, so show that instead of the sender |
+| `message` | [Content](#content), only in open channels. `via` names the web service or plugin that wrote it, so show that instead of the sender. `{"type": "forged"}`: another server claimed that somebody from your server wrote this, and your server knows better. Say so in its place |
 | `encrypted` | `{"epoch", "ciphertext"}`, see [Messages](#messages) |
 | `commit` | `{"epoch", "commit", "welcome", "welcome_for"}`, see [Groups](#groups-with-mls). Not shown to people |
 | `epoch_link` | `{"epoch", "sealed"}`, see [The past](#the-past). Not shown to people |
@@ -1225,7 +1238,8 @@ context   = ["message", channel_id, u64(epoch), event_id]
 content   = the content as JSON text, with the field "log"
 signature = sign(device_private, "message", "message", channel_id, u64(epoch), event_id, content)
 envelope  = {"content": content, "certificate": certificate, "signature": signature}
-            as JSON, then spaces until the length is a multiple of 256
+            as JSON, then spaces until the length is a multiple of 1024. Above 16 KiB
+            in steps of a sixteenth of the next power of two. Readers accept any length
 ciphertext = seal(epoch_key, context, envelope)
 ```
 
@@ -1548,6 +1562,7 @@ Everything except the lines marked with ○ needs a session.
 | `GET` | `/v1/me/preferences` |  | [Settings that follow the person](#settings-that-follow-the-person) |
 | `PUT` | `/v1/me/preferences` |  | Store them |
 | `POST` | `/v1/me/password-code` |  | A code for a new password to the own address |
+| `POST` | `/v1/me/new-identity` |  | [New keys after a theft](#new-keys-after-a-theft) |
 | `GET` | `/v1/me/retired` |  | Keys from before a new start |
 | `POST` | `/v1/me/retired/{id}` |  | Open them |
 | `DELETE` | `/v1/me/retired/{id}` |  | Forget them |

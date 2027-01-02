@@ -288,12 +288,57 @@ async fn audit_log_shows_tampering() {
     for i in 0..5 {
         s.audit("cli", "user.block", &format!("u{i}"), json!({"b": 1, "a": [i]})).await.unwrap();
     }
-    assert_eq!(s.verify_audit().await.unwrap(), Ok(5));
+    assert_eq!(s.verify_audit(None).await.unwrap(), Ok(5));
+    let head = s.audit_head().await.unwrap().unwrap();
+    assert_eq!((head.id, &head.to_string().parse::<AuditHead>().unwrap()), (5, &head));
     assert!(sqlx::query("DELETE FROM audit").execute(&s.pool).await.is_err());
     assert!(sqlx::query("UPDATE audit SET actor = 'x'").execute(&s.pool).await.is_err());
     // Even somebody who switches the protection off leaves a trace.
-    sqlx::raw_sql("ALTER TABLE audit DISABLE TRIGGER ALL; UPDATE audit SET target = 'nobody' WHERE id = 3").execute(&s.pool).await.unwrap();
-    assert_eq!(s.verify_audit().await.unwrap(), Err(3));
+    sqlx::raw_sql("ALTER TABLE audit DISABLE TRIGGER ALL; CREATE TABLE kept AS SELECT * FROM audit; UPDATE audit SET target = 'nobody' WHERE id = 3").execute(&s.pool).await.unwrap();
+    assert_eq!(s.verify_audit(None).await.unwrap(), Err(3));
+    let again = "DELETE FROM audit; INSERT INTO audit SELECT * FROM kept; ";
+    let after = async |sql: &str| {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{again}{sql}"))).execute(&s.pool).await.unwrap();
+        (s.verify_audit(None).await.unwrap(), s.verify_audit(Some(&head)).await.unwrap(), s.audit_has(&head).await.unwrap())
+    };
+    assert_eq!(after("SELECT 1").await, (Ok(5), Ok(5), true));
+    // The links alone do not show that the end is missing. What was written down elsewhere does.
+    assert_eq!(after("DELETE FROM audit WHERE id > 3").await, (Ok(3), Err(5), false));
+    assert_eq!(after("DELETE FROM audit").await, (Ok(0), Err(5), false));
+    assert_eq!(after("DELETE FROM audit WHERE id < 3").await.0, Err(3), "only the server removes old ones");
+    // Without the key of the server, nobody can write entries, and there is no way back to those without a key.
+    let hash = "sha256(hash || convert_to('[6,0,\"x\",\"y\",\"z\",{}]', 'UTF8'))";
+    let add = format!("INSERT INTO audit SELECT 6, 'epoch', 'x', 'y', 'z', '{{}}', {hash}, K FROM audit WHERE id = 5");
+    for k in ["true", "false"] { assert_eq!(after(&add.replace('K', k)).await.0, Err(6)); }
+
+    // Entries from before the key count as they are, until the first one with a key vouches for them.
+    sqlx::raw_sql("DELETE FROM audit; DELETE FROM kept").execute(&s.pool).await.unwrap();
+    sqlx::raw_sql("INSERT INTO audit VALUES (1, 'epoch', 'x', 'y', 'z', '{}', sha256(convert_to('[1,0,\"x\",\"y\",\"z\",{}]', 'UTF8')), false)").execute(&s.pool).await.unwrap();
+    assert_eq!(s.verify_audit(None).await.unwrap(), Ok(1));
+    s.audit("cli", "a", "", json!({})).await.unwrap();
+    assert_eq!(s.verify_audit(None).await.unwrap(), Ok(2));
+    sqlx::raw_sql("INSERT INTO kept SELECT * FROM audit; UPDATE audit SET actor = 'q' WHERE id = 1").execute(&s.pool).await.unwrap();
+    assert_eq!(s.verify_audit(None).await.unwrap(), Err(1));
+    // What is too old goes away, and numbers go on.
+    sqlx::raw_sql("DELETE FROM audit; INSERT INTO audit SELECT * FROM kept").execute(&s.pool).await.unwrap();
+    assert_eq!(s.cleanup(365).await.unwrap().audit_entries, 1);
+    assert_eq!(s.cleanup(0).await.unwrap().audit_entries, 0, "the last one stays");
+    s.audit("cli", "b", "", json!({})).await.unwrap();
+    assert_eq!(s.verify_audit(s.audit_head().await.unwrap().as_ref()).await.unwrap(), Ok(2));
+    db.close().await;
+}
+
+/// Requests of other servers count once, also after a restart.
+#[tokio::test]
+async fn nobody_can_repeat_a_request_of_another_server() {
+    let db = TestDb::new("a.test").await;
+    assert!(db.store.first_time("b.test", "x").await.unwrap());
+    let other = Store::connect(&db.url, &relay_crypto::Key::from_slice(&TEST_KEY).unwrap(), "a.test").await.unwrap();
+    assert!(!other.first_time("b.test", "x").await.unwrap() && other.first_time("c.test", "x").await.unwrap());
+    sqlx::query("UPDATE peer_requests SET at = now() - interval '1 hour'").execute(&other.pool).await.unwrap();
+    other.cleanup(365).await.unwrap();
+    assert!(other.first_time("b.test", "x").await.unwrap(), "only the time protects against very old ones");
+    drop(other);
     db.close().await;
 }
 
@@ -348,7 +393,7 @@ async fn mirrored_channels() {
 
     let sync = async || {
         for p in a.store.pushes("b.test").await.unwrap() {
-            let r = b.store.mirror("a.test", &p).await.unwrap();
+            let r = b.store.mirror("a.test", &p).await.unwrap().0;
             a.store.pushed("b.test", &p, r.have_seq).await.unwrap();
         }
     };

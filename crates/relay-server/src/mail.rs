@@ -76,7 +76,7 @@ impl Mailer {
         if !hidden.is_empty() {
             lines.push(text(l, "mail.news_encrypted", &[("chats", &hidden.len().to_string()), ("count", &hidden.iter().sum::<i64>().to_string())]));
         }
-        let body = text(l, "mail.news", &[("server", &self.server), ("list", &lines.join("\n"))]);
+        let body = if d.brief { text(l, "mail.news_brief", &[("server", &self.server)]) } else { text(l, "mail.news", &[("server", &self.server), ("list", &lines.join("\n"))]) };
         self.send(name, &d.to, text(l, "mail.news_subject", &[("server", &self.server)]), body).await
     }
 }

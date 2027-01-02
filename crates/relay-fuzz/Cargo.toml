@@ -1,0 +1,27 @@
+[package]
+name = "relay-fuzz"
+description = "Gives damaged and made-up data to everything in Relay that reads data from others"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+relay-proto.workspace = true
+relay-crypto.workspace = true
+relay-client.workspace = true
+relay-federation.workspace = true
+relay-pdf.workspace = true
+relay-store.workspace = true
+relay-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+miniz_oxide = "0.9"
+
+[lints]
+workspace = true

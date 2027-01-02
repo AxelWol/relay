@@ -173,6 +173,8 @@ La recherche parcourt toutes vos conversations. Les messages chiffrés sont cher
 
 Utilisez Relay sur autant d'appareils que vous voulez, en même temps : ordinateurs avec Windows, macOS et Linux, téléphones, tablettes et navigateurs. Ouvrez-le là et connectez-vous. Vos conversations et leur historique apparaissent d'eux-mêmes, et vos appareils se tiennent à jour entre eux : ce que vous avez lu, les favoris, les catégories, les archives, l'image, les couleurs, la langue et les numéros de sécurité que vous avez comparés. Sous *Paramètres → Vos appareils*, vous pouvez déconnecter un appareil perdu.
 
+**S'il a été volé**, le déconnecter ne suffit pas, car le voleur a peut-être vos clés. Choisissez *Un appareil a été volé* au même endroit. Il vous faut votre code de récupération ou un fichier de clé, et vous choisissez un nouveau mot de passe. Votre compte repart alors avec de nouvelles clés : l'ancien mot de passe, l'ancien code et l'ancien fichier de clé ne valent plus rien. Vos messages restent sur cet appareil. Vos contacts doivent confirmer une fois que c'est bien vous : appelez-les.
+
 ## Ne jamais perdre l'accès
 
 Vos messages sont verrouillés par votre mot de passe. Nous ne pouvons pas les ouvrir pour vous. Gardez donc **au moins deux** de ces clés :

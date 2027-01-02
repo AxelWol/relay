@@ -2,8 +2,11 @@
 # Two images from one file:
 #   docker build -f deploy/Dockerfile --target server -t relay-server .
 #   docker build -f deploy/Dockerfile --target web    -t relay-web .
+# Everything it starts from is named by its checksum, so that everybody builds from the same.
 
-FROM rust:1.101.0-trixie AS rust
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
+
+FROM rust:1.101.0-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be AS rust
 WORKDIR /src
 ENV CARGO_TARGET_DIR=/target
 RUN rustup target add wasm32-unknown-unknown
@@ -18,7 +21,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=re
  && cp /target/wasm32-unknown-unknown/release/relay_plugin_poll.wasm /out/plugins/poll.wasm
 
 # No shell, no package manager, and not root.
-FROM gcr.io/distroless/cc-debian13:nonroot AS server
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS server
 COPY --from=server-build /out/bin/ /usr/local/bin/
 COPY --from=server-build /out/plugins/ /plugins/
 COPY --from=server-build --chown=nonroot:nonroot /out/data /data
@@ -34,13 +37,13 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=relay-load,target=/target \
     cargo build --locked --release -p relay-client --example load && cp /target/release/examples/load /load
 
-FROM gcr.io/distroless/cc-debian13:nonroot AS load
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS load
 COPY --from=load-build /load /usr/local/bin/load
 ENTRYPOINT ["/usr/local/bin/load"]
 
 FROM rust AS web-build
-COPY --from=node:26-trixie-slim /usr/local/bin/node /usr/local/bin/
-COPY --from=node:26-trixie-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN <<'S'
 set -eu
 ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
@@ -59,7 +62,11 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=relay-web,target=/target \
     cd clients/web && npm run wasm && npm run build && npm run rust-app
 
-FROM caddy:2.11.9-alpine AS web
+# Only the files that browsers load, see web-package.sh.
+FROM scratch AS web-files
+COPY --from=web-build /src/clients/web/dist /
+
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS web
 # Copied without its special right to open low ports: the container listens on high ones instead.
 RUN cp /usr/bin/caddy /tmp/caddy && mv /tmp/caddy /usr/bin/caddy && chown -R 1000:1000 /data /config
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

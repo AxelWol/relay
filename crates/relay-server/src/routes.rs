@@ -46,6 +46,7 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/me/retired/{id}", post(open_retired).delete(forget_retired))
         .route("/v1/password-code", post(password_code))
         .route("/v1/reset", post(reset))
+        .route("/v1/me/new-identity", post(new_identity))
         .route("/v1/groups", get(groups))
         .route("/v1/me/org-recovery", put(org_recovery))
         .route("/v1/me/export", get(export))
@@ -454,8 +455,27 @@ async fn reset(State(app): S, from: From_, Input(r): Input<ResetRequest>) -> Ans
     match app.store.reset_account(&r).await? {
         ResetOutcome::Ok(u) => {
             app.store.audit(&u.info.user.to_string(), "account.new_keys", &u.id.to_string(), json!({})).await?;
-            let token = app.store.create_session(u.id, Some(r.device.id), &r.device.name).await?;
-            Ok(with_cookie(token, r.cookie, SessionResponse { user: u.info, token: None, sealed_account_key: r.credentials[0].sealed_account_key.clone(), sealed_identity: r.sealed_identity, identity_key: r.identity_key }))
+            new_session(&app, *u, r.keys, r.cookie).await
+        }
+        ResetOutcome::Denied => Err(StoreError::WrongCode.into()),
+        ResetOutcome::TotpNeeded => Err(fail(ErrorCode::TotpRequired, "please enter the code from your authenticator app")),
+    }
+}
+/// Signs the new device of somebody in who starts with new keys.
+async fn new_session(app: &Shared, u: User, k: FreshKeys, cookie: bool) -> Answer<Response> {
+    let token = app.store.create_session(u.id, Some(k.device.id), &k.device.name).await?;
+    Ok(with_cookie(token, cookie, SessionResponse { user: u.info, token: None, sealed_account_key: k.credentials[0].sealed_account_key.clone(), sealed_identity: k.sealed_identity, identity_key: k.identity_key }))
+}
+/// After a theft: all keys are replaced, and every device is signed out.
+async fn new_identity(State(app): S, Auth(s): Auth, Input(r): Input<NewIdentity>) -> Answer<Response> {
+    if !app.limits.allow(format!("confirm {}", s.user.id), 0.5, 10.0) {
+        return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
+    }
+    match app.store.new_identity(&s.user, &r).await? {
+        ResetOutcome::Ok(u) => {
+            app.store.audit(&u.info.user.to_string(), "account.new_identity", &u.id.to_string(), json!({})).await?;
+            for kind in [NoteKind::Password, NoteKind::RecoveryCode] { tell_owner(&app, u.id, kind, "", Some(r.keys.device.id), None).await; }
+            new_session(&app, *u, r.keys, r.cookie).await
         }
         ResetOutcome::Denied => Err(StoreError::WrongCode.into()),
         ResetOutcome::TotpNeeded => Err(fail(ErrorCode::TotpRequired, "please enter the code from your authenticator app")),

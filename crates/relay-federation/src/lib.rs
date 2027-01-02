@@ -11,7 +11,7 @@ use relay_proto::*;
 use relay_store::{Ask, Peer, Push, PushAnswer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha384};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::time::Duration;
 
 pub const HEADER_ORIGIN: &str = "x-relay-origin";
 pub const HEADER_TIME: &str = "x-relay-time";
@@ -137,28 +137,16 @@ pub fn sign(key: &ServerKey, from: &str, to: &str, path: &str, body: &[u8]) -> S
     Signed { origin: from.into(), time, nonce, signature: BASE64.encode(s.to_bytes()) }
 }
 
-/// Checks incoming requests and remembers them for as long as they could be repeated.
-#[derive(Default)]
-pub struct Guard {
-    seen: Mutex<HashMap<String, i64>>,
-}
-impl Guard {
-    pub fn check(&self, s: &Signed, public: &[u8], me: &str, path: &str, body: &[u8]) -> Result<(), FedError> {
-        let now = chrono::Utc::now().timestamp();
-        if s.time.abs_diff(now) > MAX_SKEW as u64 {
-            return Err(FedError::Replay);
-        }
-        let key = VerifyingKey::from_sec1_bytes(public).map_err(|_| FedError::Signature)?;
-        let sig = BASE64.decode(&s.signature).ok().and_then(|b| Signature::from_slice(&b).ok()).ok_or(FedError::Signature)?;
-        key.verify(&to_sign(&s.origin, me, path, s.time, &s.nonce, body), &sig).map_err(|_| FedError::Signature)?;
-        // Only correctly signed requests take up memory.
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        seen.retain(|_, t| *t > now - 2 * MAX_SKEW);
-        if seen.insert(format!("{} {}", s.origin, s.nonce), s.time).is_some() {
-            return Err(FedError::Replay);
-        }
-        Ok(())
+/// Checks who sent a request, and when. Whether it was seen before is for the caller to find out, with
+/// the nonce.
+pub fn check(s: &Signed, public: &[u8], me: &str, path: &str, body: &[u8]) -> Result<(), FedError> {
+    if s.time.abs_diff(chrono::Utc::now().timestamp()) > MAX_SKEW as u64 {
+        return Err(FedError::Replay);
     }
+    let key = VerifyingKey::from_sec1_bytes(public).map_err(|_| FedError::Signature)?;
+    let sig = BASE64.decode(&s.signature).ok().and_then(|b| Signature::from_slice(&b).ok()).ok_or(FedError::Signature)?;
+    if !(1..=64).contains(&s.nonce.len()) { return Err(FedError::Signature); }
+    key.verify(&to_sign(&s.origin, me, path, s.time, &s.nonce, body), &sig).map_err(|_| FedError::Signature)
 }
 
 /// Makes requests to other servers.
@@ -270,18 +258,16 @@ mod tests {
     #[test]
     fn requests_cannot_be_altered_replayed_or_redirected() {
         let (key, other) = (ServerKey::derive(&Key::generate()), ServerKey::derive(&Key::generate()));
-        let g = Guard::default();
         let s = sign(&key, "a.test", "b.test", "/fed/v1/push", b"body");
         let p = key.public();
         assert_eq!(p.len(), 49);
-        assert!(g.check(&s, &p, "b.test", "/fed/v1/push", b"changed").is_err());
-        assert!(g.check(&s, &p, "c.test", "/fed/v1/push", b"body").is_err(), "meant for somebody else");
-        assert!(g.check(&s, &p, "b.test", "/fed/v1/act", b"body").is_err());
-        assert!(g.check(&s, &other.public(), "b.test", "/fed/v1/push", b"body").is_err());
-        assert!(g.check(&Signed { origin: "x.test".into(), ..s.clone() }, &p, "b.test", "/fed/v1/push", b"body").is_err());
-        assert!(g.check(&Signed { time: s.time - 500, ..s.clone() }, &p, "b.test", "/fed/v1/push", b"body").is_err());
-        g.check(&s, &p, "b.test", "/fed/v1/push", b"body").unwrap();
-        assert!(matches!(g.check(&s, &p, "b.test", "/fed/v1/push", b"body"), Err(FedError::Replay)));
+        assert!(check(&s, &p, "b.test", "/fed/v1/push", b"changed").is_err());
+        assert!(check(&s, &p, "c.test", "/fed/v1/push", b"body").is_err(), "meant for somebody else");
+        assert!(check(&s, &p, "b.test", "/fed/v1/act", b"body").is_err());
+        assert!(check(&s, &other.public(), "b.test", "/fed/v1/push", b"body").is_err());
+        assert!(check(&Signed { origin: "x.test".into(), ..s.clone() }, &p, "b.test", "/fed/v1/push", b"body").is_err());
+        assert!(check(&Signed { time: s.time - 500, ..s.clone() }, &p, "b.test", "/fed/v1/push", b"body").is_err());
+        check(&s, &p, "b.test", "/fed/v1/push", b"body").unwrap();
     }
     #[test]
     fn the_key_is_stable() {

@@ -26,7 +26,7 @@ mod zip;
 pub mod web;
 
 pub use relay_crypto::Key;
-pub use client::{Client, EarlierKeys, Login, Register, Registered, Reset, Secret};
+pub use client::{Client, EarlierKeys, Login, NewStart, Register, Registered, Reset, Secret};
 pub use storage::{MemoryStorage, Storage};
 
 use relay_crypto::CryptoError;

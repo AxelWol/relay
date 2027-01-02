@@ -189,16 +189,27 @@ fn blank(d: &mut [u8], p: &Part) {
     d[p.start + 4..p.start + 8].copy_from_slice(b"free");
     d[p.body.clone()].fill(0);
 }
+/// Every byte at most once, also if thousands of entries name the same place.
+fn empty(d: &mut [u8], mut all: Vec<Range<usize>>) -> Option<()> {
+    all.sort_by_key(|r| r.start);
+    let mut done = 0;
+    for r in all {
+        if r.end > d.len() { return None }
+        if r.end > done { d[r.start.max(done)..r.end].fill(0); done = r.end; }
+    }
+    Some(())
+}
 fn film(d: &mut [u8]) -> Option<()> {
+    let mut private = vec![];
     for p in parts(d, 0..d.len())? {
         match &p.kind {
-            b"moov" => movie(d, p.body)?,
-            b"meta" => if !photo(d, p.body.clone())? { blank(d, &p) },
+            b"moov" => movie(d, p.body, &mut private)?,
+            b"meta" => if !photo(d, p.body.clone(), &mut private)? { blank(d, &p) },
             b"udta" | b"uuid" | b"free" | b"skip" => blank(d, &p),
             _ => {}
         }
     }
-    Some(())
+    empty(d, private)
 }
 /// When something was made and changed: the eight or sixteen bytes after version and flags.
 fn no_times(d: &mut [u8], b: &Range<usize>) -> Option<()> {
@@ -206,11 +217,11 @@ fn no_times(d: &mut [u8], b: &Range<usize>) -> Option<()> {
     d.get_mut(b.start + 4..b.start + 4 + n)?.fill(0);
     Some(())
 }
-fn movie(d: &mut [u8], within: Range<usize>) -> Option<()> {
+fn movie(d: &mut [u8], within: Range<usize>, private: &mut Vec<Range<usize>>) -> Option<()> {
     for p in parts(d, within)? {
         match &p.kind {
             b"mvhd" => no_times(d, &p.body)?,
-            b"trak" => track(d, &p)?,
+            b"trak" => track(d, &p, private)?,
             b"udta" | b"meta" | b"uuid" | b"free" | b"skip" => blank(d, &p),
             // A compressed index.
             b"cmov" => return None,
@@ -220,7 +231,7 @@ fn movie(d: &mut [u8], within: Range<usize>) -> Option<()> {
     Some(())
 }
 pub(crate) fn find<'a>(all: &'a [Part], kind: &[u8; 4]) -> Option<&'a Part> { all.iter().find(|p| p.kind == *kind) }
-fn track(d: &mut [u8], t: &Part) -> Option<()> {
+fn track(d: &mut [u8], t: &Part, private: &mut Vec<Range<usize>>) -> Option<()> {
     for p in parts(d, t.body.clone())? {
         match &p.kind {
             b"tkhd" => no_times(d, &p.body)?,
@@ -238,7 +249,7 @@ fn track(d: &mut [u8], t: &Part) -> Option<()> {
                 if kind == b"vide" && let Some(s) = find(&table, b"stsd") && let Some(name) = d.get_mut(s.body.start + 58..(s.body.start + 90).min(s.body.end)) { name.fill(0); }
                 // Some cameras write down where they are ten times a second.
                 if kind == b"meta" {
-                    for r in samples(d, &table)? { d.get_mut(r)?.fill(0); }
+                    private.extend(samples(d, &table)?);
                     blank(d, t);
                     return Some(());
                 }
@@ -260,12 +271,15 @@ fn samples(d: &[u8], table: &[Part]) -> Option<Vec<Range<usize>>> {
         let many = if runs == 0 { 0 } else { be32(d, chunks.body.start + 12 + run * 12)? };
         let at = places.body.start + 8;
         let start = if wide { be64(d, at + c * 8)? } else { be32(d, at + c * 4)? };
+        let many = many.min(count - sample);
         let mut end = start;
-        for _ in 0..many {
-            if sample == count { break }
-            end = end.checked_add(if all > 0 { all } else { be32(d, sizes.body.start + 12 + sample * 4)? })?;
-            sample += 1;
+        if all > 0 {
+            // Not one by one: a damaged file can claim billions of them.
+            end = end.checked_add(many.checked_mul(all)?)?;
+        } else {
+            for i in sample..sample + many { end = end.checked_add(be32(d, sizes.body.start + 12 + i * 4)?)?; }
         }
+        sample += many;
         if end > d.len() { return None }
         out.push(start..end);
     }
@@ -278,7 +292,7 @@ fn number(d: &[u8], at: &mut usize, size: usize) -> Option<usize> {
     Some(n)
 }
 /// Empties what a photo says about itself. `false` if this is not the description of a photo.
-fn photo(d: &mut [u8], body: Range<usize>) -> Option<bool> {
+fn photo(d: &mut [u8], body: Range<usize>, empty: &mut Vec<Range<usize>>) -> Option<bool> {
     // In files for QuickTime, version and flags are missing here.
     let all = match parts(d, body.start + 4..body.end) { Some(a) if find(&a, b"hdlr").is_some() => a, _ => return Some(false) };
     let (Some(list), Some(places)) = (find(&all, b"iinf"), find(&all, b"iloc")) else { return Some(false) };
@@ -296,13 +310,15 @@ fn photo(d: &mut [u8], body: Range<usize>) -> Option<bool> {
     let (offset, length, base, index) = (s >> 12, s >> 8 & 15, s >> 4 & 15, if version == 0 { 0 } else { s & 15 });
     at += 2;
     let count = number(d, &mut at, if version < 2 { 2 } else { 4 })?;
-    let mut empty = vec![];
     for _ in 0..count {
         let id = number(d, &mut at, if version < 2 { 2 } else { 4 })?;
         let how = if version == 0 { 0 } else { number(d, &mut at, 2)? & 15 };
         at += 2;
         let from = number(d, &mut at, base)?;
-        for _ in 0..number(d, &mut at, 2)? {
+        let pieces = number(d, &mut at, 2)?;
+        // Entries without any content would cost time for nothing.
+        if index + offset + length == 0 && !private.contains(&id) { continue }
+        for _ in 0..pieces {
             number(d, &mut at, index)?;
             let (o, n) = (number(d, &mut at, offset)?, number(d, &mut at, length)?);
             if !private.contains(&id) { continue }
@@ -312,7 +328,6 @@ fn photo(d: &mut [u8], body: Range<usize>) -> Option<bool> {
             empty.push(start..start.checked_add(n)?);
         }
     }
-    for r in empty { d.get_mut(r)?.fill(0); }
     for p in all.iter().filter(|p| matches!(&p.kind, b"udta" | b"uuid" | b"free" | b"skip")) { blank(d, p); }
     Some(true)
 }
@@ -658,5 +673,27 @@ mod tests {
                 clean(&mut v);
             }
         }
+    }
+    #[test]
+    fn damaged_lists_take_no_time() {
+        let b = |k: &[u8; 4], v: &[u8]| [&(v.len() as u32 + 8).to_be_bytes(), &k[..], v].concat();
+        let n = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<_>>();
+        let film = |size: u32, count: u32, many: u32, places: &[u32]| {
+            let table = [b(b"stsz", &n(&[0, size, count])), b(b"stsc", &n(&[0, 1, 1, many, 1])), b(b"stco", &[n(&[0, places.len() as u32]), n(places)].concat())].concat();
+            let mdia = [b(b"hdlr", b"\0\0\0\0\0\0\0\0meta\0\0\0\0\0\0\0\0\0\0\0\0"), b(b"minf", &b(b"stbl", &table))].concat();
+            [b(b"ftyp", b"qt  \0\0\0\0"), b(b"mdat", &[7; 4000]), b(b"moov", &b(b"trak", &b(b"mdia", &mdia)))].concat()
+        };
+        let start = std::time::Instant::now();
+        // Billions of pieces, as the list says.
+        for (size, count) in [(0x7fff_ffff, 0xffff_ff00), (1, u32::MAX), (0, u32::MAX)] { assert_eq!(clean(&mut film(size, count, u32::MAX, &[24])), Done::Kept); }
+        // A hundred thousand entries for the same place.
+        let mut v = film(4000, 100_000, 1, &[24; 100_000]);
+        assert_eq!(clean(&mut v), Done::Clean);
+        assert!(v[24..4024].iter().all(|x| *x == 0));
+        // A photo with many entries that contain nothing.
+        let iloc = [&[0, 0, 0, 0, 0, 0, 0xff, 0xff][..], &[0, 9, 0, 0, 0xff, 0xff].repeat(65_535)].concat();
+        let mut v = [b(b"ftyp", b"heic\0\0\0\0"), b(b"meta", &[vec![0; 4], b(b"hdlr", &[0; 24]), b(b"iinf", &[0; 6]), b(b"iloc", &iloc)].concat())].concat();
+        assert_eq!(clean(&mut v), Done::Clean);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 }

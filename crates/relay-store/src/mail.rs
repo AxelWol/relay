@@ -33,6 +33,8 @@ pub struct DueNotice {
     pub to: Letter,
     /// Name of the channel, or nothing for encrypted ones and direct conversations.
     pub items: Vec<(Option<String>, i64)>,
+    /// The person wants e-mails to say only that there is something new.
+    pub brief: bool,
     member: String,
     before: Vec<(Uuid, i64, Option<DateTime<Utc>>)>,
 }
@@ -188,7 +190,7 @@ impl Store {
             let (user, member): (Uuid, String) = (r.try_get("user_id")?, r.try_get("member")?);
             let channel: Uuid = r.try_get("channel_id")?;
             if out.last().is_none_or(|d| d.member != member) {
-                out.push(DueNotice { to: Letter { address: self.open_address(user, r.try_get("email")?)?, language: r.try_get("language")?, name: r.try_get("display_name")? }, items: vec![], member: member.clone(), before: vec![] });
+                out.push(DueNotice { to: Letter { address: self.open_address(user, r.try_get("email")?)?, language: r.try_get("language")?, name: r.try_get("display_name")? }, items: vec![], brief: !r.try_get::<bool, _>("names")?, member: member.clone(), before: vec![] });
             }
             let d = out.last_mut().expect("added above");
             let open = r.try_get("names")? && r.try_get::<&str, _>("level")? == "open" && r.try_get::<&str, _>("kind")? == "channel";

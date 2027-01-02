@@ -1,0 +1,6 @@
+target
+corpus
+artifacts
+coverage
+# Made from the one of the project, see .github/workflows/deep.yml.
+Cargo.lock

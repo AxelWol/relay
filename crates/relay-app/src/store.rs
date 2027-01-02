@@ -176,7 +176,7 @@ async fn follow(c: Arc<Client>) {
                 // Also without news: what waits for its hour or day may be due.
                 notices().await;
             }
-            Err(_) if !same(&c) => return,
+            Err(e) if !same(&c) || e.code() == "moved" => return,
             Err(e) if e.code() == "unauthorized" => {
                 sign_out(c).await;
                 return;

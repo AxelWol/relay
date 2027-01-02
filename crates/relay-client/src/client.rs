@@ -25,6 +25,8 @@ pub struct Client {
     open: AtomicBool,
     /// When this device last looked at channels that do not wake it up.
     looked: Now<DateTime<Utc>>,
+    /// Another client has taken the place of this one, and what is stored here belongs to it.
+    moved: AtomicBool,
 }
 
 pub enum Secret {
@@ -84,6 +86,16 @@ pub struct Login {
 pub struct Reset {
     pub username: String,
     pub code: String,
+    pub totp: Option<String>,
+    pub password: String,
+    pub device_name: String,
+    pub allow_org_recovery: bool,
+    pub cookie: bool,
+}
+/// For people who lost a device to somebody who can use it.
+pub struct NewStart {
+    /// The recovery code or a key file: whoever has the device may know the password.
+    pub proof: Secret,
     pub totp: Option<String>,
     pub password: String,
     pub device_name: String,
@@ -152,6 +164,9 @@ impl Fresh {
     fn setup(&self, name: String) -> DeviceSetup {
         DeviceSetup { id: self.device.id(), name, certificate: self.device.certificate.clone() }
     }
+    fn keys(&self, name: String) -> FreshKeys {
+        FreshKeys { credentials: self.credentials.clone(), identity_key: self.account.identity.public.clone().into(), sealed_identity: self.account.sealed_identity(), org_recovery: self.org_recovery.clone(), device: self.setup(name) }
+    }
 }
 
 pub async fn server_info(base: &str) -> Result<ServerInfo> {
@@ -208,11 +223,38 @@ impl Client {
     pub async fn reset_account(base: &str, storage: Arc<dyn Storage>, r: Reset) -> Result<Registered> {
         let server = server_info(base).await?;
         let f = Fresh::new(&server, &r.username, &r.password, r.allow_org_recovery)?;
-        let q = ResetRequest {
-            username: f.account.user.name().into(), code: r.code, totp: r.totp, credentials: f.credentials.clone(), identity_key: f.account.identity.public.clone().into(),
-            sealed_identity: f.account.sealed_identity(), org_recovery: f.org_recovery.clone(), device: f.setup(r.device_name), cookie: r.cookie,
-        };
+        let q = ResetRequest { username: f.account.user.name().into(), code: r.code, totp: r.totp, keys: f.keys(r.device_name), cookie: r.cookie };
         Self::enter(base, storage, server, f, "/v1/reset", &q).await
+    }
+
+    /// A device was stolen, and whoever has it knows the account key. This replaces the key and
+    /// everything made with it, signs all devices out, and takes along what this device knows:
+    /// messages, people, settings. Others have to confirm the new keys before they write again.
+    /// Continue with the client that comes back; this one is signed out.
+    pub async fn new_identity(&self, r: NewStart) -> Result<Registered> {
+        let st = &mut *self.st.lock().await;
+        // Whatever other devices archived comes along, too.
+        self.fetch_vault(st).await?;
+        let f = Fresh::new(&st.server, st.me().name(), &r.password, r.allow_org_recovery)?;
+        let (kind, auth_key) = self.unlock(st, &r.proof).await?;
+        let q = NewIdentity { kind, auth_key, totp: r.totp, keys: f.keys(r.device_name), cookie: r.cookie };
+        let a: SessionResponse = self.http.call(Method::POST, "/v1/me/new-identity", &q).await?;
+        let mut new = State::new(st.base.clone(), a.token, st.server.clone(), a.user, f.account, f.device);
+        new.take_over(st);
+        // From here on, the old client must not touch what the new one stores.
+        self.moved.store(true, Ordering::Relaxed);
+        let client = Self::with(Http { token: new.token.clone(), ..Http::new(&st.base, None)? }, self.storage.clone(), new);
+        client.save(&mut *client.st.lock().await).await?;
+        // The account has its new keys. Whatever does not work now must not hide the new recovery code.
+        if client.prepare().await.is_ok() { let _ = client.poll(0).await; }
+        // The old keys are no longer needed once the new archive has everything. Until then they stay
+        // on the server, locked with the old password.
+        if client.st.lock().await.to_vault.is_empty() {
+            for k in client.earlier_keys().await.unwrap_or_default() {
+                let _ = client.http.call::<_, ()>(Method::DELETE, &format!("/v1/me/retired/{}", escape(&k.id)), &Value::Null).await;
+            }
+        }
+        Ok(Registered { client, recovery_code: f.code.to_string() })
     }
 
     pub async fn login(base: &str, storage: Arc<dyn Storage>, l: Login) -> Result<Self> {
@@ -262,7 +304,7 @@ impl Client {
     }
 
     fn with(http: Http, storage: Arc<dyn Storage>, st: State) -> Self {
-        Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default(), open: AtomicBool::new(true), looked: Now::default() }
+        Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default(), open: AtomicBool::new(true), looked: Now::default(), moved: AtomicBool::new(false) }
     }
     /// Say `false` while the app is in the background.
     pub fn set_open(&self, yes: bool) {
@@ -310,10 +352,14 @@ impl Client {
     }
     /// Writes the state to this device and new keys to the archive.
     pub(crate) async fn save(&self, st: &mut State) -> Result<()> {
+        if self.moved.load(Ordering::Relaxed) { return Ok(()); }
         let b = Zeroizing::new(st.export()?);
         self.storage.save(&b).await.map_err(Error::Storage)?;
-        if !st.to_vault.is_empty() && self.http.call::<_, ()>(Method::PUT, "/v1/vault", &st.to_vault).await.is_ok() {
-            st.to_vault.clear();
+        // The server takes a thousand at a time.
+        while !st.to_vault.is_empty() {
+            let n = st.to_vault.len().min(500);
+            if self.http.call::<_, ()>(Method::PUT, "/v1/vault", &&st.to_vault[..n]).await.is_err() { break }
+            st.to_vault.drain(..n);
         }
         Ok(())
     }
@@ -340,7 +386,14 @@ impl Client {
             if left == 0 { (since, wait) = (String::new(), 0) } else { wait = wait.min(left as u64) }
         }
         let open = self.open.load(Ordering::Relaxed);
-        let r: SyncResponse = self.http.get(&format!("/v1/sync?since={since}&wait={wait}&open={open}{slow}")).await?;
+        let r: SyncResponse = match self.http.get(&format!("/v1/sync?since={since}&wait={wait}&open={open}{slow}")).await {
+            // Signed out. If this device did that itself, it waits until the new client is ready.
+            Err(e) if e.is(ErrorCode::Unauthorized) => {
+                let _st = self.st.lock().await;
+                return Err(if self.moved.load(Ordering::Relaxed) { Error::Invalid("moved", "this device goes on with new keys") } else { e });
+            }
+            r => r?,
+        };
         if r.cursor == since && failed == 0 {
             return Ok(false);
         }
@@ -454,11 +507,13 @@ impl Client {
     // ---- Account ----
 
     async fn confirm(&self, st: &State, s: &Secret) -> Result<Value> {
-        if let Some(m) = sign_in_methods(&st.base, st.me().name()).await?.into_iter().find(|m| m.kind == s.kind()) {
-            let u = s.with(|x| vault::unlock(st.me(), x, &m.salt.0, &m.kdf))?;
-            return Ok(json!({ "kind": m.kind, "auth_key": u.auth }));
-        }
-        Err(Error::Invalid("no_such_method", "this account has no such way to sign in"))
+        let (kind, auth_key) = self.unlock(st, s).await?;
+        Ok(json!({ "kind": kind, "auth_key": auth_key }))
+    }
+    /// What proves to the server that somebody knows a secret of this account.
+    async fn unlock(&self, st: &State, s: &Secret) -> Result<(CredentialKind, B64)> {
+        let m = sign_in_methods(&st.base, st.me().name()).await?.into_iter().find(|m| m.kind == s.kind()).ok_or(Error::Invalid("no_such_method", "this account has no such way to sign in"))?;
+        Ok((m.kind, s.with(|x| vault::unlock(st.me(), x, &m.salt.0, &m.kdf))?.auth))
     }
     async fn set_credential(&self, st: &State, current: &Secret, c: CredentialSetup) -> Result<()> {
         let confirm = self.confirm(st, current).await?;
@@ -532,7 +587,7 @@ impl Client {
                 st.learn(e.channel, e.epoch, k, false);
             }
         }
-        if let Some(p) = st.pins.get_mut(&me) && !p.old.contains(&r.identity_key) {
+        if let Some(p) = st.pins.get_mut(&me) && !p.replaced(&r.identity_key) {
             p.old.push(r.identity_key);
             p.since = p.since.max(Some(k.at));
         }
@@ -567,6 +622,7 @@ impl Client {
         self.http.call(Method::PUT, "/v1/me/org-recovery", &json!({ "sealed": sealed })).await
     }
     pub async fn logout(&self) -> Result<()> {
+        if self.moved.load(Ordering::Relaxed) { return Ok(()); }
         let r = self.http.call::<_, ()>(Method::POST, "/v1/logout", &Value::Null).await;
         // Forget the keys even without a connection.
         self.storage.clear().await.map_err(Error::Storage)?;
@@ -610,7 +666,7 @@ impl Client {
     }
     pub async fn person(&self, u: &UserAddr) -> Result<PersonView> {
         let st = &mut *self.st.lock().await;
-        if !st.pins.contains_key(u) {
+        if st.pins.get(u).is_none_or(Pin::is_short) {
             // Prefer the key used in a common channel over what the server says.
             let seen = st.chans.keys().filter_map(|c| st.device.members(*c).ok()).flatten().find(|c| &c.user == u && verify_certificate(st.account.suite, c).is_ok());
             match seen {
@@ -635,21 +691,29 @@ impl Client {
         // In which channel does not matter, but the server wants to know that there is one.
         let common = st.chans.iter().find(|(_, c)| c.info.as_ref().is_some_and(|i| i.level.is_e2ee() && i.role_of(u).is_some())).map(|(id, _)| *id);
         self.accept(st, u, common).await?;
-        self.save(st).await
+        let r = self.let_back(st, u).await;
+        self.save(st).await?;
+        r
     }
     pub(crate) async fn accept(&self, st: &mut State, u: &UserAddr, channel: Option<ChannelId>) -> Result<ClaimedKeys> {
         if u == st.me() {
             return Err(Error::Invalid("own_identity", "your own key never changes"));
         }
         let old = st.pins.remove(u);
-        let r = self.claim(st, u, channel).await;
+        let mut r = self.claim(st, u, channel).await;
         // The clock of this device may be behind the server's.
         let news = st.chans.values().flat_map(|c| c.items.values()).filter(|i| i.event.kind == EventKind::Membership && i.event.payload.get("user").and_then(|x| x.as_str()) == Some(&u.to_string())).map(|i| i.event.at).max();
         let since = Some(Utc::now()).max(news);
         match (st.pins.get_mut(u), old) {
             (None, Some(o)) => { st.pins.insert(u.clone(), o); }
-            (Some(p), Some(o)) if o.key == p.key => *p = Pin { since, ..o },
+            (Some(p), Some(o)) if o.is(&p.key) => *p = Pin { since, key: p.key.clone(), ..o },
+            // Whoever stole a device has the key from before. It must not count again.
+            (Some(p), Some(o)) if o.replaced(&p.key) => {
+                *p = o;
+                r = Err(Error::Invalid("returned_key", "this key was replaced before and does not count any more"));
+            }
             (Some(p), o) => {
+                // Settings of all devices of this person follow, see `promise`.
                 p.old = o.into_iter().flat_map(|o| [o.old, vec![o.key]].concat()).collect();
                 p.since = since;
             }
@@ -659,6 +723,16 @@ impl Client {
             st.retry_locked(c);
         }
         r
+    }
+    /// Somebody with new keys was recognised once. That counts everywhere: their old devices leave all
+    /// common conversations, and the new ones take their place.
+    pub(crate) async fn let_back(&self, st: &mut State, u: &UserAddr) -> Result<()> {
+        let common: Vec<_> = st.chans.iter().filter(|(_, c)| c.info.as_ref().is_some_and(|i| i.level.is_e2ee() && i.role_of(u).is_some())).map(|(id, _)| *id).collect();
+        for c in common {
+            // What fails now is done with the next news of the conversation.
+            if let Err(e @ Error::Offline(_)) = self.tidy(st, c).await { return Err(e); }
+        }
+        Ok(())
     }
     /// The picture next to a name, with its type.
     pub async fn picture(&self, u: &UserAddr, a: &Avatar) -> Result<(&'static str, Vec<u8>)> {

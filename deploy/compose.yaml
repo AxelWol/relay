@@ -11,7 +11,7 @@ x-hardened: &hardened
 services:
   db:
     <<: *hardened
-    image: postgres:18-trixie
+    image: postgres:18-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     # The image starts as root to set up its folder, then changes to the user "postgres".
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:

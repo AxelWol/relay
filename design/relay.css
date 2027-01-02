@@ -386,8 +386,8 @@ dialog > header { display: flex; align-items: center; justify-content: space-bet
 }
 .more-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; }
 .full { width: 100%; }
-.ways ul { margin: 0.6rem 0; padding-inline-start: 1.2rem; list-style: disc; }
-.ways li { padding-block: 0.15rem; }
+.ways ul, ul.points { margin: 0.6rem 0; padding-inline-start: 1.2rem; list-style: disc; }
+.ways li, .points li { padding-block: 0.15rem; }
 .qr { display: block; margin-block: 0.8rem; }
 
 .only-small { display: none; }

@@ -290,12 +290,31 @@ pub struct ResetRequest {
     pub code: String,
     #[serde(default)]
     pub totp: Option<String>,
+    #[serde(flatten)]
+    pub keys: FreshKeys,
+    #[serde(default)]
+    pub cookie: bool,
+}
+/// A new account key with everything that belongs to it, for an account that exists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FreshKeys {
     pub credentials: Vec<CredentialSetup>,
     pub identity_key: B64,
     pub sealed_identity: B64,
     #[serde(default)]
     pub org_recovery: Option<B64>,
     pub device: DeviceSetup,
+}
+/// Somebody replaces all keys of their account because a device was stolen. Whoever has that device
+/// is signed in, too, and may know the password. So it takes the recovery code or the key file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewIdentity {
+    pub kind: CredentialKind,
+    pub auth_key: B64,
+    #[serde(default)]
+    pub totp: Option<String>,
+    #[serde(flatten)]
+    pub keys: FreshKeys,
     #[serde(default)]
     pub cookie: bool,
 }

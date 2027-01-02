@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { encode } from 'uqr';
 import { dateTime, language, type Lang, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
-import { act, core, get, loadMe, prefer, set, signedOut, useRelay } from './relay';
+import { act, core, deviceName, get, loadMe, prefer, set, signedIn, signedOut, useRelay } from './relay';
 import { secretNames, useConfirm } from './Confirm';
 import { PrivacyArea } from './Privacy';
 import { useSecret } from './Secret';
@@ -362,7 +362,46 @@ function Devices() {
           </li>
         ))}
       </ul>
+      <Stolen />
     </>
+  );
+}
+
+/** Whoever has a stolen device has the keys of the account. Signing the device out does not change that. */
+function Stolen() {
+  const { snapshot, me } = useRelay();
+  const org = snapshot?.server.org_recovery;
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<SecretKind>('recovery_code');
+  const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState<string>();
+  const task = useTask();
+  const secret = useSecret(kind);
+  const go = async () => {
+    const proof = await secret.read();
+    try {
+      set({ code: await core.new_identity(proof.kind, proof.value, totp, password, deviceName(), me?.org_recovery === true) });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'totp_required' && totp === undefined) { setTotp(''); return; }
+      throw e;
+    }
+    await signedIn();
+  };
+  return (
+    <Group title={t('set.stolen')}>
+      <Line text={t('set.stolen_text')} action={<button className="final" aria-expanded={open} onClick={() => setOpen(!open)}>{t('set.stolen_go')}</button>}>
+        {open && (
+          <Form task={task} submit={t('set.stolen_go')} working={t('auth.deriving')} onSubmit={go}>
+            <ul className="points">{[1, 2, 3, 4].map((n) => <li key={n}>{t(`set.stolen_${n}`)}</li>)}</ul>
+            <Select label={t('set.stolen_proof')} value={kind} options={[['recovery_code', t('auth.code')], ['key_file', t('auth.key_file')]]} onChange={(x) => { setKind(x as SecretKind); secret.clear(); }} />
+            {secret.field}
+            <Field label={t('set.new_password')} hint={t('auth.password_hint')} type="password" name="password" value={password} onChange={setPassword} autoComplete="new-password" required minLength={12} />
+            {totp !== undefined && <Field label={t('auth.totp')} hint={t('auth.totp_hint')} value={totp} onChange={setTotp} inputMode="numeric" pattern="[0-9 ]{6,7}" required focus />}
+            {org && me?.org_recovery && <p className="quiet small">{t('set.org_yes', { threshold: org.threshold })}</p>}
+          </Form>
+        )}
+      </Line>
+    </Group>
   );
 }
 

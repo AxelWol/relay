@@ -45,12 +45,13 @@ fn main() {
             .with_menu(None)
             .with_disable_context_menu(!cfg!(debug_assertions))
             .with_root_name("root")
-            .with_custom_index(page());
+            .with_custom_index(page())
+            .with_navigation_handler(stays);
         if let Some(d) = platform::folder() { c = c.with_data_directory(d.join("window")); }
         LaunchBuilder::desktop().with_cfg(c).launch(App);
     }
     #[cfg(all(feature = "mobile", not(feature = "desktop"), not(target_arch = "wasm32")))]
-    LaunchBuilder::mobile().with_cfg(dioxus::mobile::Config::new().with_root_name("root").with_custom_index(page())).launch(App);
+    LaunchBuilder::mobile().with_cfg(dioxus::mobile::Config::new().with_root_name("root").with_custom_index(page()).with_navigation_handler(stays)).launch(App);
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
     {
         console_error_panic_hook::set_once();
@@ -59,16 +60,28 @@ fn main() {
     #[cfg(not(any(all(feature = "web", target_arch = "wasm32"), all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))))]
     panic!("choose a platform: --features web, desktop or mobile");
 }
-/// The page of the window: the functions of `dom.js`, and a policy that lets it load pictures only
-/// from inside the app. Unlike the page Dioxus brings along, this one can be zoomed.
+/// Links open in the browser. Nothing else ever replaces the page of the app.
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))]
+fn stays(to: &str) -> bool { to == "about:blank" }
+
+/// The page of the window: the functions of `dom.js`, and a policy that lets it load things only from
+/// inside the app. Unlike the page Dioxus brings along, this one can be zoomed.
+///
+/// Dioxus puts its own program before `</body>`, and it is different at every start, so it cannot be
+/// named in the policy. Instead a second policy follows as soon as everything has started: from then on
+/// no further program starts in this window, wherever it may come from. Policies only ever add up, so
+/// nothing in the page can take it back. What the app itself calls is not subject to it.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "desktop", feature = "mobile")))]
 fn page() -> String {
     format!(
         r#"<!doctype html><html lang="{}"><head><meta charset="utf-8"><title>Relay</title><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'; img-src 'self' data: blob: dioxus: http://dioxus.index.html; media-src data: blob:">
-<script>{}</script></head><body><div id="root"></div></body></html>"#,
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' {own}; font-src 'self' {own}; img-src 'self' data: blob: {own}; media-src data: blob:; connect-src 'self' {own} ws://127.0.0.1:* ws://localhost:*; form-action 'none'; base-uri 'self'">
+<link rel="stylesheet" href="{FONTS}/font.css"><link rel="stylesheet" href="{CSS}">
+<script>{}</script></head><body><div id="root"></div></body><script type="module">document.head.append(Object.assign(document.createElement('meta'), {{ httpEquiv: 'Content-Security-Policy', content: "script-src 'none'" }}));</script></html>"#,
         platform::language().get(..2).unwrap_or("en"),
-        dom::script()
+        dom::script(),
+        // Where the files of the app are, by system.
+        own = "dioxus: http://dioxus.index.html",
     )
 }
 
@@ -102,8 +115,11 @@ fn App() -> Element {
     let locked = phase == Phase::In && lock::locked();
     let offline = phase == Phase::In && !ONLINE();
     rsx! {
-        document::Stylesheet { href: "{FONTS}/font.css" }
-        document::Stylesheet { href: CSS }
+        // The installed apps have them in their page.
+        if platform::WEB {
+            document::Stylesheet { href: "{FONTS}/font.css" }
+            document::Stylesheet { href: CSS }
+        }
         match (phase, CODE()) {
             (Phase::In, _) if locked => rsx! { lock::LockScreen {} },
             (Phase::In, Some(code)) => rsx! { auth::FirstCode { code } },
@@ -139,6 +155,7 @@ fn App() -> Element {
         // What the page tells the app, see `tell` in dom.js.
         input { r#type: "hidden", id: "window-state", oninput: move |e| window_state(e.value()) }
         input { r#type: "hidden", id: "notice-open", oninput: move |e| if let Ok(c) = e.value().parse() { go(open(Some(c))) } }
+        input { r#type: "hidden", id: "window-answer", oninput: move |e| dom::answered(&e.value()) }
         input { r#type: "hidden", id: "window-use", oninput: move |_| lock::used() }
         ui::AskDialog {}
         confirm::Proof {}

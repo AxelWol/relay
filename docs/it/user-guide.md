@@ -173,6 +173,8 @@ La ricerca attraversa tutte le tue conversazioni. I messaggi cifrati vengono cer
 
 Usa Relay su quanti dispositivi vuoi, nello stesso momento: computer con Windows, macOS e Linux, telefoni, tablet e browser. Aprilo lì e accedi. Le tue conversazioni e la loro cronologia appaiono da sole, e i tuoi dispositivi si tengono aggiornati tra loro: ciò che hai letto, preferiti, categorie, archivio, immagine, colori, lingua e i numeri di sicurezza che hai confrontato. In *Impostazioni → I tuoi dispositivi* puoi disconnettere un dispositivo perso.
 
+**Se è stato rubato**, disconnetterlo non basta, perché il ladro potrebbe avere le tue chiavi. Scegli *Un dispositivo è stato rubato* nello stesso posto. Ti serve il codice di recupero o un file chiave, e scegli una nuova password. Il tuo account riparte con chiavi nuove: la vecchia password, il vecchio codice e il vecchio file chiave non valgono più nulla. I tuoi messaggi restano su questo dispositivo. Ai tuoi contatti viene chiesto una volta se sei davvero tu, quindi chiamali.
+
 ## Non perdere mai l'accesso
 
 I tuoi messaggi sono chiusi con la tua password. Non possiamo aprirli per te, quindi conserva **almeno due** di queste chiavi:

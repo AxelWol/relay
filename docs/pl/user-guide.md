@@ -173,6 +173,8 @@ Wyszukiwanie obejmuje wszystkie twoje rozmowy. Zaszyfrowane wiadomości są prze
 
 Używaj Relay na tylu urządzeniach, na ilu chcesz, jednocześnie: na komputerach z Windows, macOS i Linuksem, telefonach, tabletach i w przeglądarkach. Otwórz go tam i zaloguj się. Rozmowy i ich historia pojawiają się same, a urządzenia nawzajem się aktualizują: co jest przeczytane, ulubione, kategorie, archiwum, obrazek, kolory, język i czyje numery bezpieczeństwa są porównane. W *Ustawienia → Twoje urządzenia* możesz wylogować zgubione urządzenie.
 
+**Jeśli je skradziono**, wylogowanie nie wystarczy, bo złodziej może mieć twoje klucze. W tym samym miejscu wybierz *Skradziono mi urządzenie*. Potrzebujesz kodu odzyskiwania lub pliku klucza i wybierasz nowe hasło. Konto zaczyna wtedy z nowymi kluczami: stare hasło, kod i plik klucza nie są już nic warte. Wiadomości zostają na tym urządzeniu. Kontakty zostaną raz zapytane, czy to naprawdę ty, więc zadzwoń do nich.
+
 ## Nigdy nie trać dostępu
 
 Twoje wiadomości są zamknięte twoim hasłem. Nie możemy ich za ciebie otworzyć, więc miej **co najmniej dwa** z tych kluczy:

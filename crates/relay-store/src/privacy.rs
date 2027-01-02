@@ -89,6 +89,7 @@ impl Store {
         sqlx::query("DELETE FROM first_contacts WHERE $1 IN (by_addr, to_addr)").bind(&addr).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM requests WHERE by_addr = $1").bind(&addr).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM invited WHERE $1 IN (by_addr, member)").bind(&addr).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM sent_elsewhere WHERE sender = $1").bind(&addr).execute(&mut *tx).await?;
         self.forget_tries(&mut tx, &[username.to_owned()]).await?;
         let ch: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_members WHERE member = $1 RETURNING channel_id").bind(&addr).fetch_all(&mut *tx).await?;
         for c in ch {
@@ -107,6 +108,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let expired = "SELECT e.channel_id, e.id FROM events e JOIN channels c ON c.id = e.channel_id WHERE c.retention_days IS NOT NULL AND e.kind IN ('message','encrypted') AND e.at < now() - make_interval(days => c.retention_days)";
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM blobs b USING ({expired}) x WHERE b.channel_id = x.channel_id AND b.event_id = x.id"))).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM sent_elsewhere s USING ({expired}) x WHERE s.channel_id = x.channel_id AND x.id IN (s.event_id, s.target)"))).execute(&mut *tx).await?;
         let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = erased(e.id, e.kind, e.payload), search = NULL, device_id = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
         let old_commits = sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND at < now() - make_interval(days => $1) AND payload->>'commit' <> ''").bind(COMMIT_DAYS).execute(&mut *tx).await?.rows_affected();
         let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
@@ -120,8 +122,8 @@ impl Store {
         Self::clean_requests(&mut tx).await?;
         sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
         Self::drop_old_avatars(&mut tx, &self.server).await?;
-        sqlx::query("SET LOCAL relay.audit_retention = 'on'").execute(&mut *tx).await?;
-        let audit_entries = sqlx::query("DELETE FROM audit WHERE at < now() - make_interval(days => $1)").bind(audit_days).execute(&mut *tx).await?.rows_affected();
+        sqlx::query("DELETE FROM peer_requests WHERE at < now() - interval '10 minutes'").execute(&mut *tx).await?;
+        let audit_entries = self.prune_audit(&mut tx, audit_days).await?;
         tx.commit().await?;
         Ok(Cleanup { expired_messages, old_commits, orphan_files: self.drop_orphan_blobs().await?, sessions, audit_entries })
     }

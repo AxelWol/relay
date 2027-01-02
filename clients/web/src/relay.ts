@@ -16,6 +16,8 @@ interface Calls {
   server_info(base: string): ServerInfo;
   sign_in_methods(base: string, username: string): Method[];
   reset_account(base: string, username: string, code: string, totp: string | undefined, password: string, device: string, org: boolean): string;
+  /** After a theft: new keys for everything. Answers with the new recovery code. */
+  new_identity(kind: SecretKind, proof: string | Uint8Array, totp: string | undefined, password: string, device: string, org: boolean): string;
   /** `[user name, secret]` */
   read_key_file(text: string, passphrase: string | undefined): [string, Uint8Array];
   request_password_code(base: string, username: string): void;

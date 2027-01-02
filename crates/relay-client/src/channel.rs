@@ -5,7 +5,7 @@ use relay_crypto::{Key, attachment, group::Change as GroupChange, message};
 use relay_proto::{policy::{Action, allowed}, *};
 use reqwest::Method;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) const PAGE: i64 = 100;
 /// A device that missed more than this joins anew instead of replaying everything.
@@ -126,6 +126,11 @@ impl Client {
                     self.set_up(st, id).await?;
                 } else if info.epoch.is_some() {
                     self.join_alone(st, id).await?;
+                    // After a new start nobody else is there who could let this device in.
+                    let alone = !info.is_partial() && info.invited.is_empty() && info.members.iter().all(|m| &m.user == st.me());
+                    if alone && st.chans[&id].waiting && may_renew(&info, st.user.role, st.me()) {
+                        return Box::pin(self.renew(st, id)).await;
+                    }
                 }
             }
             if st.device.epoch(id).is_some() && !behind(st) {
@@ -387,8 +392,20 @@ impl Client {
         // of the group. Its owner stays in with the others.
         let stays = |c: &DeviceCertificate| st.known.get(&id).is_some_and(|k| group.iter().any(|g| g.user == c.user && g.identity_key == c.identity_key && !k.gone.contains(&g.device)));
         let gone: Vec<DeviceId> = if info.role_of(st.me()) > Some(Role::Reader) { group.iter().filter(|c| st.known.get(&id).is_some_and(|k| k.gone.contains(&c.device)) && stays(c)).map(|c| c.device).collect() } else { vec![] };
-        let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || gone.contains(&c.device) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
-        let mut add = vec![];
+        // People whose new keys the owner of this device has accepted, while their old ones are still in.
+        let back: BTreeSet<UserAddr> = group.iter().filter(|c| &c.user != st.me() && info.role_of(&c.user).is_some() && st.pins.get(&c.user).is_some_and(|p| p.replaced(&c.identity_key))).map(|c| c.user.clone()).collect();
+        let (mut add, mut returned) = (vec![], BTreeSet::new());
+        if !back.is_empty() && st.may_send(id).is_ok() && (allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) || info.kind == ChannelKind::Direct) {
+            for u in back {
+                let there = group.iter().any(|c| c.user == u && st.pins.get(&u).is_some_and(|p| p.is(&c.identity_key)));
+                match if there { None } else { self.claim(st, &u, Some(id)).await.ok() } {
+                    Some(k) if !k.devices.is_empty() => { add.push(k); returned.insert(u); }
+                    _ if there => { returned.insert(u); }
+                    _ => {}
+                }
+            }
+        }
+        let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || gone.contains(&c.device) || (returned.contains(&c.user) && st.pins.get(&c.user).is_some_and(|p| p.replaced(&c.identity_key))) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
         let invited: Vec<_> = st.invited(id).into_iter().filter(|u| info.role_of(u).is_some() && !group.iter().any(|c| c.user == *u)).collect();
         if !invited.is_empty() && st.may_send(id).is_ok() && (allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) || info.kind == ChannelKind::Direct) {
             for u in invited {
@@ -430,7 +447,9 @@ impl Client {
     /// list gets in with the keys that are known for them. Earlier messages stay readable for those
     /// who can read them now.
     pub async fn renew_encryption(&self, id: ChannelId) -> Result<()> {
-        let st = &mut *self.st.lock().await;
+        self.renew(&mut *self.st.lock().await, id).await
+    }
+    async fn renew(&self, st: &mut State, id: ChannelId) -> Result<()> {
         let info = self.info(st, id).await?;
         if !info.level.is_e2ee() || !may_renew(&info, st.user.role, st.me()) {
             return Err(Error::Invalid("not_allowed", "only channel administrators can set up the encryption anew"));
@@ -832,7 +851,8 @@ impl Client {
         if !st.device.members(id)?.iter().any(|c| c.user == u && c.identity_key == new) {
             self.change_group(st, id, &[k], &move |_, c| c.user == u && c.identity_key != new, vec![]).await?;
         }
-        self.catch_up(st, id).await
+        self.catch_up(st, id).await?;
+        self.let_back(st, user).await
     }
     /// Removes somebody. In encrypted channels the keys change in the same step.
     pub async fn remove_member(&self, id: ChannelId, user: &UserAddr) -> Result<()> {

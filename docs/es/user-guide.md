@@ -173,6 +173,8 @@ La búsqueda recorre todas tus conversaciones. Los mensajes cifrados se buscan e
 
 Usa Relay en tantos dispositivos como quieras, al mismo tiempo: ordenadores con Windows, macOS y Linux, teléfonos, tabletas y navegadores. Ábrelo allí e inicia sesión. Tus conversaciones y su historial aparecen solos, y tus dispositivos se mantienen al día entre sí: lo que has leído, favoritos, categorías, archivo, imagen, colores, idioma y los números de seguridad que has comparado. En *Ajustes → Tus dispositivos* puedes cerrar la sesión de un dispositivo perdido.
 
+**Si te lo han robado**, no basta con cerrar la sesión, porque quien lo tiene quizá tenga tus claves. Elige *Me han robado un dispositivo* en el mismo lugar. Necesitas tu código de recuperación o un archivo de clave, y eliges una contraseña nueva. Tu cuenta empieza entonces con claves nuevas: la contraseña, el código y el archivo de clave anteriores ya no sirven. Tus mensajes se quedan en este dispositivo. A tus contactos se les pregunta una vez si eres tú de verdad, así que llámalos.
+
 ## No perder nunca el acceso
 
 Tus mensajes están cerrados con tu contraseña. No podemos abrirlos por ti, así que conserva **al menos dos** de estas llaves:

@@ -240,7 +240,11 @@ async fn mail_codes_and_notices() {
     s.commit(dm, &PostCommit { renew: false, base_epoch: None, payload: CommitPayload { epoch: 0, commit: B64(vec![]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members: vec![] }, &actor(&anna)).await.unwrap();
     s.send(dm, &SendEvent::Encrypted { id: EventId::new(), payload: EncryptedPayload { epoch: 0, ciphertext: B64(vec![1]) }, blobs: vec![] }, &actor(&anna)).await.unwrap();
     old().await;
-    assert_eq!(s.due_notices().await.unwrap()[0].items, vec![(None, 1)]);
+    let d = s.due_notices().await.unwrap();
+    assert_eq!((&d[0].items, d[0].brief), (&vec![(None, 1)], false));
+    // Or nothing at all except that there is something.
+    sqlx::raw_sql("UPDATE users SET privacy = '{\"mail_names\":false}' WHERE username = 'ben'; UPDATE channel_members SET mailed_at = NULL, mailed_seq = 0").execute(&s.pool).await.unwrap();
+    assert!(s.due_notices().await.unwrap()[0].brief);
     s.remove_address(ben.id).await.unwrap();
     assert_eq!(s.mail_settings(ben.id).await.unwrap().notify.mail, Notify::Off);
     db.close().await;
@@ -268,7 +272,7 @@ async fn a_new_start_keeps_the_old_keys_locked_away() {
     for c in &mut credentials {
         c.auth_key = B64(vec![40; 32]);
     }
-    let mut r = ResetRequest { username: "ben".into(), code: "00000-00000".into(), totp: None, credentials, identity_key: reg.identity_key, sealed_identity: B64(vec![4]), org_recovery: None, device: reg.device, cookie: false };
+    let mut r = ResetRequest { username: "ben".into(), code: "00000-00000".into(), totp: None, keys: FreshKeys { credentials, identity_key: reg.identity_key, sealed_identity: B64(vec![4]), org_recovery: None, device: reg.device }, cookie: false };
     assert!(matches!(s.reset_account(&r).await.unwrap(), ResetOutcome::Denied));
     r.code = code;
     assert!(matches!(s.reset_account(&r).await.unwrap(), ResetOutcome::TotpNeeded), "the second factor still counts");

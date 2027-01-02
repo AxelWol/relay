@@ -40,7 +40,7 @@ The level of a channel can never be changed. If a server claims another one, the
 * **Search** across everything, on the device for encrypted channels.
 * **Connected servers:** organisations write to each other, each on its own server. Administrators choose the servers, and people find the channels that are shared with them.
 * **Extensions:** plugins in WebAssembly without access to network or files, webhooks, and bots with keys of their own.
-* **Security for accounts:** passkeys, second factor, device list, safety numbers, app lock, and a note when somebody changes something.
+* **Security for accounts:** passkeys, second factor, device list, new keys after a theft, safety numbers, app lock, and a note when somebody changes something.
 * **Protection from strangers and scams:** they send a request first. You can block and report them, and your device warns of typical tricks.
 * **Ways back in:** recovery code, key file for the safe, a new password by e-mail that cannot open old messages, and optional recovery by several administrators together, only for those who agree.
 * **For thousands of people:** groups that open teams and channels, changes for many accounts at once, sign-up with few rights for new people.
@@ -89,7 +89,7 @@ All clients use the same Rust library for encryption, sync and search.
 
 "Starts" means: a check on GitHub starts the app and looks at a picture of its first page. Signing in and chatting is tested automatically on Windows and in the browser, with the same code.
 
-There are no signed packages yet. [Development](docs/development.md#build-the-apps) shows how to build them. Passkeys work only in the React client.
+There are no signed packages yet, and no release. From the first release on, checksums and a proof of origin come with the files. [Development](docs/development.md#build-the-apps) shows how to build them. Passkeys work only in the React client.
 
 ## How it works
 

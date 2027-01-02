@@ -138,7 +138,7 @@ fn messages_are_bound_to_sender_place_and_epoch() {
         let s = Suite(p);
         let c = Content::text("Treffen um 9?");
         let sealed = seal_content(&a, &key, ch, 3, id, &c, None).unwrap();
-        assert_eq!(sealed.ciphertext.0.len() % 256, 80, "length is padded");
+        assert_eq!(sealed.ciphertext.0.len() % 1024, 80, "length is padded");
         let got = open_content(s, &key, ch, id, &sealed).unwrap();
         assert_eq!((got.content, got.log, got.by.user), (c.clone(), None, anna.user.clone()));
         let log = Log { n: 7, at: serde_json::from_str("\"2027-01-02T10:00:00Z\"").unwrap(), seen: Mark { from: 0, seq: 12, hash: vec![1; 32].into() } };

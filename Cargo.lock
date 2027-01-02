@@ -7017,6 +7017,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "relay-fuzz"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "relay-client",
+ "relay-crypto",
+ "relay-federation",
+ "relay-pdf",
+ "relay-proto",
+ "relay-server",
+ "relay-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "relay-pdf"
 version = "0.1.0"
 dependencies = [

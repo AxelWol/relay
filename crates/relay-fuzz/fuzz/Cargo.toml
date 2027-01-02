@@ -1,0 +1,23 @@
+# Needs a nightly compiler and Linux, so it is not part of the workspace. .github/workflows/deep.yml
+# shows how to run it.
+[package]
+name = "relay-fuzz-long"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+relay-fuzz = { path = ".." }
+
+[[bin]]
+name = "reader"
+path = "fuzz_targets/reader.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

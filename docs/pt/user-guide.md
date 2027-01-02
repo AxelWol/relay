@@ -173,6 +173,8 @@ A pesquisa percorre todas as suas conversas. As mensagens encriptadas são pesqu
 
 Use o Relay em quantos dispositivos quiser, ao mesmo tempo: computadores com Windows, macOS e Linux, telemóveis, tablets e navegadores. Abra-o lá e inicie sessão. As suas conversas e o histórico aparecem sozinhos, e os seus dispositivos mantêm-se atualizados entre si: o que leu, favoritos, categorias, arquivo, imagem, cores, língua e os números de segurança que comparou. Em *Definições → Os seus dispositivos* pode terminar a sessão de um dispositivo perdido.
 
+**Se foi roubado**, terminar a sessão não chega, porque o ladrão pode ter as suas chaves. Escolha *Um dispositivo foi roubado* no mesmo sítio. Precisa do código de recuperação ou de um ficheiro de chave, e escolhe uma nova palavra-passe. A sua conta recomeça então com chaves novas: a palavra-passe, o código e o ficheiro de chave antigos deixam de valer. As suas mensagens ficam neste dispositivo. Aos seus contactos é perguntado uma vez se é mesmo você, por isso telefone-lhes.
+
 ## Nunca perder o acesso
 
 As suas mensagens estão fechadas com a sua palavra-passe. Não as podemos abrir por si, por isso guarde **pelo menos duas** destas chaves:

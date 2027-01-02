@@ -66,6 +66,20 @@ async fn first_start_people_and_teams() {
     assert_eq!(json(&s, &["user", "list"]).await.as_array().unwrap().iter().filter(|u| u["user"] == "@ben:a.test").count(), 0);
 
     assert!(admin(&s, &["audit", "verify"], "").await.unwrap().contains("intact"));
+    // A value written down elsewhere shows that the end is missing, which the log itself cannot.
+    let head = admin(&s, &["audit", "head"], "").await.unwrap().trim().to_owned();
+    assert!(admin(&s, &["audit", "verify", "--head", &head], "").await.unwrap().contains("intact"));
+    relay_server::jobs::clean(&s.app).await;
+    let kept = std::fs::read_to_string(s.app.cfg.data_dir.join(relay_store::audit::HEAD_FILE)).unwrap();
+    assert_eq!(kept.trim(), head);
+    let cut = async |to: &'static str| { relay_store::sqlx::raw_sql(to).execute(&s.app.store.pool).await.unwrap(); };
+    cut("CREATE TABLE cut AS SELECT * FROM audit; ALTER TABLE audit DISABLE TRIGGER ALL; DELETE FROM audit WHERE id = (SELECT max(id) FROM audit)").await;
+    for args in [&["audit", "verify"][..], &["audit", "verify", "--head", &head]] { assert!(admin(&s, args, "").await.unwrap_err().contains("was changed")); }
+    assert!(admin(&s, &["doctor"], "").await.unwrap_or_else(|e| e).contains("changed at entry"));
+    relay_server::jobs::clean(&s.app).await;
+    assert_eq!(std::fs::read_to_string(s.app.cfg.data_dir.join(relay_store::audit::HEAD_FILE)).unwrap().trim(), head, "the proof stays");
+    cut("DELETE FROM audit; INSERT INTO audit SELECT * FROM cut; ALTER TABLE audit ENABLE TRIGGER ALL").await;
+    assert!(admin(&s, &["audit", "verify"], "").await.unwrap().contains("intact"));
     let log = json(&s, &["audit", "show"]).await;
     let actions: Vec<_> = log.as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
     for a in ["team.create", "invite.create", "user.role", "user.block", "privacy.export", "privacy.erase"] {

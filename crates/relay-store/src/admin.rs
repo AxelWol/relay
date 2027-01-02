@@ -2,7 +2,7 @@ use crate::*;
 use chrono::{DateTime, Utc};
 use relay_proto::*;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{Row, types::Json};
 use uuid::Uuid;
@@ -65,48 +65,7 @@ pub struct ChannelRow {
     pub events: i64,
 }
 
-fn audit_hash(prev: &[u8], e: &AuditEntry) -> Vec<u8> {
-    let body = json!([e.id, e.at.timestamp_micros(), e.actor, e.action, e.target, e.detail]).to_string();
-    Sha256::digest([prev, body.as_bytes()].concat()).to_vec()
-}
-
 impl Store {
-    pub async fn audit(&self, actor: &str, action: &str, target: &str, detail: Value) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(7236001)").execute(&mut *tx).await?;
-        let last = sqlx::query("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1").fetch_optional(&mut *tx).await?;
-        let (id, prev) = match last {
-            Some(r) => (r.try_get::<i64, _>("id")? + 1, r.try_get::<Vec<u8>, _>("hash")?),
-            None => (1, vec![]),
-        };
-        let at = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap_or_default();
-        let e = AuditEntry { id, at, actor: actor.into(), action: action.into(), target: target.into(), detail };
-        sqlx::query("INSERT INTO audit (id,at,actor,action,target,detail,hash) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-            .bind(id).bind(at).bind(&e.actor).bind(&e.action).bind(&e.target).bind(&e.detail).bind(audit_hash(&prev, &e)).execute(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-    /// Newest first; `before` continues an earlier page.
-    pub async fn audit_log(&self, before: Option<i64>, limit: i64) -> Result<Vec<AuditEntry>> {
-        sqlx::query("SELECT * FROM audit WHERE $1::bigint IS NULL OR id < $1 ORDER BY id DESC LIMIT $2").bind(before).bind(limit).fetch_all(&self.pool).await?.iter().map(audit_row).collect()
-    }
-    /// Recomputes the chain. Returns the first entry that does not fit.
-    pub async fn verify_audit(&self) -> Result<Result<i64, i64>> {
-        let rows = sqlx::query("SELECT * FROM audit ORDER BY id").fetch_all(&self.pool).await?;
-        let mut prev: Option<(i64, Vec<u8>)> = None;
-        for r in &rows {
-            let e = audit_row(r)?;
-            let hash: Vec<u8> = r.try_get("hash")?;
-            match &prev {
-                Some((id, h)) if e.id != id + 1 || audit_hash(h, &e) != hash => return Ok(Err(e.id)),
-                None if e.id == 1 && audit_hash(&[], &e) != hash => return Ok(Err(e.id)),
-                _ => {}
-            }
-            prev = Some((e.id, hash));
-        }
-        Ok(Ok(rows.len() as i64))
-    }
-
     pub async fn stats(&self) -> Result<Stats> {
         let r = sqlx::query("SELECT (SELECT count(*) FROM users WHERE NOT erased) u, (SELECT count(*) FROM teams) t, (SELECT count(*) FROM channels) c, (SELECT count(*) FROM channels WHERE level <> 'open') ec,
              (SELECT count(*) FROM events) e, (SELECT count(*) FROM blobs) b, (SELECT coalesce(sum(size),0)::bigint FROM blobs) bb, (SELECT count(*) FROM peers WHERE enabled) p").fetch_one(&self.pool).await?;
@@ -227,6 +186,6 @@ impl Store {
     }
 }
 
-fn audit_row(r: &sqlx::postgres::PgRow) -> Result<AuditEntry> {
+pub(crate) fn audit_row(r: &sqlx::postgres::PgRow) -> Result<AuditEntry> {
     Ok(AuditEntry { id: r.try_get("id")?, at: r.try_get("at")?, actor: r.try_get("actor")?, action: r.try_get("action")?, target: r.try_get("target")?, detail: r.try_get("detail")? })
 }

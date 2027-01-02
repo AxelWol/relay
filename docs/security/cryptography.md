@@ -62,6 +62,14 @@ The server never had the account key, so nobody can hand it out. A code sent by 
 
 A signed-in device still has the account key. There the code only permits a new password, and nothing is lost.
 
+### When a device was stolen
+
+Signing it out ends its session. But it holds the account key and the private identity key, and with them somebody could certify further devices. So the person can give the account **new** keys on a device that is left (*Your devices → A device was stolen*). That needs the recovery code or a key file, which are not on the stolen device; the password is not enough. Everything from the archive is sealed again with the new account key.
+
+Other clients remember the replaced key, and share that in their sealed settings with their own devices. It never counts again, whatever a server says: no device with a certificate from it gets into a group, and it cannot be confirmed. Confirming the new key once is enough for all conversations in common; the devices with the old key are then removed there.
+
+Certificates have no date of expiry. That would not help: whoever has the identity key can issue new ones. What ends by itself are sessions (30 days without use) and the keys for invitations (12 weeks).
+
 ## Devices and people
 
 Each account has an identity key. It signs a certificate for each device. A client accepts a device in a group only with a valid certificate.
@@ -100,7 +108,9 @@ In *protected* channels each change of epoch stores the previous epoch key encry
 
 ## Messages
 
-`plaintext = signature + content + padding to a multiple of 256 bytes`
+`plaintext = certificate + signature + content + padding to a multiple of 1 KiB`
+
+So reactions, corrections and all ordinary messages have one or two lengths. Above 16 KiB the steps grow with the length, to at most an eighth of it.
 
 `stored = salt (32) | commitment (32) | AES-256-GCM ciphertext`
 
@@ -152,7 +162,9 @@ The **app lock** is something else. Its code is not part of any of these keys: i
 
 ## Between servers
 
-Requests are signed with ECDSA P-384 over receiver, time, random number and body. A request is refused if it is older than 120 seconds or was seen before.
+Requests are signed with ECDSA P-384 over receiver, time, random number and body. A request is refused if it is older than 120 seconds or was seen before, also after a restart.
+
+Messages in *Postcard* channels carry no signature of a person. So each server writes down keyed checksums of what its own people send to channels of another server, and compares them with what comes back. What they never wrote is replaced by a note. Other servers cannot check that: for them the word of the hub counts.
 
 ## Backups
 
@@ -171,7 +183,7 @@ account key with the public key, and can withdraw this at any time: then the ser
    For a *Sealed letter*, whoever creates it can choose that keys stay on the devices. Then nothing of it is in the archive. Clients from before this choice do not know it and archive all the same.
    After a new start by e-mail, a member who lets the person in gives them the past of *Letter* conversations again. So check by phone before.
 2. **Weak passwords can be guessed** by somebody who has the database and the master key, such as the operator.
-3. **A dishonest server can deliver a changed web client.** Installed apps do not have this problem.
+3. **A dishonest server can deliver a changed web client.** Installed apps do not have this problem. `deploy/web-package.sh compare` shows whether a server hands out the published files, but only to whoever runs it.
 4. **The first key of a person is trusted** until safety numbers are compared. There is no key transparency.
 5. **Metadata is visible** to the server: who, where, when, how much, names of channels.
 6. **Signatures remain provable** within the group. Relay offers no deniability.

@@ -173,6 +173,8 @@ The search looks through all your conversations. Encrypted messages are searched
 
 Use Relay on as many devices as you like, at the same time: computers with Windows, macOS and Linux, phones, tablets and browsers. Open it there and sign in. Your conversations and history appear by themselves, and your devices keep each other up to date: what you have read, favourites, categories, archive, picture, colours, language, and whose safety number you have compared. In *Settings → Your devices* you can sign out a device that you lost.
 
+**If it was stolen**, signing it out is not enough, because the thief may have your keys. Choose *A device was stolen* in the same place. You need your recovery code or a key file, and choose a new password. Your account then starts with new keys: the old password, code and key file are worth nothing any more. Your messages stay on this device. Your contacts are asked once whether it is really you, so call them.
+
 ## Never lose access
 
 Your messages are locked with your password. We cannot open them for you, so keep **at least two** of these:

@@ -56,6 +56,7 @@ Apps connect to `localhost:18081` (north) and `localhost:18082` (south); browser
 | What | Command |
 |---|---|
 | Libraries, server, command line | `cargo test --workspace --exclude relay-android` |
+| Damaged data, longer than usual | `RELAY_FUZZ_SECONDS=300 cargo test --release -p relay-fuzz` |
 | Checks | `cargo clippy --workspace --all-targets`, `npm run check` |
 | React components | `npm test` |
 | React client in the browser | `npm run build && npm run rust-app && npm run e2e` |
@@ -80,6 +81,10 @@ The browser tests are the same for both clients, so buttons and labels must be t
 iOS 27 ends apps that were built with Xcode 27 and do not use scenes. The window library of Dioxus 0.7 does not, so build with Xcode 26 until [this change](https://github.com/DioxusLabs/dioxus/pull/5893) is released.
 
 `.github/workflows/apps.yml` builds all of them, starts all except the one for Windows, and checks a picture of the first page. To give the apps to people you need your own signing certificates from Microsoft, Apple and Google; the workflow builds unsigned packages.
+
+For a tag such as `v0.2.0` the workflow also prepares a draft of a release, with checksums, a list of all parts and a proof of origin. It builds the web clients twice and stops if the files differ. `deploy/web-package.sh` does the same on your computer.
+
+The window of an installed app runs no program except its own: `page()` in `main.rs` sets the policy. So call functions of `dom.js` only through `dom.rs`, and never use `document::eval`; it does nothing in a release.
 
 ## Dialogs
 
@@ -112,5 +117,7 @@ Choices apply at once; texts need *Save*. What cannot be undone is last, in red,
 * Cryptography only in `relay-crypto`, rules about rights only in `relay-proto::policy`.
 * `docs/api.md` describes every request, field and value. `crates/relay-server/tests/api_doc.rs` compares it with the code, `crates/relay-crypto/tests/api_vectors.rs` checks the test vectors, and the browser tests run the small client from `docs/examples`.
 * No text in code. Add each text to all files in `locales/`; a test compares them.
+* Whatever reads data from others gets a place in `crates/relay-fuzz`.
+* Servers compare what their people sent with what comes back (`said` in `relay-store/src/peers.rs`). A new field in `Content` makes messages look forged to the sending server if the hub is older and drops it. So add fields for open channels only together with a new protocol number.
 * No `unsafe`, except in `relay-android` and in one function of `relay-plugin-sdk`.
 * No request to other servers, no fonts or scripts from outside.

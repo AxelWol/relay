@@ -19,6 +19,7 @@ pub const TABLES: &[&str] = &[
     "settings", "users", "cards", "credentials", "teams", "groups", "invites", "devices", "sessions", "key_packages", "team_members", "channels", "channel_members", "events", "blobs", "blob_trash", "vault", "peers", "peer_cursors", "plugins",
     "plugin_data", "webhooks", "reports", "audit", "email_codes", "retired_keys", "retired_credentials", "retired_vault", "group_members", "team_groups", "channel_groups", "avatars", "profile_news", "deleted_channels",
     "blocks", "requests", "first_contacts", "invited", "sign_in_tries", "security_notes", "codes_sent",
+    "sent_elsewhere", "peer_requests",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -344,6 +345,8 @@ pub async fn restore(url: &str, master: &Key, server: &str, data_dir: &Path, rep
     tx.commit().await?;
     db.close().await?;
 
+    // It belongs to what was there before. The server writes it down anew.
+    let _ = tokio::fs::remove_file(data_dir.join(crate::audit::HEAD_FILE)).await;
     let s = Store::connect(url, master, server).await?;
     let mark = Restored { id: Uuid::new_v4().simple().to_string(), backup_from: at, at: chrono::Utc::now() };
     s.set_setting("restored", Some(&mark)).await?;

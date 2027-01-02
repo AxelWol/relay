@@ -2,7 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::{Object, Reflect};
-use relay_client::{Client, Error, Key, Login, Register, Reset, Secret, client, web::WebStorage};
+use relay_client::{Client, Error, Key, Login, NewStart, Register, Reset, Secret, client, web::WebStorage};
 use relay_proto::SetAvatar;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_wasm_bindgen::Serializer;
@@ -98,6 +98,12 @@ impl RelayClient {
     /// Starts again with new keys. Resolves to `[client, recoveryCode]`.
     pub async fn reset_account(base: String, username: String, code: String, totp: Option<String>, password: String, device_name: String, allow_org_recovery: bool) -> Js<js_sys::Array> {
         let r = Client::reset_account(&base, Arc::new(WebStorage), Reset { username, code, totp, password, device_name, allow_org_recovery, cookie: true }).await.map_err(err)?;
+        Ok(js_sys::Array::of2(&Self(r.client).into(), &r.recovery_code.into()))
+    }
+    /// A device was stolen: replaces all keys and takes along what this one knows. Resolves to
+    /// `[client, recoveryCode]`; this client is signed out.
+    pub async fn new_identity(&self, kind: String, proof: JsValue, totp: Option<String>, password: String, device_name: String, allow_org_recovery: bool) -> Js<js_sys::Array> {
+        let r = self.0.new_identity(NewStart { proof: secret(&kind, proof)?, totp, password, device_name, allow_org_recovery, cookie: true }).await.map_err(err)?;
         Ok(js_sys::Array::of2(&Self(r.client).into(), &r.recovery_code.into()))
     }
     pub async fn resume() -> Js<Option<RelayClient>> {

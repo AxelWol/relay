@@ -695,6 +695,7 @@ pub(crate) async fn erase_event(c: &mut PgConnection, channel: ChannelId, id: Ev
     // An edit contains the text as well.
     sqlx::query("UPDATE events SET kind = 'deleted', payload = erased(id, kind, payload), search = NULL, device_id = NULL WHERE channel_id = $1 AND (id = $2 OR kind = 'message' AND payload->>'type' = 'edit' AND payload->>'target' = $2::text)").bind(channel.0).bind(id.0).execute(&mut *c).await?;
     sqlx::query("UPDATE cards SET published = false, event_id = NULL WHERE event_id = $1").bind(id.0).execute(&mut *c).await?;
+    sqlx::query("DELETE FROM sent_elsewhere WHERE channel_id = $1 AND $2 IN (event_id, target)").bind(channel.0).bind(id.0).execute(&mut *c).await?;
     sqlx::query("DELETE FROM blobs WHERE channel_id = $1 AND event_id = $2").bind(channel.0).bind(id.0).execute(c).await?;
     Ok(())
 }

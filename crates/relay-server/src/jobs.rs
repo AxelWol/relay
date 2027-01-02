@@ -87,6 +87,25 @@ fn until_stop(app: &Shared, job: impl Future<Output = ()> + Send + 'static) {
     });
 }
 
+/// Writes down the last entry of the audit log outside the database, and checks the one from before.
+async fn keep_head(app: &Shared) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use relay_store::audit::{read_head, write_head};
+    let old = read_head(&app.cfg.data_dir).await?;
+    if let Some(h) = &old && !app.store.audit_has(h).await? {
+        // The old value stays: it is the proof.
+        tracing::error!(entry = h.id, "AUDIT LOG: an entry was removed or changed in the database. Run: relay-admin audit verify");
+        return Ok(());
+    }
+    if app.store.audit_head().await?.is_none() && old.is_none() { app.store.audit("server", "audit.start", "", serde_json::json!({})).await?; }
+    let Some(h) = app.store.audit_head().await? else { return Ok(()) };
+    if old.as_ref() != Some(&h) { write_head(&app.cfg.data_dir, &h).await?; }
+    let day = chrono::Utc::now().date_naive();
+    let told = app.head_told.lock().unwrap_or_else(|e| e.into_inner()).replace(day);
+    // Whoever collects logs elsewhere has the value there as well.
+    if told != Some(day) { tracing::info!(value = %h, "last entry of the audit log"); }
+    Ok(())
+}
+
 /// Removes expired content and the files of deleted messages.
 pub async fn clean(app: &Shared) {
     match app.store.promote_newcomers().await {
@@ -98,6 +117,7 @@ pub async fn clean(app: &Shared) {
         Ok(c) => tracing::debug!(?c, "cleanup"),
         Err(e) => tracing::error!(error = %e, "cleanup failed"),
     }
+    if let Err(e) = keep_head(app).await { tracing::error!(error = %e, "the last entry of the audit log was not written down"); }
     match app.store.nameless().await {
         Ok(v) => for u in v { crate::federation::learn_name(app, &u).await },
         Err(e) => tracing::error!(error = %e, "missing names not found"),

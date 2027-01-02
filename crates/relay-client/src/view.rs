@@ -254,7 +254,7 @@ fn new_keys(st: &State, id: ChannelId, ch: &Chan) -> Vec<UserAddr> {
     let Ok(group) = st.device.members(id) else { return out };
     for i in ch.items.values().filter(|i| i.event.kind == EventKind::Membership) {
         let Ok(MembershipPayload::NewKeys { user }) = serde_json::from_value(i.event.payload.clone()) else { continue };
-        let is_new = |key: &B64| st.pins.get(&user).is_none_or(|p| (p.key == *key) == p.since.is_some_and(|s| s >= i.event.at));
+        let is_new = |key: &B64| st.pins.get(&user).is_none_or(|p| p.is(key) == p.since.is_some_and(|s| s >= i.event.at));
         let still = ch.info.as_ref().is_some_and(|c| c.role_of(&user).is_some());
         if &user != st.me() && still && !out.contains(&user) && !group.iter().any(|c| c.user == user && is_new(&c.identity_key)) {
             out.push(user);
@@ -453,6 +453,6 @@ pub(crate) fn person(st: &State, u: &UserAddr) -> PersonView {
     let pin: Option<&Pin> = st.pins.get(u);
     PersonView {
         user: u.clone(), known: pin.is_some(), verified: pin.is_some_and(|p| p.verified),
-        safety_number: pin.filter(|_| u != st.me()).map(|p| relay_crypto::identity::safety_number((st.me(), &st.account.identity.public), (u, &p.key.0))),
+        safety_number: pin.filter(|p| u != st.me() && !p.is_short()).map(|p| relay_crypto::identity::safety_number((st.me(), &st.account.identity.public), (u, &p.key.0))),
     }
 }

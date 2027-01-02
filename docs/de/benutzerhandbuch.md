@@ -173,6 +173,8 @@ Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden a
 
 Sie können Relay auf beliebig vielen Geräten gleichzeitig nutzen: Computer mit Windows, macOS und Linux, Telefone, Tablets und Browser. Öffnen Sie es dort und melden Sie sich an. Unterhaltungen und Verlauf erscheinen von selbst, und Ihre Geräte halten sich gegenseitig auf dem Stand: was gelesen ist, Favoriten, Kategorien, Archiv, Bild, Farben, Sprache und wessen Sicherheitsnummer Sie verglichen haben. In den Einstellungen melden Sie ein verlorenes Gerät ab.
 
+**Wurde es gestohlen**, reicht das Abmelden nicht, denn der Dieb hat vielleicht Ihre Schlüssel. Wählen Sie unter *Einstellungen → Ihre Geräte* den Punkt *Ein Gerät wurde gestohlen*. Sie brauchen Ihren Wiederherstellungscode oder eine Schlüsseldatei und wählen ein neues Passwort. Ihr Konto beginnt dann mit neuen Schlüsseln: Altes Passwort, alter Code und alte Schlüsseldatei sind nichts mehr wert. Ihre Nachrichten bleiben auf diesem Gerät. Ihre Kontakte werden einmal gefragt, ob Sie es wirklich sind. Rufen Sie sie deshalb an.
+
 ## Den Zugang nie verlieren
 
 Ihre Nachrichten sind mit Ihrem Passwort verschlossen. Niemand kann sie für Sie öffnen. Behalten Sie deshalb **mindestens zwei** dieser Schlüssel:
