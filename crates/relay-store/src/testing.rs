@@ -32,7 +32,8 @@ impl TestDb {
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.unwrap();
         admin.close().await;
         let url = format!("{}/{name}", admin_url());
-        let store = Store::connect(&url, &Key::from_slice(&TEST_KEY).unwrap(), server).await.unwrap();
+        let mut store = Store::connect(&url, &Key::from_slice(&TEST_KEY).unwrap(), server).await.unwrap();
+        store.rules = open_rules();
         Self { store, url, name }
     }
 
@@ -47,6 +48,12 @@ impl TestDb {
         let (token, _) = self.store.create_invite("test", role, None, None, 1, 1).await.unwrap();
         self.store.register(&registration(&self.store.server, name, Some(token)), Registration::Invite).await.unwrap()
     }
+}
+
+/// Everybody reaches everybody. Tests of privacy and limits use the real defaults instead.
+pub fn open_rules() -> Rules {
+    let privacy = Privacy { write_first: Reach::Everybody, add_me: Reach::Everybody, found_elsewhere: true, profile: Audience::Everybody, picture_elsewhere: true, typing: true, mail_names: true };
+    Rules { privacy, strangers: (1000, 1000), trusting: true, ..Rules::default() }
 }
 
 impl Store {
@@ -74,7 +81,7 @@ pub fn actor(u: &User) -> Actor {
     Actor { addr: u.info.user.clone(), role: u.info.role, device: None }
 }
 pub fn channel(level: SecurityLevel, visibility: Visibility) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false, keys_stay: false }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false, keys_stay: false, intro: String::new() }
 }
 pub fn message(text: &str) -> SendEvent {
     SendEvent::Message { id: EventId::new(), content: Content::text(text) }

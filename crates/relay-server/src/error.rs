@@ -11,11 +11,11 @@ pub fn fail(code: ErrorCode, message: impl Into<String>) -> Failure {
     let status = match code {
         ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
         ErrorCode::Unauthorized | ErrorCode::TotpRequired => StatusCode::UNAUTHORIZED,
-        ErrorCode::Forbidden | ErrorCode::WrongCode => StatusCode::FORBIDDEN,
+        ErrorCode::Forbidden | ErrorCode::WrongCode | ErrorCode::ConfirmNeeded => StatusCode::FORBIDDEN,
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::Conflict | ErrorCode::ByGroup | ErrorCode::StaleEpoch => StatusCode::CONFLICT,
-        ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::TooLarge | ErrorCode::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
+        ErrorCode::RateLimited | ErrorCode::TooManyPeople => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PeerUnavailable => StatusCode::BAD_GATEWAY,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -41,6 +41,8 @@ impl From<StoreError> for Failure {
             StoreError::ByGroup => ErrorCode::ByGroup,
             StoreError::WrongCode => ErrorCode::WrongCode,
             StoreError::StaleEpoch(_) => ErrorCode::StaleEpoch,
+            StoreError::TooMany(_) => ErrorCode::TooManyPeople,
+            StoreError::NoSpace(_) => ErrorCode::StorageFull,
             StoreError::Invalid(_) => ErrorCode::BadRequest,
             StoreError::Db(_) | StoreError::Corrupt(_) | StoreError::Io(_) => return internal(e),
         };

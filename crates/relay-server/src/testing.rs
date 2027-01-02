@@ -2,7 +2,7 @@
 
 use crate::{App, Shared, router};
 use relay_proto::*;
-use relay_store::{Config, testing::{TEST_KEY, TestDb}};
+use relay_store::{Config, Limits, Rate, testing::{TEST_KEY, TestDb, open_rules}};
 use std::net::SocketAddr;
 
 pub struct TestServer {
@@ -10,6 +10,16 @@ pub struct TestServer {
     pub app: Shared,
     db: Option<TestDb>,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// Tests are much faster than people.
+pub fn no_limits() -> Limits {
+    let r = Rate { burst: 1e6, per_minute: 1e6 };
+    Limits { send: r, create: r, add: r, search: r, group: r, upload: r, group_mb: 1e6 }
+}
+/// A server as people get it, with the real limits and defaults.
+pub fn as_delivered(c: &mut Config) {
+    (c.limits, c.rules) = (Limits::default(), relay_store::Rules { open: true, ..Default::default() });
 }
 
 impl TestServer {
@@ -24,6 +34,7 @@ impl TestServer {
             server: name.into(), display_name: "Test".into(), database_url: db.url.clone(), master_key: relay_crypto::Key::from_slice(&key).unwrap(),
             listen: String::new(), data_dir: std::env::temp_dir().join(format!("relay-test-{}", DeviceId::new())), profile: CryptoProfile::default(),
             registration: Registration::Member, mail: None, max_upload: 20 * 1024 * 1024, imprint_url: None, privacy_url: None, trust_proxy: false, audit_days: 365, requests_per_minute: 1e6, sign_ups_per_hour: 120.0,
+            limits: no_limits(), rules: open_rules(),
         };
         change(&mut cfg);
         let listener = tokio::net::TcpListener::bind(if cfg.listen.is_empty() { "127.0.0.1:0" } else { &cfg.listen }).await.unwrap();
@@ -122,12 +133,14 @@ impl Mailbox {
     pub fn all(&self) -> Vec<String> {
         self.letters.lock().unwrap().clone()
     }
-    /// Waits until there are `n` letters and returns the last one.
+    /// All letters apart from those about changes to an account.
+    pub fn others(&self) -> Vec<String> {
+        self.all().into_iter().filter(|l| !["Security of your account", "Sicherheit Ihres Kontos"].iter().any(|s| l.contains(s))).collect()
+    }
+    /// Waits until there are `n` letters, without those about changes, and returns the last one.
     pub async fn letter(&self, n: usize) -> String {
         for _ in 0..200 {
-            if self.all().len() >= n {
-                return self.all()[n - 1].clone();
-            }
+            if let Some(l) = self.others().into_iter().nth(n - 1) { return l; }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         panic!("letter {n} never came");

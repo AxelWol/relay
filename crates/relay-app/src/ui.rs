@@ -81,6 +81,8 @@ pub fn Field(
     label: String, mut value: Signal<String>, #[props(default)] hint: Option<String>, #[props(default = "text")] kind: &'static str, #[props(default)] required: bool,
     #[props(default)] optional: bool, #[props(default)] focus: bool, #[props(default)] mono: bool, #[props(default = "off")] autocomplete: &'static str,
     #[props(default)] name: Option<&'static str>, #[props(default)] pattern: Option<&'static str>, #[props(default)] inputmode: Option<&'static str>, #[props(default)] minlength: Option<i64>, #[props(default)] min: Option<i64>, #[props(default)] max: Option<i64>, #[props(default)] lower: bool,
+    // What the box says that makes a secret readable.
+    #[props(default)] reveal: Option<String>,
 ) -> Element {
     let id = use_id();
     let mut show = use_signal(|| false);
@@ -97,7 +99,7 @@ pub fn Field(
                 "data-focus": if focus { "" },
                 onmounted: move |_| if focus { dom::relay_focus(&id.peek()) },
             }
-            if secret { Check { label: t("auth.show_password"), checked: show(), onchange: move |v| show.set(v) } }
+            if secret { Check { label: reveal.clone().unwrap_or_else(|| t("auth.show_password")), checked: show(), onchange: move |v| show.set(v) } }
         }
     }
 }
@@ -385,10 +387,10 @@ mod tests {
     /// A wrong name would only show as an empty place.
     #[test]
     fn every_icon_exists() {
-        let code = [include_str!("admin.rs"), include_str!("arrange.rs"), include_str!("conversation.rs"), include_str!("details.rs"), include_str!("lists.rs"), include_str!("people.rs"), include_str!("settings.rs"), include_str!("sidebar.rs"), include_str!("ui.rs")].concat();
+        let code = [include_str!("admin.rs"), include_str!("arrange.rs"), include_str!("conversation.rs"), include_str!("details.rs"), include_str!("lists.rs"), include_str!("people.rs"), include_str!("privacy.rs"), include_str!("requests.rs"), include_str!("settings.rs"), include_str!("sidebar.rs"), include_str!("ui.rs")].concat();
         let used: Vec<&str> = ["icon: \"", "Icon { name: \""].iter().flat_map(|mark| code.split(mark).skip(1)).filter_map(|rest| rest.split('"').next()).filter(|n| n.chars().all(|c| c.is_ascii_lowercase())).collect();
         assert!(used.len() > 20, "{used:?}");
-        let areas = ["profile", "look", "notices", "security", "devices", "data", "overview", "accounts", "groups", "teams", "channels", "settings", "log", "open", "closed"];
+        let areas = ["profile", "look", "notices", "privacy", "reports", "security", "devices", "data", "overview", "accounts", "groups", "teams", "channels", "settings", "log", "open", "closed"];
         for name in used.into_iter().chain(areas) { assert!(!super::icon(name).is_empty(), "{name}"); }
     }
 }

@@ -45,6 +45,8 @@ Il pulsante con la persona e il più, sopra una conversazione, aggiunge persone.
 * **Inizia una nuova conversazione con tutti:** non vedono nulla di ciò che è stato scritto finora.
 * **Aggiungile a questa conversazione:** possono leggere tutto ciò che è stato scritto prima. Funziona fino a 10 persone.
 
+Alle persone con cui non hai nessun team o canale in comune viene chiesto prima. Finché non accettano, compaiono nei dettagli con la nota *richiesta inviata*.
+
 ### Formato, emoji, menzioni e comandi
 
 I pulsanti sotto il campo del messaggio fanno tutto questo per te. Oppure digita tu i segni:
@@ -100,7 +102,7 @@ Immagini, video e PDF appaiono in piccolo nel messaggio. **Fai clic su uno per v
 * **Scorri**, o usa le frecce, per passare all'immagine, al video o alla pagina seguente. Attraversa tutto ciò che è caricato nella conversazione.
 * **Esc** la chiude.
 
-I file grandi vengono caricati solo quando li apri.
+I file grandi vengono caricati solo quando li apri, e così tutti i file di persone che non conosci bene. Prima di inviare, Relay rimuove luogo, ora e dispositivo da foto, video e file PDF. Sotto il file puoi scegliere di inviare l'originale. Entrambe le cose si cambiano in *Impostazioni → Protezione dei dati*.
 
 ## Il tuo elenco
 
@@ -120,7 +122,7 @@ Solo tu vedi com'è ordinato il tuo elenco, ed è uguale su tutti i tuoi disposi
 
 ## La tua immagine
 
-Senza immagine, Relay mostra le tue iniziali. In *Impostazioni → Profilo* puoi usare una foto o scegliere uno dei visi disegnati. La vedono tutti quelli con cui parli. Non è cifrata end-to-end.
+Senza immagine, Relay mostra le tue iniziali. In *Impostazioni → Profilo* puoi usare una foto o scegliere uno dei visi disegnati. Gli altri la vedono solo se avete un team o un canale in comune; puoi cambiarlo in *Impostazioni → Protezione dei dati*. Non è cifrata end-to-end.
 
 ## La tua scheda
 
@@ -165,7 +167,7 @@ Su telefoni e tablet l'app non può ancora avvisarti. Lì usa l'e-mail.
 
 ## Ricerca
 
-La ricerca attraversa tutte le tue conversazioni. I messaggi cifrati vengono cercati sul tuo dispositivo, quindi la prima volta può durare un po'. *Cerca anche nell'archivio* include ciò che tu o altri avete archiviato.
+La ricerca attraversa tutte le tue conversazioni. I messaggi cifrati vengono cercati sul tuo dispositivo, quindi la prima volta può durare un po'. *Cerca anche nell'archivio* include ciò che tu o altri avete archiviato. Nelle *cartoline* cerca anche il server, che così viene a sapere le parole. Puoi disattivarlo in *Impostazioni → Protezione dei dati*.
 
 ## Un altro dispositivo
 
@@ -192,10 +194,35 @@ In *Impostazioni → Accesso e sicurezza*:
 
 * **Passkey:** accedi con l'impronta, il viso o una chiave di sicurezza. Alcuni browser e dispositivi non la supportano per gli account cifrati, e le app installate non ancora.
 * **Secondo fattore:** un codice da un'app sul telefono, in aggiunta alla password.
+* **Blocco dell'app:** un codice breve per questo dispositivo, in *Impostazioni → Protezione dei dati*. Tiene fuori gli altri se lasci il dispositivo sbloccato. Se lo dimentichi, esci e accedi di nuovo.
+
+Se qualcuno cambia la tua password o accede da un nuovo dispositivo, te lo dicono tutti i tuoi dispositivi, e ricevi un'e-mail se hai inserito un indirizzo. Se non sei stato tu, scegli *Non l'ho fatto io*.
 
 **È davvero la persona giusta?** Apri una persona e confrontate il numero di sicurezza al telefono. Se i numeri sono uguali, nessuno ascolta nel mezzo. Se Relay avvisa che una chiave è cambiata, chiedi alla persona al telefono prima di continuare.
 
 La pagina web viene dal tuo server. Se devi proteggerti dal gestore del server, usa l'app installata.
+
+## Persone sconosciute
+
+**Richieste:** chi non ha nessun team o canale in comune con te non può semplicemente scriverti. Compare sotto *Richieste* in cima al tuo elenco, con nome, server e una breve presentazione. Non viene a sapere se l'hai vista. Accetta, rifiuta, blocca o segnala. Quando scrivi a qualcuno per la prima volta, puoi presentarti allo stesso modo. I gestori dei server possono leggere questa presentazione.
+
+**Blocca:** nel menu *•••* di una conversazione privata e su ogni persona. Chi è bloccato non può scriverti né aggiungerti da nessuna parte, e non lo viene a sapere. Nei canali comuni i suoi messaggi sono nascosti. Puoi bloccare anche un intero server. L'elenco è in *Impostazioni → Protezione dei dati*.
+
+**Segnala:** informa l'amministrazione del tuo server su una persona. Scegli tu quali messaggi potrà vedere.
+
+### Riconoscere le truffe
+
+I truffatori fanno spesso le stesse cose:
+
+* Ti mettono fretta o ti chiedono di tenerlo segreto.
+* Chiedono soldi, buoni regalo o criptovalute, spesso con una storia triste o avvincente.
+* Chiedono un codice o una password. Nessuna persona onesta ne ha bisogno.
+* Scrivono con il nome di qualcuno che conosci, da un account nuovo o da un altro server.
+* Vogliono presto continuare in un'altra app.
+
+**Che cosa aiuta:** Chiama la persona a un numero che hai già. Blocca e segnala chi mente. Se hai già pagato, chiama subito la banca e la polizia.
+
+Se un messaggio di una persona nuova somiglia a questo, Relay ti avvisa. Se ne accorge il tuo dispositivo e non viene inviato nulla.
 
 ## Accessibilità
 
@@ -203,7 +230,7 @@ Relay funziona con tastiera e lettori di schermo, in colori chiari e scuri e con
 
 ## Impostazioni
 
-*Impostazioni*, in fondo all'elenco, ha sette aree. Sui computer i loro nomi sono a sinistra; sui telefoni sono dietro il pulsante ☰ in alto.
+*Impostazioni*, in fondo all'elenco, ha otto aree. Sui computer i loro nomi sono a sinistra; sui telefoni sono dietro il pulsante ☰ in alto.
 
 | Area | Che cosa fai lì |
 |---|---|
@@ -211,6 +238,7 @@ Relay funziona con tastiera e lettori di schermo, in colori chiari e scuri e con
 | La mia scheda | Presentarti agli altri |
 | Aspetto | Lingua e colori |
 | Notifiche | Sui tuoi dispositivi e per e-mail, il tuo indirizzo e-mail |
+| Protezione dei dati | Chi può scriverti, che cosa sanno gli altri e il server, blocco dell'app, che cosa viene salvato |
 | Accesso e sicurezza | Password, secondo fattore, passkey, codice di recupero, file di chiave |
 | I tuoi dispositivi | Vedere dove hai effettuato l'accesso e disconnettere un dispositivo |
 | I tuoi dati | Scaricare tutto, cancellare il tuo account |

@@ -10,10 +10,15 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Data | Purpose | Readable for the operator | Until |
 |---|---|---|---|
 | User name, displayed name, role | Account | yes | erasure |
+| Choices under *Data protection*: who can write, who sees the picture, typing | The server has to keep to them | yes, without what only the apps need | erasure |
+| People and servers that somebody has blocked | Protection | yes | removed by the person, or erasure |
+| Requests from strangers, with their introduction; who has approached whom for the first time | Protection from nuisance and scams | **yes** | 30 days |
+| Notes about changes to the account, at most 20 | Security | yes | closed by the person, 30 days |
+| Attempts to sign in, by name and network | Security | no, only keyed hashes | 30 days |
 | Profile picture, only if somebody chooses one | Recognising each other | yes, also on connected servers with common channels | removed by the person, or erasure |
 | Favourites, categories, folded groups, archive, colours, language in the app | Same view on all devices | **no** | erasure |
 | Sealed keys, ways to sign in | Sign-in, encryption | no | erasure |
-| Devices, last use | Security | yes | signed out, unused for 30 days (adjustable) or erasure |
+| Devices with the name that the person chose, last use | Security | yes | signed out, unused for 30 days (adjustable) or erasure |
 | Sessions | Sign-in | yes, without token | end or expiry |
 | E-mail address, only if somebody enters one | Notices, new password | **no** in the database (sealed with the master key); yes for whoever controls the running server | removed by the person, or erasure |
 | Choice of notifications, language | Notices, welcome bot | yes | erasure |
@@ -24,13 +29,13 @@ You are the *controller*. Relay is software, not a service: the developers recei
 | Messages and files in *Postcard* channels | Communication | **yes** | deletion or storage period |
 | Questions to the welcome bot and its answers, only if you [switch it on](../admin-guide.md#welcome-new-people) | Help | **yes** | deletion by the person, erasure or storage period |
 | Messages and files in *Letter* and *Sealed letter* channels | Communication | no; sender, time and size: yes | deletion or storage period |
-| Reports | Moderation | yes | by you |
+| Reports: reason, person, the messages that were chosen for it | Moderation | **yes**, also those from encrypted channels | until you close them |
 | Audit log | Proof | yes | 365 days, `RELAY_AUDIT_DAYS` |
 | Network addresses | Limits against attacks | in memory only | minutes |
 
-No phone numbers, no log of requests. An e-mail address is never required.
+No phone numbers, no log of requests. An e-mail address is never required. Everybody sees what is stored about them, and how much, in *Settings → Data protection*.
 
-**Notices by e-mail** go through your mail server and that of the receiver. They contain names of open channels and numbers, never a message, a sender or the name of an encrypted conversation. Name your mail provider among the recipients.
+**Notices by e-mail** go through your mail server and that of the receiver. They say that there is something new, and nothing else. Whoever chooses that gets the names of open channels and numbers, never a message, a sender or the name of an encrypted conversation. Name your mail provider among the recipients.
 
 ## Principles
 
@@ -43,7 +48,7 @@ No phone numbers, no log of requests. An e-mail address is never required.
 | 15, 20, access and portability | *Settings → Download my data*, `relay-admin privacy export` | Answer within a month |
 | 16, rectification | Name and messages can be changed | |
 | 17, erasure | *Settings → Erase account*, `relay-admin privacy erase` | Check whether you have a duty to keep something |
-| 25, by design and default | Private and encrypted by default, federation off | |
+| 25, by design and default | Private and encrypted by default, federation off. Strangers have to ask; pictures only for people with a common team or channel; not to be found from other servers; place, time and device removed from files | Decide whether stricter defaults fit, under *Server settings → Data protection for everybody* |
 | 28, processors | | Contract with your hosting company |
 | 30, records | Template below | Keep it |
 | 32, security | [Threat model](../security/threat-model.md) | Updates, backups, access to the machine |
@@ -99,6 +104,8 @@ channels. If you switch on recovery by the organisation, regulate who may use it
 | Operator reads messages | medium | Letter and Sealed letter channels | low; web client: trust in the operator |
 | Backup is stolen | high | Encrypted contents, master key kept separately, encrypted disk | low |
 | Account is taken over | high | Second factor, passkeys, lockout, end sessions. By e-mail only the account, never earlier encrypted messages | medium |
+| People are bothered or cheated by strangers | medium | Requests, blocking, warnings on the device, reports | low |
+| Photos give away where somebody lives | medium | Place, time and device are removed before sending | low |
 | Data are kept too long | medium | Storage periods | low, if they are set |
 | Monitoring of employees | medium | No evaluation, rules with the works council | low |
 | Access is lost | medium | Recovery code, key file, passkeys, e-mail, optional recovery | low |

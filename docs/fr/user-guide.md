@@ -45,6 +45,8 @@ Le bouton avec la personne et le plus, au-dessus d'une conversation, ajoute des 
 * **Commencer une nouvelle conversation avec tout le monde :** elles ne voient rien de ce qui a été écrit jusque-là.
 * **Les ajouter à cette conversation :** elles peuvent lire tout ce qui a été écrit avant. Cela fonctionne jusqu'à 10 personnes.
 
+Les personnes avec qui vous n'avez ni équipe ni canal en commun doivent d'abord accepter. Jusque-là, elles figurent dans les détails avec la mention *demande envoyée*.
+
 ### Mise en forme, emojis, mentions et commandes
 
 Les boutons sous le champ de message font tout cela pour vous. Vous pouvez aussi taper les signes :
@@ -100,7 +102,7 @@ Les images, les vidéos et les PDF apparaissent en petit dans le message. **Cliq
 * **Faites défiler**, ou utilisez les flèches, pour passer à l'image, à la vidéo ou à la page suivante. Cela parcourt tout ce qui est chargé dans la conversation.
 * **Échap** la ferme.
 
-Les gros fichiers ne sont chargés que lorsque vous les ouvrez.
+Les gros fichiers ne sont chargés que lorsque vous les ouvrez, de même que tous les fichiers de personnes que vous connaissez peu. Avant l'envoi, Relay retire le lieu, l'heure et l'appareil des photos, des films et des fichiers PDF. Sous le fichier, vous pouvez choisir d'envoyer l'original. *Paramètres → Protection des données* permet de changer les deux.
 
 ## Votre liste
 
@@ -120,7 +122,7 @@ Vous seul voyez comment votre liste est organisée, et elle est la même sur tou
 
 ## Votre image
 
-Sans image, Relay montre vos initiales. Sous *Paramètres → Profil*, vous pouvez utiliser une photo ou choisir l'un des visages dessinés. Toutes les personnes à qui vous écrivez la voient. Elle n'est pas chiffrée de bout en bout.
+Sans image, Relay montre vos initiales. Sous *Paramètres → Profil*, vous pouvez utiliser une photo ou choisir l'un des visages dessinés. Les autres ne la voient que si vous avez une équipe ou un canal en commun ; *Paramètres → Protection des données* permet de changer cela. Elle n'est pas chiffrée de bout en bout.
 
 ## Votre carte
 
@@ -165,7 +167,7 @@ Sur les téléphones et les tablettes, l'application ne peut pas encore vous ave
 
 ## Recherche
 
-La recherche parcourt toutes vos conversations. Les messages chiffrés sont cherchés sur votre appareil ; la première fois peut donc durer un peu. *Chercher aussi dans les archives* inclut ce que vous ou d'autres avez archivé.
+La recherche parcourt toutes vos conversations. Les messages chiffrés sont cherchés sur votre appareil ; la première fois peut donc durer un peu. *Chercher aussi dans les archives* inclut ce que vous ou d'autres avez archivé. Dans les *cartes postales*, le serveur cherche aussi et apprend donc les mots. *Paramètres → Protection des données* permet de désactiver cela.
 
 ## Un autre appareil
 
@@ -192,10 +194,35 @@ Sous *Paramètres → Connexion et sécurité* :
 
 * **Clé d'accès (passkey) :** connectez-vous par empreinte digitale, visage ou clé de sécurité. Certains navigateurs et appareils ne le permettent pas pour les comptes chiffrés, et les applications installées pas encore.
 * **Second facteur :** un code d'une application sur votre téléphone, en plus du mot de passe.
+* **Verrouillage de l'application :** un code court pour cet appareil, sous *Paramètres → Protection des données*. Il protège si vous laissez l'appareil ouvert. En cas d'oubli, déconnectez-vous puis reconnectez-vous.
+
+Si quelqu'un change votre mot de passe ou se connecte sur un nouvel appareil, tous vos appareils vous le disent, et vous recevez un e-mail si vous avez indiqué une adresse. Si ce n'était pas vous, choisissez *Ce n'était pas moi*.
 
 **Est-ce vraiment la bonne personne ?** Ouvrez une personne et comparez le numéro de sécurité par téléphone. Si les numéros sont identiques, personne n'écoute entre vous. Si Relay avertit qu'une clé a changé, demandez à la personne par téléphone avant de continuer.
 
 La page web vient de votre serveur. Si vous devez vous protéger de l'exploitant du serveur, utilisez l'application installée.
+
+## Personnes inconnues
+
+**Demandes :** une personne avec qui vous n'avez ni équipe ni canal en commun ne peut pas simplement vous écrire. Elle apparaît sous *Demandes* en haut de votre liste, avec son nom, son serveur et une courte présentation. Elle ne sait pas si vous l'avez vue. Acceptez, refusez, bloquez ou signalez. Quand vous écrivez à quelqu'un pour la première fois, vous pouvez vous présenter de la même façon. Les exploitants des serveurs peuvent lire cette présentation.
+
+**Bloquer :** dans le menu *•••* d'une conversation privée et pour chaque personne. Une personne bloquée ne peut ni vous écrire ni vous ajouter quelque part, et n'en sait rien. Dans les canaux communs, ses messages sont masqués. Vous pouvez aussi bloquer un serveur entier. La liste est sous *Paramètres → Protection des données*.
+
+**Signaler :** informe l'administration de votre serveur au sujet d'une personne. Vous choisissez les messages qu'elle pourra voir.
+
+### Reconnaître une arnaque
+
+Les escrocs procèdent souvent de la même façon :
+
+* Ils vous pressent ou vous demandent de garder le secret.
+* Ils demandent de l'argent, des cartes cadeaux ou des cryptomonnaies, souvent avec une histoire triste ou palpitante.
+* Ils demandent un code ou un mot de passe. Aucune personne honnête n'en a besoin.
+* Ils écrivent sous le nom de quelqu'un que vous connaissez, depuis un nouveau compte ou un autre serveur.
+* Ils veulent vite continuer dans une autre application.
+
+**Ce qui aide :** Appelez la personne à un numéro que vous avez déjà. Bloquez et signalez qui ment. Si vous avez déjà payé, appelez tout de suite votre banque et la police.
+
+Si un message d'une nouvelle personne y ressemble, Relay vous avertit. C'est votre appareil qui le remarque ; rien n'est envoyé.
 
 ## Accessibilité
 
@@ -203,7 +230,7 @@ Relay fonctionne avec le clavier et les lecteurs d'écran, en couleurs claires e
 
 ## Paramètres
 
-*Paramètres*, en bas de la liste, comprend sept rubriques. Sur les ordinateurs, leurs noms sont à gauche ; sur les téléphones, ils sont derrière le bouton ☰ en haut.
+*Paramètres*, en bas de la liste, comprend huit rubriques. Sur les ordinateurs, leurs noms sont à gauche ; sur les téléphones, ils sont derrière le bouton ☰ en haut.
 
 | Rubrique | Ce que vous y faites |
 |---|---|
@@ -211,6 +238,7 @@ Relay fonctionne avec le clavier et les lecteurs d'écran, en couleurs claires e
 | Ma carte | Vous présenter aux autres |
 | Affichage | Langue et couleurs |
 | Notifications | Sur vos appareils et par e-mail, votre adresse e-mail |
+| Protection des données | Qui peut vous écrire, ce qu'apprennent les autres et le serveur, verrouillage, ce qui est enregistré |
 | Connexion et sécurité | Mot de passe, second facteur, clé d'accès, code de récupération, fichier de clé |
 | Vos appareils | Voir où vous êtes connecté et déconnecter un appareil |
 | Vos données | Tout télécharger, effacer votre compte |

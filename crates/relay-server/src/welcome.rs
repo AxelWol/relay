@@ -137,6 +137,7 @@ fn start(l: &str, role: ServerRole, cards: bool) -> String {
         (role != ServerRole::Guest).then(|| text(l, "bot.start_channel", &[("button", &format!("*{}*", t("side.discover")))])),
         (!limited).then(|| text(l, "bot.start_write", &[("button", &format!("*{}*", t("side.new_message")))])),
         Some(text(l, "bot.start_signs", &[("open", &format!("*{}*", t("level.open"))), ("letter", &format!("*{}*", t("level.protected"))), ("sealed", &format!("*{}*", t("level.confidential")))])),
+        Some(text(l, "bot.start_scam", &[("command", &format!("`/guide {}`", text(l, "scam.title", &[]).to_lowercase()))])),
         Some(text(l, "bot.start_notices", &[("where", &at("set.notices"))])),
         Some(t("bot.start_device")),
     ];
@@ -154,7 +155,7 @@ mod tests {
     #[test]
     fn everybody_gets_an_answer_in_their_language() {
         for l in ALL {
-            for (role, steps) in [(ServerRole::Member, 8), (ServerRole::Newcomer, 7), (ServerRole::Guest, 6)] {
+            for (role, steps) in [(ServerRole::Member, 9), (ServerRole::Newcomer, 8), (ServerRole::Guest, 7)] {
                 let s = reply(l, role, "/start").unwrap();
                 let n = blocks(&s).into_iter().find_map(|b| if let Block::List { start: Some(1), items } = b { Some(items.len()) } else { None });
                 assert_eq!(n, Some(steps), "{l}: {s}");

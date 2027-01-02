@@ -21,7 +21,7 @@ async fn login(s: &TestServer, name: &str) -> Client {
     Client::login(&s.url, disk(), Login { username: name.into(), secret: Secret::Password(PW.into()), totp: None, device_name: "Phone".into(), cookie: false }).await.unwrap()
 }
 fn channel(name: &str, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, intro: String::new(), keys_stay: false, members: vec![] }
 }
 async fn sync(c: &Client) { for _ in 0..6 { if !matches!(c.poll(0).await, Ok(true)) { break } } }
 async fn shown(c: &Client, ch: ChannelId) -> Vec<MessageView> {
@@ -155,7 +155,7 @@ async fn a_swapped_group_gets_no_messages() {
         if v.can_read.iter().any(|u| u.name() == "mallory") {
             assert_eq!(v.strangers.len(), 1, "the app says who is too many");
             assert_eq!(code(anna.send(ch, Content::text("nur fuer ben")).await), "strangers");
-            assert_eq!(code(anna.upload(ch, "a.txt", "text/plain", None, vec![1]).await), "strangers");
+            assert_eq!(code(anna.upload(ch, "a.txt", "text/plain", None, vec![1], false).await), "strangers");
         }
         // Whatever the spy can work out, it reads nothing, neither new nor old.
         let mut known = vec![spy.epoch_key(ch).unwrap()];
@@ -192,7 +192,7 @@ async fn no_server_turns_encryption_off() {
             let v = view(c, ch).await;
             assert!(v.level_changed && v.info.level.is_e2ee());
             assert_eq!(code(c.send(ch, Content::text("klartext")).await), "level_changed");
-            assert_eq!(code(c.upload(ch, "a.txt", "text/plain", None, b"klartext".to_vec()).await), "level_changed");
+            assert_eq!(code(c.upload(ch, "a.txt", "text/plain", None, b"klartext".to_vec(), false).await), "level_changed");
         }
         sql!(s, "UPDATE channels SET level = 'protected', hub = 'a.test', version = version + 1 WHERE id = $1", ch.0);
     }

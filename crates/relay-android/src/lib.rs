@@ -70,6 +70,20 @@ pub fn bars(env: &mut JNIEnv, activity: &JObject, dark: bool) {
     };
     if set().is_err() { let _ = env.exception_clear(); }
 }
+/// `shots`: the system takes no pictures of the window, nobody sees it on a shared screen.
+/// `cover`: no picture of it in the list of open apps. Only Android 13 and newer have that on its
+/// own; older ones get the first for both. Has to run on the main thread.
+pub fn protect(env: &mut JNIEnv, activity: &JObject, shots: bool, cover: bool) {
+    const SECURE: i32 = 0x2000;
+    let old = cover && env.call_method(activity, "setRecentsScreenshotEnabled", "(Z)V", &[JValue::Bool(0)]).is_err();
+    if old || env.exception_check().unwrap_or(true) { let _ = env.exception_clear(); }
+    if !cover && env.call_method(activity, "setRecentsScreenshotEnabled", "(Z)V", &[JValue::Bool(1)]).is_err() { let _ = env.exception_clear(); }
+    let mut set = || -> Result<(), Error> {
+        let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        env.call_method(window, if shots || old { "addFlags" } else { "clearFlags" }, "(I)V", &[JValue::Int(SECURE)])?.v()
+    };
+    if set().is_err() { let _ = env.exception_clear(); }
+}
 /// Seals with a key that never leaves the Android Keystore.
 pub fn seal(data: &[u8]) -> Result<Vec<u8>, String> {
     with(|env, _| {

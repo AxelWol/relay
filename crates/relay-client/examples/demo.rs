@@ -20,7 +20,7 @@ const PEOPLE: [(&str, &str, ServerRole); 4] = [
 const PASSWORD: &str = "korrekt pferd batterie";
 
 fn channel(name: &str, topic: &str, visibility: Visibility, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, newcomers: false, intro: String::new(), keys_stay: false, members: vec![] }
 }
 fn pdf(text: &str) -> Vec<u8> {
     let body = format!("BT /F 24 Tf 40 320 Td ({text}) Tj ET");
@@ -77,8 +77,8 @@ async fn fill(s: &TestServer) -> Result<()> {
     let question = say(ben, plan, "Did you see the new plan for the garden?").await?;
     let picture = include_bytes!("../../../docs/images/preview.png").to_vec();
     let files = vec![
-        ben.upload(plan, "plan.png", "image/png", Some("Screenshot of the garden plan with beds, shed and pond".into()), picture).await?,
-        ben.upload(plan, "offer.pdf", "application/pdf", None, pdf("Offer: 12 fruit trees")).await?,
+        ben.upload(plan, "plan.png", "image/png", Some("Screenshot of the garden plan with beds, shed and pond".into()), picture, false).await?,
+        ben.upload(plan, "offer.pdf", "application/pdf", None, pdf("Offer: 12 fruit trees"), false).await?,
     ];
     ben.send(plan, Content::Text { body: "Here it is, with the offer.".into(), reply_to: None, mentions: vec![], attachments: files }).await?;
     catch_up(carla).await?;

@@ -75,6 +75,16 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
                     }
                 }
             }
+            if !c.info.invited.is_empty() {
+                ul { class: "plain-list",
+                    for i in c.info.invited.clone() {
+                        li { key: "{i.user}", class: "row",
+                            span { class: "grow", "{i.display_name}" br {} span { class: "quiet small", {short(&i.user)} } } span { class: "tag", {t("req.asked")} }
+                            if c.can.remove { IconButton { icon: "close", label: tv("details.remove", &[("name", &i.display_name)]), onclick: { let u = i.user.clone(); move |()| remove(u.clone()) } } }
+                        }
+                    }
+                }
+            }
             if c.info.member_count > 20 { More { shown, total, loaded: !large || (paged.loaded)(), onmore: move |()| if large { paged.more() } else { many += 50 } } }
             if c.can.add && !channel { button { onclick: move |_| adding.set(true), {t("add.title")} " …" } }
             if adding() { AddPeople { c: c.clone(), onclose: added } }

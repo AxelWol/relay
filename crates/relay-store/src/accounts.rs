@@ -7,14 +7,14 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row, postgres::PgRow, types::Json};
 use uuid::Uuid;
 
-/// Wrong attempts before an account pauses. The pause doubles up to an hour.
-const FREE_ATTEMPTS: i32 = 5;
-pub(crate) const SESSION_DAYS: i32 = 30;
+pub const SESSION_DAYS: i32 = 30;
 pub const MAX_KEY_PACKAGES: i64 = 100;
 /// Key packages are valid for 84 days. Devices replace them after this time…
 const RENEW_KEYS_DAYS: i32 = 60;
 /// … and nobody gets one that is older than this.
 const USE_KEYS_DAYS: i32 = 83;
+/// With fewer single-use ones than this, a device sends new ones.
+pub const FEW_KEYS: i64 = 20;
 
 #[derive(Debug, Clone)]
 pub struct User {
@@ -32,8 +32,8 @@ pub struct Session {
 #[derive(Debug)]
 pub enum LoginOutcome {
     Ok { user: Box<User>, sealed_account_key: B64, sealed_identity: B64, identity_key: B64 },
-    /// Same answer for unknown users and wrong passwords.
-    Denied,
+    /// Same answer for unknown users and wrong passwords. `warn`: the owner should hear of it.
+    Denied { warn: Option<Uuid> },
     TotpNeeded,
     Locked,
 }
@@ -144,6 +144,29 @@ impl Store {
             .bind(like).bind(limit).fetch_all(&self.pool).await?.iter().map(|r| self.user_row(r)).collect()
     }
 
+    /// People as `viewer` may see them: the picture and who administers the server only with a
+    /// common channel or team, unless somebody shows them to everybody.
+    pub async fn people(&self, viewer: &User, query: &str, limit: i64) -> Result<Vec<UserInfo>> {
+        let like = format!("%{}%", query.replace(['\\', '%', '_'], ""));
+        sqlx::query("SELECT id,username,display_name,role,deactivated,avatar, (id = $3 OR coalesce(privacy->>'profile', $4) = 'everybody'
+                 OR EXISTS (SELECT 1 FROM channel_members m JOIN channel_members n USING (channel_id) WHERE m.member = '@' || username || ':' || $5 AND n.member = $6)
+                 OR EXISTS (SELECT 1 FROM team_members m JOIN team_members n USING (team_id) WHERE m.user_id = users.id AND n.user_id = $3)) AS known
+             FROM users WHERE NOT erased AND NOT deactivated AND (username ILIKE $1 OR display_name ILIKE $1) ORDER BY username <> $7, username LIMIT $2")
+            .bind(like).bind(limit).bind(viewer.id).bind(self.usual_privacy().profile.as_str()).bind(&self.server).bind(viewer.info.user.to_string()).bind(query).fetch_all(&self.pool).await?.iter().map(|r| {
+                let i = self.user_row(r)?.info;
+                Ok(if r.try_get("known")? { i } else { UserInfo { avatar: None, role: if i.role == ServerRole::Admin { ServerRole::Member } else { i.role }, ..i } })
+            }).collect()
+    }
+
+    /// One person as `viewer` may see them. Guests find only people they have something to do with.
+    pub async fn person(&self, viewer: &User, username: &str) -> Result<Profile> {
+        let info = self.people(viewer, username, 1000).await?.into_iter().find(|i| i.user.name() == username).ok_or(StoreError::NotFound)?;
+        let (since, known): (DateTime<Utc>, bool) = sqlx::query_as("SELECT date_trunc('day', created_at, 'UTC'), username = $2 OR EXISTS (SELECT 1 FROM channel_members m JOIN channel_members n USING (channel_id) WHERE m.member = '@' || username || ':' || $3 AND n.member = '@' || $2 || ':' || $3) FROM users WHERE username = $1")
+            .bind(username).bind(viewer.info.user.name()).bind(&self.server).fetch_one(&self.pool).await?;
+        if viewer.info.role.is_limited() && !known { return Err(StoreError::NotFound); }
+        Ok(Profile { user: info, since: Some(since) })
+    }
+
     /// What a client needs to derive its keys. Unknown users get plausible, stable answers so the
     /// response does not reveal who has an account.
     pub async fn prelogin(&self, username: &str) -> Result<PreloginResponse> {
@@ -164,16 +187,18 @@ impl Store {
         Ok(PreloginResponse { credentials })
     }
 
-    pub async fn login(&self, r: &LoginRequest) -> Result<LoginOutcome> {
+    /// `network`: where the attempt comes from. Somebody who guesses in one network does not lock
+    /// the owner out in another. Names that nobody has get the same answers after the same work.
+    pub async fn login(&self, r: &LoginRequest, network: &str) -> Result<LoginOutcome> {
+        let name = r.username.to_ascii_lowercase();
         let mut tx = self.pool.begin().await?;
-        let Some(u) = sqlx::query("SELECT *, coalesce(locked_until > now(), false) AS locked FROM users WHERE username = $1 AND NOT erased FOR UPDATE")
-            .bind(r.username.to_ascii_lowercase()).fetch_optional(&mut *tx).await? else {
-            return Ok(LoginOutcome::Denied);
-        };
-        if u.try_get("locked")? {
+        let tries = self.tries(&mut tx, &name, network).await?;
+        if tries.locked {
+            tx.commit().await?;
             return Ok(LoginOutcome::Locked);
         }
-        let id: Uuid = u.try_get("id")?;
+        let u = sqlx::query("SELECT * FROM users WHERE username = $1 AND NOT erased FOR UPDATE").bind(&name).fetch_optional(&mut *tx).await?;
+        let id: Uuid = u.as_ref().map_or(Ok(Uuid::nil()), |u| u.try_get("id"))?;
         let mac = self.mac("auth", &[id.as_bytes(), &r.auth_key.0]);
         let creds = sqlx::query("SELECT auth_mac, sealed_key FROM credentials WHERE user_id = $1 AND kind = $2")
             .bind(id).bind(r.kind.as_str()).fetch_all(&mut *tx).await?;
@@ -183,11 +208,18 @@ impl Store {
                 hit = Some(c.try_get("sealed_key")?);
             }
         }
-        let deactivated: bool = u.try_get("deactivated")?;
-        let mut denied = hit.is_none() || deactivated;
+        let Some((u, hit)) = u.zip(hit) else {
+            let warn = self.tried_wrong(&mut tx, &tries).await?.then_some(id).filter(|i| !i.is_nil());
+            tx.commit().await?;
+            return Ok(LoginOutcome::Denied { warn });
+        };
+        let mut denied = u.try_get("deactivated")?;
         let mut totp_step: i64 = u.try_get("totp_last_step")?;
         if !denied && let Some(sealed) = u.try_get::<Option<Vec<u8>>, _>("totp_secret")? {
-            let Some(code) = &r.totp else { return Ok(LoginOutcome::TotpNeeded) };
+            let Some(code) = &r.totp else {
+                tx.commit().await?;
+                return Ok(LoginOutcome::TotpNeeded);
+            };
             let secret = self.open_totp(id, &sealed)?;
             match totp::verify(&secret, code, Utc::now().timestamp() as u64, totp_step as u64) {
                 Some(s) => totp_step = s as i64,
@@ -195,17 +227,14 @@ impl Store {
             }
         }
         if denied {
-            let failed: i32 = u.try_get::<i32, _>("failed_logins")? + 1;
-            let secs = if failed < FREE_ATTEMPTS { 0 } else { (30i64 << (failed - FREE_ATTEMPTS).min(7)).min(3600) };
-            sqlx::query("UPDATE users SET failed_logins = $2, locked_until = CASE WHEN $3 > 0 THEN now() + make_interval(secs => $3) END WHERE id = $1")
-                .bind(id).bind(failed).bind(secs as f64).execute(&mut *tx).await?;
+            let warn = self.tried_wrong(&mut tx, &tries).await?.then_some(id);
             tx.commit().await?;
-            return Ok(LoginOutcome::Denied);
+            return Ok(LoginOutcome::Denied { warn });
         }
-        sqlx::query("UPDATE users SET failed_logins = 0, locked_until = NULL, totp_last_step = $2 WHERE id = $1")
-            .bind(id).bind(totp_step).execute(&mut *tx).await?;
+        self.tried_right(&mut tx, &tries).await?;
+        sqlx::query("UPDATE users SET totp_last_step = $2 WHERE id = $1").bind(id).bind(totp_step).execute(&mut *tx).await?;
         tx.commit().await?;
-        let sealed = primitives::open(&self.seal_key, &[b"credential", id.as_bytes()], &hit.expect("checked above"))
+        let sealed = primitives::open(&self.seal_key, &[b"credential", id.as_bytes()], &hit)
             .map_err(|_| StoreError::Corrupt("sealed account key; is this the right server key?".into()))?;
         Ok(LoginOutcome::Ok {
             user: Box::new(self.user_row(&u)?),
@@ -250,7 +279,8 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM credentials WHERE user_id = $1 AND kind = 'recovery_code'").bind(user).execute(&mut *tx).await?;
         self.insert_credential(&mut tx, user, c).await?;
-        sqlx::query("UPDATE users SET totp_secret = NULL, failed_logins = 0, locked_until = NULL WHERE id = $1").bind(user).execute(&mut *tx).await?;
+        let name: String = sqlx::query_scalar("UPDATE users SET totp_secret = NULL WHERE id = $1 RETURNING username").bind(user).fetch_one(&mut *tx).await?;
+        self.forget_tries(&mut tx, &[name]).await?;
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
@@ -295,7 +325,8 @@ impl Store {
 
     pub async fn create_session(&self, user: Uuid, device: Option<DeviceId>, label: &str) -> Result<String> {
         let token = new_token();
-        sqlx::query("INSERT INTO sessions (token_hash,user_id,device_id,label,expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5))")
+        // Whoever gets a session has just proved who they are.
+        sqlx::query("INSERT INTO sessions (token_hash,user_id,device_id,label,expires_at,confirmed_at) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5), now())")
             .bind(token_hash(&token)).bind(user).bind(device.map(|d| d.0)).bind(label.chars().take(100).collect::<String>()).bind(self.session_days())
             .execute(&self.pool).await?;
         Ok(token)
@@ -330,6 +361,7 @@ impl Store {
             return Err(StoreError::invalid("the device certificate does not match the account"));
         }
         let mut tx = self.pool.begin().await?;
+        Self::room_for_device(&mut tx, s.user.id).await?;
         insert_device(&mut tx, s.user.id, d).await?;
         sqlx::query("UPDATE sessions SET device_id = $2 WHERE token_hash = $1").bind(&s.token_hash).bind(d.id.0).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -342,9 +374,13 @@ impl Store {
                 Ok(DeviceInfo { id, name: r.try_get("name")?, created_at: r.try_get("created_at")?, last_seen: r.try_get("last_seen")?, current: s.device == Some(id) })
             }).collect()
     }
-    /// Signs a device out for good.
-    pub async fn remove_device(&self, user: Uuid, d: DeviceId) -> Result<()> {
-        let n = sqlx::query("DELETE FROM devices WHERE id = $1 AND user_id = $2").bind(d.0).bind(user).execute(&self.pool).await?.rows_affected();
+    /// Signs a device out for good. Returns its name.
+    pub async fn remove_device(&self, user: Uuid, d: DeviceId) -> Result<String> {
+        sqlx::query_scalar("DELETE FROM devices WHERE id = $1 AND user_id = $2 RETURNING name").bind(d.0).bind(user).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)
+    }
+    pub async fn rename_device(&self, user: Uuid, d: DeviceId, name: &str) -> Result<()> {
+        let name = clean_name(name).ok_or_else(|| StoreError::invalid("the name is empty or too long"))?;
+        let n = sqlx::query("UPDATE devices SET name = $3 WHERE id = $1 AND user_id = $2").bind(d.0).bind(user).bind(name).execute(&self.pool).await?.rows_affected();
         if n == 0 { Err(StoreError::NotFound) } else { Ok(()) }
     }
 
@@ -369,26 +405,28 @@ impl Store {
         tx.commit().await?;
         self.key_package_count(device).await
     }
-    /// How many single-use ones are left that will not expire soon. Zero if the reusable one is old,
-    /// so that the device replaces that, too.
+    /// How many single-use ones are left that will not expire soon. Zero if the reusable one is old
+    /// or was handed out, so that the device replaces that, too; at most once an hour, or others
+    /// could keep a device busy.
     pub async fn key_package_count(&self, device: DeviceId) -> Result<i64> {
-        Ok(sqlx::query_scalar("SELECT CASE WHEN bool_or(last_resort AND NOT fresh) THEN 0 ELSE count(*) FILTER (WHERE fresh AND NOT last_resort) END FROM (SELECT last_resort, created_at > now() - make_interval(days => $2) AS fresh FROM key_packages WHERE device_id = $1) k")
+        Ok(sqlx::query_scalar("SELECT CASE WHEN bool_or(last_resort AND (NOT fresh OR used_at IS NOT NULL AND created_at < now() - interval '1 hour')) THEN 0 ELSE count(*) FILTER (WHERE fresh AND NOT last_resort) END FROM (SELECT last_resort, used_at, created_at, created_at > now() - make_interval(days => $2) AS fresh FROM key_packages WHERE device_id = $1) k")
             .bind(device.0).bind(RENEW_KEYS_DAYS).fetch_one(&self.pool).await?)
     }
 
     /// Hands out one key package per device. Single-use ones are handed out only once. A device
-    /// without any that is still valid is left out.
-    pub async fn claim_keys(&self, username: &str) -> Result<ClaimedKeys> {
+    /// without any that is still valid is left out. Not `once`: somebody asks so often that they
+    /// get only the reusable ones, so that enough single-use ones are left for others.
+    pub async fn claim_keys(&self, username: &str, once: bool) -> Result<ClaimedKeys> {
         let mut tx = self.pool.begin().await?;
         let u = sqlx::query("SELECT id, identity_key FROM users WHERE username = $1 AND NOT deactivated AND NOT erased").bind(username).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM devices WHERE user_id = $1 ORDER BY id").bind(u.try_get::<Uuid, _>("id")?).fetch_all(&mut *tx).await?;
         let mut devices = vec![];
         for d in ids {
-            let once: Option<Vec<u8>> = sqlx::query_scalar("DELETE FROM key_packages WHERE id = (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort AND created_at > now() - make_interval(days => $2) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING package")
-                .bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await?;
-            let p = match once {
+            let single: Option<Vec<u8>> = if !once { None } else { sqlx::query_scalar("DELETE FROM key_packages WHERE id = (SELECT id FROM key_packages WHERE device_id = $1 AND NOT last_resort AND created_at > now() - make_interval(days => $2) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING package")
+                .bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await? };
+            let p = match single {
                 Some(p) => Some(p),
-                None => sqlx::query_scalar("SELECT package FROM key_packages WHERE device_id = $1 AND last_resort AND created_at > now() - make_interval(days => $2)").bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await?,
+                None => sqlx::query_scalar("UPDATE key_packages SET used_at = coalesce(used_at, now()) WHERE device_id = $1 AND last_resort AND created_at > now() - make_interval(days => $2) RETURNING package").bind(d).bind(USE_KEYS_DAYS).fetch_optional(&mut *tx).await?,
             };
             devices.extend(p.map(|p: Vec<u8>| ClaimedDevice { device: DeviceId(d), key_package: p.into() }));
         }

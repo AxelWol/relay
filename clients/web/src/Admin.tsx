@@ -9,11 +9,11 @@ import { askBot, core, useRelay } from './relay';
 import { Invite } from './Settings';
 import { TeamMembers } from './Sidebar';
 import { logo } from './theme';
-import type { Account, AuditEntry, ChannelRow, GroupInfo, Overview, ServerRole, Settings, TeamRow } from './types';
-import { Adder, type Area as Place, Check, Choice, Field, Form, Group, Icon, IconButton, LongField, Panes, Problem, Select, useAsk, useTask } from './ui';
+import type { Account, AuditEntry, ChannelRow, GroupInfo, Overview, Privacy, ReportRow, ServerRole, Settings, TeamRow } from './types';
+import { Adder, type Area as Place, Check, Choice, Field, Form, Group, Icon, IconButton, Line, LongField, Panes, Problem, Select, useAsk, useTask } from './ui';
 
 // People and what they share, then the server itself.
-const AREAS = ['overview', 'accounts', 'groups', 'teams', 'channels', 'settings', 'log'] as const;
+const AREAS = ['overview', 'accounts', 'groups', 'teams', 'channels', 'reports', 'settings', 'log'] as const;
 type Area = (typeof AREAS)[number];
 
 export function Admin({ onClose }: { onClose: () => void }) {
@@ -29,6 +29,7 @@ export function Admin({ onClose }: { onClose: () => void }) {
       {area === 'groups' && <Groups />}
       {area === 'teams' && <TeamsArea />}
       {area === 'channels' && <Channels />}
+      {area === 'reports' && <Reports />}
       {area === 'log' && <Log />}
     </Panes>
   );
@@ -55,6 +56,7 @@ function OverviewArea({ onGo }: { onGo: (a: Area, newcomers?: boolean) => void }
             {row(t('admin.o_newcomers'), o.newcomers, () => onGo('accounts', true))}
             {row(t('admin.teams'), o.stats.teams, () => onGo('teams'))}
             {row(t('admin.o_channels'), t('admin.o_channels_value', { all: o.stats.channels, encrypted: o.stats.encrypted_channels }), () => onGo('channels'))}
+            {row(t('admin.reports'), o.reports, () => onGo('reports'))}
             {row(t('admin.o_files'), t('admin.o_files_value', { n: o.stats.files, size: size(o.stats.file_bytes) }))}
           </>)}
           {facts(t('admin.o_running'), <>
@@ -107,6 +109,8 @@ function SettingsArea({ onClose }: { onClose: () => void }) {
   const text = (k: 'display_name' | 'brand_color' | 'imprint_url' | 'privacy_url') => (x: string) => put({ [k]: x || null });
   const number = (k: 'newcomer_days' | 'retention_days' | 'max_upload_mb' | 'session_days') => (x: string) => put({ [k]: x ? Number(x) : null });
   const yes = (k: 'teams_by_admins' | 'channels_by_admins' | 'email_notices' | 'email_reset' | 'welcome_bot' | 'cards') => (x: boolean) => put({ [k]: x });
+  /** What is not stricter than usual is not stored at all. */
+  const guard = (c: { [K in keyof Privacy]?: Privacy[K] | undefined }) => put({ privacy: Object.fromEntries(Object.entries({ ...s.privacy, ...c }).filter(([, x]) => x !== undefined)) });
   const save = async () => {
     const n = await core.api('PUT', '/v1/admin/settings', { ...s, welcome_message: s.welcome_message?.trim() || null, default_groups: groups.map((g) => g.id) }) as NonNullable<typeof now>;
     setNow(n);
@@ -153,6 +157,11 @@ function SettingsArea({ onClose }: { onClose: () => void }) {
         <Check label={t('admin.s_teams')} checked={!!v('teams_by_admins')} onChange={yes('teams_by_admins')} />
         <Check label={t('admin.s_channels')} hint={t('admin.s_channels_hint')} checked={!!v('channels_by_admins')} onChange={yes('channels_by_admins')} />
         <Field label={t('admin.s_retention')} hint={t('admin.s_retention_hint')} type="number" min={1} max={36500} value={String(s.retention_days ?? '')} onChange={number('retention_days')} optional />
+      </Group>
+      <Group title={t('admin.s_people')} text={t('admin.s_people_text')}>
+        <Select label={t('admin.s_write')} value={s.privacy.write_first === 'nobody' ? 'nobody' : ''} options={[['', t('admin.s_write_shared')], ['nobody', t('priv.nobody')]]} onChange={(x) => guard({ write_first: x ? 'nobody' : undefined })} />
+        <Check label={t('admin.s_picture')} checked={s.privacy.picture_elsewhere !== false} onChange={(x) => guard({ picture_elsewhere: x ? undefined : false })} />
+        <Check label={t('admin.s_typing')} checked={s.privacy.typing !== false} onChange={(x) => guard({ typing: x ? undefined : false })} />
       </Group>
       <Group title={t('admin.o_mail')}>
         <Check label={t('admin.s_email_notices')} checked={!!v('email_notices')} onChange={yes('email_notices')} />
@@ -424,6 +433,45 @@ function ChannelPane({ c, reload }: { c: ChannelRow; reload: () => Promise<void>
           <p>{t('admin.c_delete_text', { name: c.name })}</p>
           <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />
         </Form>
+      )}
+    </>
+  );
+}
+
+function Reports() {
+  const [list, setList] = useState<ReportRow[]>();
+  const task = useTask();
+  const ask = useAsk();
+  const { run } = task;
+  const { snapshot } = useRelay();
+  const load = useCallback(() => run(async () => setList(await core.api('GET', '/v1/admin/reports', undefined) as ReportRow[])), [run]);
+  useEffect(() => void load(), [load]);
+  const close = async (r: ReportRow) => {
+    if (!await ask(t('admin.r_done_ask'), t('admin.r_done'))) return;
+    await run(async () => core.api('DELETE', `/v1/admin/reports/${r.id}`, undefined));
+    await load();
+  };
+  return (
+    <>
+      <p>{t('admin.r_text')}</p>
+      <Problem text={task.error} />
+      {list && !list.length && <p className="quiet">{t('admin.r_none')}</p>}
+      {!!list?.length && (
+        <ul className="box">
+          {list.map((r) => (
+            <li key={r.id}>
+              <Line title={r.accused ? short(r.accused) : r.channel} text={<>{r.reason}<br />{r.reporter === `@system:${snapshot?.server.server}` ? '' : t('admin.r_by', { name: short(r.reporter) })} <time dateTime={r.created_at}>{dateTime(r.created_at)}</time></>}
+                action={<button aria-label={t('req.of', { action: t('admin.r_done'), name: short(r.accused) })} onClick={() => void close(r)}>{t('admin.r_done')}</button>}>
+                {(r.messages.length > 0 || r.excerpt) && (
+                  <>
+                    {r.messages.map((m) => <blockquote key={m.event} className="intro">{m.text}<br /><span className="quiet small">{t(m.proven ? 'admin.r_proven' : 'admin.r_open')}</span></blockquote>)}
+                    {!r.messages.length && <blockquote className="intro">{r.excerpt}<br /><span className="quiet small">{t('admin.r_open')}</span></blockquote>}
+                  </>
+                )}
+              </Line>
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );

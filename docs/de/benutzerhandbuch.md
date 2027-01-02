@@ -45,6 +45,8 @@ Die Schaltfläche mit der Person und dem Plus über einer Unterhaltung nimmt Per
 * **Neue Unterhaltung mit allen beginnen:** Die Neuen sehen nichts von dem, was bisher geschrieben wurde.
 * **In diese Unterhaltung aufnehmen:** Sie können alles lesen, was vorher geschrieben wurde. Das geht mit bis zu 10 Personen.
 
+Wer mit Ihnen kein Team und keinen Kanal gemeinsam hat, wird zuerst gefragt. Bis zur Zusage steht die Person in den Details mit dem Hinweis *wurde gefragt*.
+
 ### Format, Emojis, Erwähnungen und Befehle
 
 Die Schaltflächen unter dem Textfeld nehmen Ihnen das alles ab. Oder Sie tippen die Zeichen selbst:
@@ -100,7 +102,7 @@ Bilder, Videos und PDF-Dateien erscheinen klein in der Nachricht. **Ein Klick ze
 * **Blättern** Sie mit dem Mausrad oder den Pfeiltasten zum nächsten Bild, Video oder zur nächsten Seite. So kommen Sie durch alles, was in der Unterhaltung geladen ist.
 * **Escape** schließt das Fenster.
 
-Große Dateien werden erst geladen, wenn Sie sie öffnen.
+Große Dateien werden erst geladen, wenn Sie sie öffnen, ebenso alle Dateien von Menschen, die Sie nicht näher kennen. Vor dem Senden entfernt Relay Ort, Zeit und Gerät aus Fotos, Filmen und PDF-Dateien. Unter der Datei können Sie wählen, dass das Original gesendet wird. Beides ändern Sie in den Einstellungen unter *Datenschutz*.
 
 ## Ihre Liste
 
@@ -120,7 +122,7 @@ Wie Ihre Liste geordnet ist, sehen nur Sie, und sie ist auf allen Ihren Geräten
 
 ## Ihr Bild
 
-Ohne Bild zeigt Relay Ihre Initialen. In den Einstellungen unter *Profil* verwenden Sie ein Foto oder wählen eines der gezeichneten Gesichter. Alle, mit denen Sie schreiben, sehen es. Es ist nicht Ende-zu-Ende-verschlüsselt.
+Ohne Bild zeigt Relay Ihre Initialen. In den Einstellungen unter *Profil* verwenden Sie ein Foto oder wählen eines der gezeichneten Gesichter. Andere sehen es nur, wenn Sie ein Team oder einen Kanal gemeinsam haben; das ändern Sie in den Einstellungen unter *Datenschutz*. Es ist nicht Ende-zu-Ende-verschlüsselt.
 
 ## Ihre Karte
 
@@ -165,7 +167,7 @@ Auf Telefonen und Tablets kann die App noch nicht benachrichtigen. Nutzen Sie do
 
 ## Suche
 
-Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden auf Ihrem Gerät durchsucht; das erste Mal kann deshalb etwas dauern. *Auch im Archiv suchen* bezieht ein, was archiviert ist.
+Die Suche umfasst alle Ihre Unterhaltungen. Verschlüsselte Nachrichten werden auf Ihrem Gerät durchsucht; das erste Mal kann deshalb etwas dauern. *Auch im Archiv suchen* bezieht ein, was archiviert ist. In *Postkarten* sucht auch der Server und erfährt dabei die Wörter. In den Einstellungen unter *Datenschutz* schalten Sie das ab.
 
 ## Ein weiteres Gerät
 
@@ -192,10 +194,35 @@ In den Einstellungen:
 
 * **Passkey:** Anmelden mit Fingerabdruck, Gesicht oder Sicherheitsschlüssel. Manche Browser und Geräte unterstützen das für verschlüsselte Konten nicht, die installierten Apps noch gar nicht.
 * **Zweiter Faktor:** zusätzlich zum Passwort ein Code aus einer App auf Ihrem Telefon.
+* **App-Sperre:** ein kurzer Code für dieses Gerät, in den Einstellungen unter *Datenschutz*. Er hält andere fern, wenn Sie das Gerät offen liegen lassen. Haben Sie ihn vergessen, melden Sie sich ab und wieder an.
+
+Ändert jemand Ihr Passwort oder meldet sich auf einem neuen Gerät an, sagen es Ihnen alle Ihre Geräte, und Sie bekommen eine E-Mail, wenn Sie eine Adresse eingetragen haben. Waren Sie das nicht, wählen Sie *Das war ich nicht*.
 
 **Sind Sie es wirklich?** Öffnen Sie eine Person und vergleichen Sie am Telefon die Sicherheitsnummer. Ist sie gleich, hört niemand dazwischen mit. Warnt Relay vor einem geänderten Schlüssel, fragen Sie die Person erst am Telefon.
 
 Die Webseite kommt von Ihrem Server. Müssen Sie sich vor dem Betreiber schützen, nehmen Sie die installierte App.
+
+## Unbekannte Personen
+
+**Anfragen:** Wer mit Ihnen kein Team und keinen Kanal gemeinsam hat, kann Ihnen nicht einfach schreiben. Die Person erscheint oben in Ihrer Liste unter *Anfragen*, mit Name, Server und einer kurzen Vorstellung. Sie erfährt nicht, ob Sie das gesehen haben. Nehmen Sie an, lehnen Sie ab, blockieren oder melden Sie. Schreiben Sie selbst jemandem zum ersten Mal, können Sie sich genauso vorstellen. Die Betreiber der Server können diese Vorstellung lesen.
+
+**Blockieren:** im Menü *•••* einer privaten Unterhaltung und bei jeder Person. Wen Sie blockiert haben, der kann Ihnen nicht schreiben, Sie nirgends hinzufügen und erfährt nichts davon. In gemeinsamen Kanälen sind die Nachrichten ausgeblendet. Sie können auch einen ganzen Server blockieren. Die Liste finden Sie in den Einstellungen unter *Datenschutz*.
+
+**Melden:** informiert die Administration Ihres Servers über eine Person. Sie wählen, welche Nachrichten diese zu sehen bekommt.
+
+### Betrug erkennen
+
+Betrüger gehen oft gleich vor:
+
+* Sie drängen zur Eile oder bitten um Verschwiegenheit.
+* Sie bitten um Geld, Gutscheinkarten oder Kryptowährung, oft mit einer traurigen oder aufregenden Geschichte.
+* Sie fragen nach einem Code oder Passwort. Niemand, der es ehrlich meint, braucht das.
+* Sie schreiben unter dem Namen von jemandem, den Sie kennen, mit einem neuen Konto oder von einem anderen Server.
+* Sie wollen bald in einer anderen App weiterschreiben.
+
+**Das hilft:** Rufen Sie die Person unter einer Nummer an, die Sie schon haben. Blockieren und melden Sie, wer lügt. Haben Sie schon bezahlt, rufen Sie sofort Ihre Bank und die Polizei an.
+
+Sieht eine Nachricht von jemand Neuem danach aus, warnt Relay Sie. Das erkennt Ihr Gerät selbst, gesendet wird nichts.
 
 ## Barrierefreiheit
 
@@ -203,7 +230,7 @@ Relay funktioniert mit Tastatur und Screenreader, in hellen und dunklen Farben u
 
 ## Einstellungen
 
-Die *Einstellungen* unten in der Liste haben sieben Bereiche. Am Computer stehen ihre Namen links, auf dem Telefon hinter der Taste ☰ oben.
+Die *Einstellungen* unten in der Liste haben acht Bereiche. Am Computer stehen ihre Namen links, auf dem Telefon hinter der Taste ☰ oben.
 
 | Bereich | Was Sie dort tun |
 |---|---|
@@ -211,6 +238,7 @@ Die *Einstellungen* unten in der Liste haben sieben Bereiche. Am Computer stehen
 | Meine Karte | Sich den anderen vorstellen |
 | Darstellung | Sprache und Farben |
 | Benachrichtigungen | Auf Ihren Geräten und per E-Mail, Ihre E-Mail-Adresse |
+| Datenschutz | Wer Ihnen schreiben kann, was andere und der Server erfahren, App-Sperre, was gespeichert ist |
 | Anmeldung und Sicherheit | Passwort, zweiter Faktor, Passkey, Wiederherstellungscode, Schlüsseldatei |
 | Ihre Geräte | Sehen, wo Sie angemeldet sind, und ein Gerät abmelden |
 | Ihre Daten | Alles herunterladen, Ihr Konto löschen |

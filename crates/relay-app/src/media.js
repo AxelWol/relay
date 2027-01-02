@@ -30,6 +30,13 @@ function edges(d, e) {
 }
 
 /** Shows the dialog without blocking the page behind it. */
+/** Whether loading costs nothing. Where the browser does not tell, only computers count as such. */
+export function relay_wifi() {
+  const c = navigator.connection;
+  if (c?.saveData) return false;
+  return c?.type ? ['wifi', 'ethernet'].includes(c.type) : matchMedia('(pointer: fine)').matches;
+}
+
 export function relay_viewer_open(id) {
   const d = document.getElementById(id);
   if (!d || d.open) return;

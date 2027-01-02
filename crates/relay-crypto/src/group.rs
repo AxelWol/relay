@@ -313,6 +313,11 @@ impl Device {
     pub fn join_by_itself(&self, channel: ChannelId, group_info: &B64) -> Result<(Change, DeviceCertificate)> {
         self.or_back(|| self.enter(channel, group_info))
     }
+    /// Whether this device is in the group that somebody describes. The certificate appears in the
+    /// public state exactly as we wrote it.
+    pub fn is_in(&self, group_info: &B64) -> bool {
+        serde_json::to_vec(&self.certificate).is_ok_and(|own| group_info.0.windows(own.len()).any(|w| w == own))
+    }
     fn enter(&self, channel: ChannelId, group_info: &B64) -> Result<(Change, DeviceCertificate)> {
         let MlsMessageBodyIn::GroupInfo(info) = parse(&group_info.0)?.extract() else {
             return Err(CryptoError::Malformed("group info"));
@@ -337,10 +342,8 @@ impl Device {
         let all = members(self.suite, &g)?;
         let mine = |c: &DeviceCertificate| c.user == self.certificate.user && c.identity_key == self.certificate.identity_key;
         // This device may be a member already and only have lost its state; MLS then replaces the
-        // old entry. The certificate appears in the public group state exactly as we wrote it.
-        let own = serde_json::to_vec(&self.certificate).map_err(err)?;
-        let returning = group_info.0.windows(own.len()).any(|w| w == own);
-        if !returning && !all.iter().any(|(_, c)| mine(c) && c.device != self.id()) {
+        // old entry.
+        if !self.is_in(group_info) && !all.iter().any(|(_, c)| mine(c) && c.device != self.id()) {
             // The others would reject the commit anyway.
             return Err(CryptoError::NoGroup);
         }

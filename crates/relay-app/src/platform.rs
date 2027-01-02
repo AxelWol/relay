@@ -6,6 +6,27 @@ use std::sync::Arc;
 
 pub const WEB: bool = cfg!(target_arch = "wasm32");
 pub const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+/// Whether the app can keep others from taking pictures of it.
+pub const SHOTS: bool = cfg!(any(target_os = "android", all(feature = "desktop", any(windows, target_os = "macos"))));
+
+/// `shots`: no screenshots. `cover`: nothing to see in the list of open apps, where the system makes its own picture.
+pub fn protect(shots: bool, cover: bool) {
+    #[cfg(target_os = "android")]
+    dioxus::mobile::wry::prelude::dispatch(move |env, activity, _| relay_android::protect(env, activity, shots, cover));
+    #[cfg(all(feature = "desktop", any(windows, target_os = "macos")))]
+    dioxus::desktop::window().set_content_protection(shots);
+    let _ = (shots, cover);
+}
+
+static WIFI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(feature = "desktop"));
+/// Whether loading costs nothing. Until it is known, it does.
+pub fn wifi() -> bool { WIFI.load(std::sync::atomic::Ordering::Relaxed) }
+pub async fn learn_wifi() {
+    #[cfg(target_arch = "wasm32")]
+    WIFI.store(crate::dom::relay_wifi(), std::sync::atomic::Ordering::Relaxed);
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "desktop")))]
+    WIFI.store(crate::dom::relay_wifi().await, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// The look to use for what the person chose: `auto`, `light` or `dark`.
 pub fn look(chosen: String) -> String {
@@ -54,7 +75,7 @@ mod imp {
     pub fn language() -> String { relay_languages().split(',').next().unwrap_or("en").to_owned() }
     pub fn invite() -> String { relay_invite() }
     pub fn server() -> Option<String> { Some(relay_origin()) }
-    pub fn device_name() -> String { super::browser_name(&relay_agent()) }
+    pub fn device_name() -> String { crate::texts::t(super::kind_of(&relay_agent())) }
     pub fn media(bytes: &[u8], mime: &str) -> String { relay_url(bytes, mime) }
     pub fn free(url: &str) { relay_free(url); }
     /// A PDF that a worker without any keys has opened.
@@ -315,10 +336,7 @@ mod imp {
     }
     pub fn invite() -> String { String::new() }
     pub fn server() -> Option<String> { None }
-    pub fn device_name() -> String {
-        let os = match std::env::consts::OS { "windows" => "Windows", "macos" => "macOS", "linux" => "Linux", "android" => "Android", "ios" => "iOS", o => o };
-        format!("Relay ({os})")
-    }
+    pub fn device_name() -> String { crate::texts::t(if PHONE { "device.phone" } else { "device.computer" }) }
     pub fn media(bytes: &[u8], mime: &str) -> String {
         format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
     }
@@ -406,15 +424,12 @@ fn mime_of(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A name people recognise in the list of their devices.
+/// The server sees the name of a device, so it does not tell which browser and system somebody
+/// uses. Whoever has several devices of a kind gives them names of their own.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn browser_name(ua: &str) -> String {
-    let first = |v: &[(&str, &'static str)]| v.iter().find(|(k, _)| ua.contains(k)).map(|(_, n)| *n);
-    let b = first(&[("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")]).unwrap_or("Browser");
-    match first(&[("Android", "Android"), ("iPhone", "iOS"), ("iPad", "iOS"), ("Windows", "Windows"), ("Mac OS", "macOS"), ("Linux", "Linux")]) {
-        Some(s) => format!("{b} ({s})"),
-        None => b.into(),
-    }
+fn kind_of(ua: &str) -> &'static str {
+    let has = |w: &str| ua.contains(w);
+    if has("iPad") || has("Tablet") || has("Android") && !has("Mobile") { "device.tablet" } else if has("Mobile") || has("iPhone") || has("Android") { "device.phone" } else { "device.computer" }
 }
 /// A name somebody else chose must not lead out of the folder or hide its real ending.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -445,8 +460,10 @@ mod tests {
         assert_eq!(mime_of("png"), None);
     }
     #[test]
-    fn browsers() {
-        assert_eq!(browser_name("Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/537 Edg/140"), "Edge (Windows)");
+    fn kinds_of_devices() {
+        for (agent, kind) in [("Windows NT 10.0) Chrome/140 Safari/537 Edg/140", "computer"), ("iPhone) Version/26 Safari/605", "phone"), ("Linux; Android 16; Pixel 7) Chrome/140 Mobile", "phone"), ("Linux; Android 16; SM-X) Chrome/140", "tablet"), ("iPad) Version/26", "tablet")] {
+            assert_eq!(kind_of(agent), format!("device.{kind}"));
+        }
     }
     #[tokio::test]
     async fn state_survives_only_with_the_key() {

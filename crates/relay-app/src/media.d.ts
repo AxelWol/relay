@@ -1,3 +1,5 @@
+/** Whether loading costs nothing. */
+export function relay_wifi(): boolean;
 export function relay_viewer_open(id: string): void;
 export function relay_viewer_do(id: string, what: 'larger' | 'smaller' | 'side'): void;
 export function relay_viewer_go(id: string, index: number): void;

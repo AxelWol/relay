@@ -18,6 +18,7 @@ const MAGIC: &[u8; 8] = b"RELAYBK1";
 pub const TABLES: &[&str] = &[
     "settings", "users", "cards", "credentials", "teams", "groups", "invites", "devices", "sessions", "key_packages", "team_members", "channels", "channel_members", "events", "blobs", "blob_trash", "vault", "peers", "peer_cursors", "plugins",
     "plugin_data", "webhooks", "reports", "audit", "email_codes", "retired_keys", "retired_credentials", "retired_vault", "group_members", "team_groups", "channel_groups", "avatars", "profile_news", "deleted_channels",
+    "blocks", "requests", "first_contacts", "invited", "sign_in_tries", "security_notes", "codes_sent",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

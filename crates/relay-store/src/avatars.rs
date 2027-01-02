@@ -59,7 +59,7 @@ impl Store {
     }
     /// Carries name and picture into the channels of the person, and notes which other servers have
     /// to hear about it.
-    async fn spread_profile(&self, c: &mut PgConnection, user: &User) -> Result<()> {
+    pub(crate) async fn spread_profile(&self, c: &mut PgConnection, user: &User) -> Result<()> {
         let member = user.info.user.to_string();
         let ch: Vec<Uuid> = sqlx::query_scalar("UPDATE channel_members m SET display_name = u.display_name, avatar = u.avatar FROM users u WHERE u.id = $1 AND m.member = $2 RETURNING m.channel_id")
             .bind(user.id).bind(&member).fetch_all(&mut *c).await?;
@@ -77,13 +77,14 @@ impl Store {
             .iter().map(|r| self.user_row(r)).collect()
     }
     /// Done, unless name or picture have changed once more in the meantime.
-    pub async fn profile_told(&self, server: &str, u: &User) -> Result<()> {
+    /// `picture`: whether the picture was part of it, or stays here.
+    pub async fn profile_told(&self, server: &str, u: &User, picture: bool) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         // Waits for a change that is just being stored. It would find its note still here, write no
         // new one, and be forgotten with it.
         sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE").bind(u.id).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM profile_news n USING users u WHERE n.server = $1 AND n.user_id = $2 AND u.id = n.user_id AND u.display_name = $3 AND u.avatar IS NOT DISTINCT FROM $4")
-            .bind(server).bind(u.id).bind(&u.info.display_name).bind(u.info.avatar.as_ref().map(Avatar::to_string)).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM profile_news n USING users u WHERE n.server = $1 AND n.user_id = $2 AND u.id = n.user_id AND u.display_name = $3 AND u.avatar IS NOT DISTINCT FROM $4 AND (u.avatar IS NULL OR coalesce((u.privacy->>'picture_elsewhere')::boolean, $5) = $6)")
+            .bind(server).bind(u.id).bind(&u.info.display_name).bind(u.info.avatar.as_ref().map(Avatar::to_string)).bind(self.usual_privacy().picture_elsewhere).bind(picture).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -232,7 +232,10 @@ async fn letters() {
     ask("ben").await;
     assert_eq!(ben.call(Method::POST, "/v1/me/password-code", json!({})).await.0, 400);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(post.all().len(), 4);
+    assert_eq!(post.others().len(), 4);
+    // Each change came with a letter of its own. The first address got the news that it no longer counts.
+    let notes: Vec<String> = post.all().into_iter().filter(|l| l.contains("Sicherheit Ihres Kontos")).collect();
+    assert!(notes.iter().any(|l| l.contains("Passwort wurde ge")) && notes.iter().all(|l| l.contains("RCPT TO:<ben@mail.test>") && !l.contains(&code)), "{notes:?}");
     s.stop().await;
 }
 

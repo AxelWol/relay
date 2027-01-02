@@ -262,7 +262,7 @@ async fn a_new_start_keeps_the_old_keys_locked_away() {
     let now = chrono::Utc::now().timestamp() as u64;
     s.enable_totp(ben.id, &secret, &relay_crypto::totp::code_at(&secret, now - 30)).await.unwrap();
 
-    let (_, code) = s.password_code("BEN").await.unwrap().unwrap();
+    let (_, _, code) = s.password_code("BEN").await.unwrap().unwrap();
     let reg = registration("a.test", "ben", None);
     let mut credentials = reg.credentials;
     for c in &mut credentials {
@@ -290,7 +290,7 @@ async fn a_new_start_keeps_the_old_keys_locked_away() {
     assert!(s.retired(ben.id).await.unwrap().is_empty());
 
     // Guessing ends after five attempts, also with the right code afterwards.
-    let (_, code) = s.password_code("ben").await.unwrap().unwrap();
+    let (_, _, code) = s.password_code("ben").await.unwrap().unwrap();
     for _ in 0..5 {
         assert!(s.use_code(ben.id, CodeFor::Password, "11111-11111").await.unwrap().is_none());
     }

@@ -23,7 +23,7 @@ fn pw() -> Secret {
     Secret::Password(PW.into())
 }
 fn channel(name: &str, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, intro: String::new(), keys_stay: false, members: vec![] }
 }
 fn direct(with: &[&UserAddr]) -> CreateChannel {
     CreateChannel { kind: ChannelKind::Direct, members: with.iter().map(|u| (*u).clone()).collect(), ..channel("", SecurityLevel::Protected) }
@@ -205,7 +205,7 @@ async fn edits_reactions_files_search_and_unread() {
         texts(&ben, ch).await;
         ben.mark_read(ch).await.unwrap();
         let data: Vec<u8> = (0..2_500_000u32).map(|i| (i % 253) as u8).collect();
-        let file = anna.upload(ch, "Bericht Quartal.pdf", "application/pdf", Some("Quartalsbericht".into()), data.clone()).await.unwrap();
+        let file = anna.upload(ch, "Bericht Quartal.pdf", "application/pdf", Some("Quartalsbericht".into()), data.clone(), false).await.unwrap();
         assert_eq!(file.key.is_some(), level.is_e2ee());
         let ben_addr = ben.me().await;
         let id = anna.send(ch, Content::Text { body: "Bitte lesen".into(), reply_to: None, mentions: vec![ben_addr.clone()], attachments: vec![file] }).await.unwrap();
@@ -326,7 +326,7 @@ async fn encrypted_conversation_across_servers() {
     assert_eq!(title().await, "Ben");
     anna.send(ch, Content::text("Hallo drueben")).await.unwrap();
     eventually("arrives", async || texts(&ben, ch).await == ["Hallo drueben"]).await;
-    let f = ben.upload(ch, "foto.png", "image/png", Some("Ein Foto".into()), vec![9; 100_000]).await.unwrap();
+    let f = ben.upload(ch, "foto.png", "image/png", Some("Ein Foto".into()), vec![9; 100_000], false).await.unwrap();
     ben.send(ch, Content::Text { body: "Hallo zurueck".into(), reply_to: None, mentions: vec![], attachments: vec![f] }).await.unwrap();
     assert_eq!(texts(&anna, ch).await.len(), 2);
     let m = anna.timeline(ch).await.messages.into_iter().find(|m| !m.attachments.is_empty()).unwrap();
@@ -442,7 +442,7 @@ async fn archive_search_backup_and_the_end() {
     let old = anna.create_channel(channel("Alt/Projekt", SecurityLevel::Open)).await.unwrap();
     anna.send(old, Content::text("Budget von damals")).await.unwrap();
     let photo = b"\x89PNG\r\n\x1a\nbild".to_vec();
-    let mut a = anna.upload(chat, "Foto 1.png", "image/png", None, photo.clone()).await.unwrap();
+    let mut a = anna.upload(chat, "Foto 1.png", "image/png", None, photo.clone(), false).await.unwrap();
     a.alt = Some("Ein Bild".into());
     let q = anna.send(chat, Content::Text { body: "Das **Budget** <script>alert(1)</script>".into(), reply_to: None, mentions: vec![], attachments: vec![a] }).await.unwrap();
     texts(&ben, chat).await;

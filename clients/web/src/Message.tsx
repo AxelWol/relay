@@ -2,11 +2,12 @@ import { Fragment, memo, useEffect, useState } from 'react';
 import { Avatar } from './Avatar';
 import { FaceButton } from './Cards';
 import { dateTime, errorText, size, t, time, when } from './i18n';
-import { blobUrl, kindOf, saveFile, Thumb } from './Media';
+import { blobUrl, kindOf, loads, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
 import { type Attachment, type Block, type ChannelView, type Doubt, INLINE, type Message, type Span } from './types';
 import { Dialog, Field, Form, Check, Problem, useAsk, useTask } from './ui';
 import { short } from './People';
+import { Warnings } from './Requests';
 import { EmojiPicker } from './Write';
 
 function Piece({ s }: { s: Span }) {
@@ -30,7 +31,7 @@ export function Text({ blocks }: { blocks: Block[] }) {
   });
 }
 
-function File({ channel, a, onOpen }: { channel: string; a: Attachment; onOpen: () => void }) {
+function File({ channel, a, trusted, onOpen }: { channel: string; a: Attachment; trusted: boolean; onOpen: () => void }) {
   const [url, setUrl] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const kind = kindOf(a);
@@ -41,7 +42,7 @@ function File({ channel, a, onOpen }: { channel: string; a: Attachment; onOpen: 
   const about = { name: a.name, size: size(a.size) };
   return (
     <figure className="file">
-      {kind && <Thumb channel={channel} a={a} kind={kind} onOpen={onOpen} />}
+      {kind && <Thumb channel={channel} a={a} kind={kind} auto={loads(a, trusted)} onOpen={onOpen} />}
       {/* The sender's description stands in for captions, which nobody writes for a chat recording. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
       {url && audio && <audio src={url} controls aria-label={a.alt || a.name} />}
@@ -69,6 +70,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState(false);
   const [more, setMore] = useState(false);
+  const [shown, setShown] = useState(false);
   const task = useTask();
   const ask = useAsk();
   const by = m.sender_name;
@@ -79,6 +81,7 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
     const vars = { by, added: 'added' in s ? s.added : 0, removed: 'removed' in s ? s.removed : 0, user: 'user' in s ? s.user ?? '' : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
     return <li id={`${pre}-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
   }
+  if (m.hidden && !shown) return <li id={`${pre}-${m.id}`} className="system" tabIndex={-1}>{t('block.hidden')} <button className="link" onClick={() => setShown(true)}>{t('block.show')}</button></li>;
   const readable = m.state === 'ok' || m.state === 'identity_changed';
   const react = (emoji: string, remove: boolean) => { setOpen(false); void task.run(() => act(core.send(c.id, { type: 'reaction', target: m.id, emoji, remove }))); };
   const names = (users: string[]) => users.map((u) => c.info.members.find((x) => x.user === u)?.display_name ?? short(u)).join(', ');
@@ -104,7 +107,8 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>
       )}
       {status ? <p className="quiet"><em>{m.state === 'deleted' ? gone : t(status)}</em></p> : m.body && <div className="body"><Text blocks={m.blocks} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
-      {readable && m.attachments.length > 0 && <div className="file-row">{m.attachments.map((a, i) => <File key={a.blob} channel={c.id} a={a} onOpen={() => onMedia(`${m.id}/${i}`)} />)}</div>}
+      {readable && <Warnings list={m.warnings} />}
+      {readable && m.attachments.length > 0 && <div className="file-row">{m.attachments.map((a, i) => <File key={a.blob} channel={c.id} a={a} trusted={m.trusted} onOpen={() => onMedia(`${m.id}/${i}`)} />)}</div>}
       {m.reactions.length > 0 && (
         <ul className="reactions">
           {m.reactions.map((r) => (

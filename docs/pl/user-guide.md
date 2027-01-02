@@ -45,6 +45,8 @@ Przycisk z osobą i plusem nad rozmową dodaje osoby. W prywatnej rozmowie wybie
 * **Zacznij nową rozmowę ze wszystkimi:** nie widzą niczego, co napisano do tej pory.
 * **Dodaj do tej rozmowy:** mogą przeczytać wszystko, co napisano wcześniej. Działa to do 10 osób.
 
+Osoby, z którymi nie masz wspólnego zespołu ani kanału, są najpierw pytane. Dopóki się nie zgodzą, widać je w szczegółach z adnotacją *zapytano*.
+
 ### Format, emoji, wzmianki i polecenia
 
 Przyciski pod polem wiadomości robią to wszystko za ciebie. Możesz też wpisać znaki samodzielnie:
@@ -100,7 +102,7 @@ Obrazy, filmy i pliki PDF są w wiadomości pokazane w małym rozmiarze. **Klikn
 * **Przewijaj** albo użyj strzałek, aby przejść do następnego obrazu, filmu lub strony. Przejdziesz tak przez wszystko, co jest wczytane w rozmowie.
 * **Escape** je zamyka.
 
-Duże pliki wczytują się dopiero po otwarciu.
+Duże pliki wczytują się dopiero po otwarciu, podobnie jak wszystkie pliki od osób, których dobrze nie znasz. Przed wysłaniem Relay usuwa miejsce, czas i urządzenie ze zdjęć, filmów i plików PDF. Pod plikiem możesz wybrać wysłanie oryginału. Jedno i drugie zmienisz w *Ustawienia → Ochrona danych*.
 
 ## Twoja lista
 
@@ -120,7 +122,7 @@ Tylko ty widzisz, jak uporządkowana jest twoja lista, i jest ona taka sama na w
 
 ## Twój obrazek
 
-Bez obrazka Relay pokazuje twoje inicjały. W *Ustawienia → Profil* możesz użyć zdjęcia albo wybrać jedną z narysowanych twarzy. Widzą go wszyscy, z którymi rozmawiasz. Nie jest szyfrowany end-to-end.
+Bez obrazka Relay pokazuje twoje inicjały. W *Ustawienia → Profil* możesz użyć zdjęcia albo wybrać jedną z narysowanych twarzy. Inni widzą go tylko, jeśli macie wspólny zespół lub kanał; zmienisz to w *Ustawienia → Ochrona danych*. Nie jest szyfrowany end-to-end.
 
 ## Twoja wizytówka
 
@@ -165,7 +167,7 @@ Na telefonach i tabletach aplikacja nie może jeszcze powiadamiać. Użyj tam e-
 
 ## Szukaj
 
-Wyszukiwanie obejmuje wszystkie twoje rozmowy. Zaszyfrowane wiadomości są przeszukiwane na twoim urządzeniu, więc za pierwszym razem może to chwilę potrwać. *Szukaj także w archiwum* uwzględnia to, co ty lub inni przenieśliście do archiwum.
+Wyszukiwanie obejmuje wszystkie twoje rozmowy. Zaszyfrowane wiadomości są przeszukiwane na twoim urządzeniu, więc za pierwszym razem może to chwilę potrwać. *Szukaj także w archiwum* uwzględnia to, co ty lub inni przenieśliście do archiwum. *Pocztówki* przeszukuje także serwer, który poznaje przy tym szukane słowa. Wyłączysz to w *Ustawienia → Ochrona danych*.
 
 ## Kolejne urządzenie
 
@@ -192,10 +194,35 @@ W *Ustawienia → Logowanie i bezpieczeństwo*:
 
 * **Klucz dostępu (passkey):** loguj się odciskiem palca, twarzą lub kluczem bezpieczeństwa. Niektóre przeglądarki i urządzenia nie obsługują tego dla kont szyfrowanych, a zainstalowane aplikacje jeszcze nie.
 * **Drugi składnik:** kod z aplikacji na telefonie, oprócz hasła.
+* **Blokada aplikacji:** krótki kod dla tego urządzenia, w *Ustawienia → Ochrona danych*. Chroni przed innymi, gdy zostawisz odblokowane urządzenie. Jeśli go nie pamiętasz, wyloguj się i zaloguj ponownie.
+
+Jeśli ktoś zmieni twoje hasło lub zaloguje się na nowym urządzeniu, powiedzą ci o tym wszystkie twoje urządzenia, a jeśli masz wpisany adres, dostaniesz też e-mail. Jeśli to nie ty, wybierz *To nie ja*.
 
 **Czy to na pewno ta osoba?** Otwórz osobę i porównajcie numer bezpieczeństwa przez telefon. Jeśli numery są takie same, nikt nie podsłuchuje. Jeśli Relay ostrzega, że klucz się zmienił, zanim zaczniesz pisać dalej, zapytaj tę osobę przez telefon.
 
 Strona internetowa pochodzi z twojego serwera. Jeśli musisz chronić się przed operatorem serwera, używaj zainstalowanej aplikacji.
+
+## Nieznajome osoby
+
+**Prośby:** ktoś, z kim nie masz wspólnego zespołu ani kanału, nie może po prostu do ciebie napisać. Taka osoba pojawia się w części *Prośby* na górze listy, z nazwą, serwerem i krótkim przedstawieniem się. Nie dowiaduje się, czy to widzisz. Przyjmij, odrzuć, zablokuj lub zgłoś. Gdy piszesz do kogoś po raz pierwszy, możesz przedstawić się w ten sam sposób. Operatorzy serwerów mogą przeczytać to przedstawienie.
+
+**Zablokuj:** w menu *•••* prywatnej rozmowy i przy każdej osobie. Zablokowana osoba nie może do ciebie pisać ani nigdzie cię dodać i nie dowiaduje się o tym. We wspólnych kanałach jej wiadomości są ukryte. Możesz też zablokować cały serwer. Lista jest w *Ustawienia → Ochrona danych*.
+
+**Zgłoś:** informuje administrację twojego serwera o danej osobie. To ty wybierasz, które wiadomości zobaczy.
+
+### Rozpoznaj oszustwo
+
+Oszuści często postępują tak samo:
+
+* Popędzają cię albo proszą o zachowanie tajemnicy.
+* Proszą o pieniądze, karty podarunkowe lub kryptowaluty, często ze smutną lub ekscytującą historią.
+* Pytają o kod lub hasło. Nikt uczciwy tego nie potrzebuje.
+* Piszą pod imieniem kogoś, kogo znasz, z nowego konta lub innego serwera.
+* Wkrótce chcą kontynuować w innej aplikacji.
+
+**Co pomaga:** Zadzwoń do tej osoby na numer, który już masz. Zablokuj i zgłoś tego, kto kłamie. Jeśli już zapłacono, od razu zadzwoń do banku i na policję.
+
+Jeśli wiadomość od nowej osoby tak wygląda, Relay cię ostrzega. Zauważa to samo twoje urządzenie i nic nie jest wysyłane.
 
 ## Dostępność
 
@@ -203,7 +230,7 @@ Relay działa z klawiaturą i czytnikami ekranu, w jasnych i ciemnych kolorach i
 
 ## Ustawienia
 
-*Ustawienia* na dole listy mają siedem części. Na komputerach ich nazwy są po lewej; na telefonach kryją się za przyciskiem ☰ u góry.
+*Ustawienia* na dole listy mają osiem części. Na komputerach ich nazwy są po lewej; na telefonach kryją się za przyciskiem ☰ u góry.
 
 | Część | Co tam robisz |
 |---|---|
@@ -211,6 +238,7 @@ Relay działa z klawiaturą i czytnikami ekranu, w jasnych i ciemnych kolorach i
 | Moja wizytówka | Przedstaw się innym |
 | Wygląd | Język i kolory |
 | Powiadomienia | Na urządzeniach i e-mailem, twój adres e-mail |
+| Ochrona danych | Kto może do ciebie pisać, czego dowiadują się inni i serwer, blokada aplikacji, co jest przechowywane |
 | Logowanie i bezpieczeństwo | Hasło, drugi składnik, klucz dostępu, kod odzyskiwania, plik klucza |
 | Twoje urządzenia | Sprawdź, gdzie trwa sesja, i wyloguj urządzenie |
 | Twoje dane | Pobierz wszystko, usuń konto |

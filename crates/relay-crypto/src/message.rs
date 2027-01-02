@@ -1,7 +1,7 @@
 //! Sealing what people write.
 
 use crate::{CryptoError, Key, Result, group::Device, identity::verify_certificate, primitives::{open, seal}, suite::Suite};
-use relay_proto::{B64, ChannelId, Content, Deletion, DeviceCertificate, EncryptedPayload, EpochLinkPayload, EventId, Log};
+use relay_proto::{B64, ChannelId, Content, Deletion, DeviceCertificate, EncryptedPayload, EpochLinkPayload, EventId, Evidence, Log};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Ciphertext length reveals only which multiple of this a message fits into.
@@ -79,19 +79,38 @@ pub fn open_deletion(suite: Suite, epoch_key: &Key, channel: ChannelId, target: 
     if d.target != target { return Err(CryptoError::Malformed("deletion")); }
     Ok((d, by))
 }
+/// Opens a message for a report. Contains the signature, so that others can check who wrote it, but
+/// no key.
+pub fn reveal(suite: Suite, epoch_key: &Key, channel: ChannelId, id: EventId, p: &EncryptedPayload) -> Result<Evidence> {
+    let e = open_envelope(suite, "message", epoch_key, channel, id, p)?;
+    Ok(Evidence { event: id, epoch: p.epoch, content: e.content, certificate: e.certificate, signature: e.signature })
+}
+/// Checks a message that somebody reports. The caller still has to compare the identity key.
+pub fn check_evidence(suite: Suite, channel: ChannelId, e: &Evidence) -> Result<Content> {
+    check_signature(suite, "message", channel, e.epoch, e.event, &e.content, &e.certificate, &e.signature)?;
+    parse(&e.content)
+}
 fn parse<T: DeserializeOwned>(s: &str) -> Result<T> {
     serde_json::from_str(s).map_err(|_| CryptoError::Malformed("content"))
 }
 fn open_signed(suite: Suite, purpose: &str, epoch_key: &Key, channel: ChannelId, id: EventId, p: &EncryptedPayload) -> Result<(String, DeviceCertificate)> {
+    open_envelope(suite, purpose, epoch_key, channel, id, p).map(|e| (e.content, e.certificate))
+}
+fn open_envelope(suite: Suite, purpose: &str, epoch_key: &Key, channel: ChannelId, id: EventId, p: &EncryptedPayload) -> Result<Envelope> {
     let ctx = context(purpose, channel, p.epoch, id);
     let ctx: Vec<&[u8]> = ctx.iter().map(Vec::as_slice).collect();
     let plain = open(epoch_key, &ctx, &p.ciphertext.0)?;
     let env: Envelope = serde_json::from_slice(&plain).map_err(|_| CryptoError::Malformed("envelope"))?;
-    verify_certificate(suite, &env.certificate)?;
-    let mut tbs = ctx.clone();
-    tbs.push(env.content.as_bytes());
-    suite.verify(purpose, &tbs, &env.certificate.device_key.0, &env.signature.0)?;
-    Ok((env.content, env.certificate))
+    check_signature(suite, purpose, channel, p.epoch, id, &env.content, &env.certificate, &env.signature)?;
+    Ok(env)
+}
+#[allow(clippy::too_many_arguments)]
+fn check_signature(suite: Suite, purpose: &str, channel: ChannelId, epoch: u64, id: EventId, content: &str, by: &DeviceCertificate, signature: &B64) -> Result<()> {
+    verify_certificate(suite, by)?;
+    let ctx = context(purpose, channel, epoch, id);
+    let mut tbs: Vec<&[u8]> = ctx.iter().map(Vec::as_slice).collect();
+    tbs.push(content.as_bytes());
+    suite.verify(purpose, &tbs, &by.device_key.0, &signature.0)
 }
 
 /// Lets everyone who has the key of `epoch` read `epoch - 1` as well.

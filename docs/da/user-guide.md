@@ -45,6 +45,8 @@ Knappen med personen og plusset over en samtale tilføjer personer. I en privat 
 * **Start en ny samtale med alle:** de ser intet af det, der er skrevet indtil nu.
 * **Tilføj dem til denne samtale:** de kan læse alt, hvad der er skrevet før. Det virker med op til 10 personer.
 
+Personer, som du hverken har team eller kanal til fælles med, bliver spurgt først. Indtil de godkender, står de i detaljerne med noten *er spurgt*.
+
 ### Format, emojier, omtaler og kommandoer
 
 Knapperne under beskedfeltet gør alt dette for dig. Eller skriv selv tegnene:
@@ -100,7 +102,7 @@ Billeder, videoer og PDF-filer vises småt i beskeden. **Klik på et for at se d
 * **Rul**, eller brug piletasterne, for at gå til næste billede, video eller side. Det fører gennem alt, hvad der er indlæst i samtalen.
 * **Escape** lukker det.
 
-Store filer indlæses først, når du åbner dem.
+Store filer indlæses først, når du åbner dem, og det samme gælder alle filer fra personer, du ikke kender godt. Før afsendelse fjerner Relay sted, tid og enhed fra fotos, film og PDF-filer. Under filen kan du vælge at sende originalen. Begge dele ændrer du under *Indstillinger → Databeskyttelse*.
 
 ## Din liste
 
@@ -120,7 +122,7 @@ Kun du ser, hvordan din liste er ordnet, og den er ens på alle dine enheder.
 
 ## Dit billede
 
-Uden et billede viser Relay dine initialer. Under *Indstillinger → Profil* kan du bruge et foto eller vælge et af de tegnede ansigter. Alle, du skriver med, ser det. Det er ikke end-to-end-krypteret.
+Uden et billede viser Relay dine initialer. Under *Indstillinger → Profil* kan du bruge et foto eller vælge et af de tegnede ansigter. Andre ser det kun, hvis I har et team eller en kanal til fælles; det ændrer du under *Indstillinger → Databeskyttelse*. Det er ikke end-to-end-krypteret.
 
 ## Dit kort
 
@@ -165,7 +167,7 @@ På telefoner og tablets kan appen endnu ikke give dig besked. Brug e-mail der.
 
 ## Søg
 
-Søgningen går gennem alle dine samtaler. Krypterede beskeder gennemsøges på din enhed, så første gang kan tage lidt tid. *Søg også i arkivet* tager det med, som du eller andre har arkiveret.
+Søgningen går gennem alle dine samtaler. Krypterede beskeder gennemsøges på din enhed, så første gang kan tage lidt tid. *Søg også i arkivet* tager det med, som du eller andre har arkiveret. I *postkort* søger serveren også og får dermed ordene at vide. Under *Indstillinger → Databeskyttelse* slår du det fra.
 
 ## Endnu en enhed
 
@@ -192,10 +194,35 @@ Under *Indstillinger → Login og sikkerhed*:
 
 * **Adgangsnøgle (passkey):** log ind med fingeraftryk, ansigt eller en sikkerhedsnøgle. Nogle browsere og enheder understøtter det ikke for krypterede konti, og de installerede apps gør det ikke endnu.
 * **Anden faktor:** en kode fra en app på din telefon ud over adgangskoden.
+* **App-lås:** en kort kode til denne enhed, under *Indstillinger → Databeskyttelse*. Den holder andre ude, hvis du lader enheden ligge åben. Har du glemt den, så log ud og ind igen.
+
+Hvis nogen skifter din adgangskode eller logger ind på en ny enhed, fortæller alle dine enheder det, og du får en e-mail, hvis du har skrevet en adresse. Var det ikke dig, så vælg *Det var ikke mig*.
 
 **Er det virkelig den rigtige?** Åbn en person, og sammenlign sikkerhedsnummeret over telefonen. Er numrene ens, lytter ingen med. Hvis Relay advarer om, at en nøgle er skiftet, så spørg personen over telefonen, før du fortsætter.
 
 Websiden kommer fra din server. Hvis du skal beskytte dig mod den, der driver serveren, så brug den installerede app.
+
+## Ukendte personer
+
+**Anmodninger:** den, der hverken har team eller kanal til fælles med dig, kan ikke bare skrive til dig. Personen vises under *Anmodninger* øverst i din liste med navn, server og en kort præsentation. Vedkommende får ikke at vide, om du har set det. Godkend, afvis, bloker eller anmeld. Når du selv skriver til en ny person, kan du præsentere dig på samme måde. De, der driver serverne, kan læse præsentationen.
+
+**Bloker:** i menuen *•••* ved en privat samtale og ved hver person. Den, du har blokeret, kan ikke skrive til dig eller tilføje dig nogen steder og får det ikke at vide. I fælles kanaler er beskederne skjult. Du kan også blokere en hel server. Listen er under *Indstillinger → Databeskyttelse*.
+
+**Anmeld:** fortæller administratorerne af din server om en person. Du vælger, hvilke beskeder de får at se.
+
+### Genkend svindel
+
+Svindlere gør ofte det samme:
+
+* De skynder på dig eller beder dig om at holde det hemmeligt.
+* De beder om penge, gavekort eller kryptovaluta, ofte med en sørgelig eller spændende historie.
+* De beder om en kode eller en adgangskode. Ingen ærlig person har brug for den.
+* De skriver under navnet på en, du kender, fra en ny konto eller en anden server.
+* De vil snart fortsætte i en anden app.
+
+**Det hjælper:** Ring til personen på et nummer, du allerede har. Bloker og anmeld den, der lyver. Har du allerede betalt, så ring straks til din bank og til politiet.
+
+Ligner en besked fra en ny person dette, advarer Relay dig. Det opdager din egen enhed, og intet bliver sendt.
 
 ## Tilgængelighed
 
@@ -203,7 +230,7 @@ Relay virker med tastatur og skærmlæsere, i lyse og mørke farver og med tekst
 
 ## Indstillinger
 
-*Indstillinger* nederst i listen har syv områder. På computere står deres navne til venstre; på telefoner er de bag knappen ☰ øverst.
+*Indstillinger* nederst i listen har otte områder. På computere står deres navne til venstre; på telefoner er de bag knappen ☰ øverst.
 
 | Område | Hvad du gør der |
 |---|---|
@@ -211,6 +238,7 @@ Relay virker med tastatur og skærmlæsere, i lyse og mørke farver og med tekst
 | Mit kort | Præsentér dig for de andre |
 | Visning | Sprog og farver |
 | Notifikationer | På dine enheder og med e-mail, din e-mailadresse |
+| Databeskyttelse | Hvem der kan skrive til dig, hvad andre og serveren får at vide, app-lås, hvad der gemmes |
 | Login og sikkerhed | Adgangskode, anden faktor, adgangsnøgle, gendannelseskode, nøglefil |
 | Dine enheder | Se, hvor du er logget ind, og log en enhed ud |
 | Dine data | Hent alt, slet din konto |

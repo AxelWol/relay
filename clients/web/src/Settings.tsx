@@ -3,6 +3,8 @@ import { encode } from 'uqr';
 import { dateTime, language, type Lang, LANGUAGES, setLanguage, t } from './i18n';
 import * as passkey from './passkey';
 import { act, core, get, loadMe, prefer, set, signedOut, useRelay } from './relay';
+import { secretNames, useConfirm } from './Confirm';
+import { PrivacyArea } from './Privacy';
 import { useSecret } from './Secret';
 import type { Device, EarlierKeys, MailSettings, Notify, SecretKind } from './types';
 import { type Area, Copy, Field, Form, Group, IconButton, Line, Panes, Problem, saveText, Select, useAsk, useChoices, useTask } from './ui';
@@ -12,7 +14,7 @@ import { MyCardForm } from './Cards';
 import { GroupChoice } from './Lists';
 import { applyTheme, theme, type Theme } from './theme';
 
-export type SettingsArea = 'profile' | 'card' | 'look' | 'notices' | 'security' | 'devices' | 'data';
+export type SettingsArea = 'profile' | 'card' | 'look' | 'notices' | 'privacy' | 'security' | 'devices' | 'data';
 
 export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClose: () => void }) {
   const { snapshot } = useRelay();
@@ -22,7 +24,7 @@ export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClo
   if (!snapshot) return null;
   const areas: Area<SettingsArea>[] = [
     { id: 'profile', label: t('set.profile') }, ...(snapshot.server.cards ? [{ id: 'card' as const, label: t('set.card') }] : []), { id: 'look', label: t('set.look') }, { id: 'notices', label: t('set.notices') },
-    { id: 'security', label: t('set.security'), apart: true }, { id: 'devices', label: t('set.devices') }, { id: 'data', label: t('set.data') },
+    { id: 'privacy', label: t('set.privacy'), apart: true }, { id: 'security', label: t('set.security') }, { id: 'devices', label: t('set.devices') }, { id: 'data', label: t('set.data') },
   ];
   return (
     <Panes title={t('set.title')} areas={areas} area={area} onArea={setArea} onClose={onClose}>
@@ -30,6 +32,7 @@ export function Settings({ at = 'profile', onClose }: { at?: SettingsArea; onClo
       {area === 'card' && <MyCardForm />}
       {area === 'look' && <Look />}
       {area === 'notices' && <><Notices mail={mail} /><MailAddress mail={mail} setMail={setMail} /></>}
+      {area === 'privacy' && <PrivacyArea onGo={setArea} />}
       {area === 'security' && <><Security mail={mail} onMail={() => setArea('notices')} /><Earlier /></>}
       {area === 'devices' && <Devices />}
       {area === 'data' && <Data />}
@@ -87,8 +90,9 @@ function Org() {
   const { me, snapshot } = useRelay();
   const task = useTask();
   const threshold = snapshot?.server.org_recovery?.threshold;
+  const confirm = useConfirm();
   if (!threshold || !me) return null;
-  const change = () => void task.run(async () => { await core.allow_org_recovery(!me.org_recovery); await loadMe(); });
+  const change = () => void task.run(async () => { await confirm(() => core.allow_org_recovery(!me.org_recovery)); await loadMe(); });
   return (
     <Line title={t('set.org')} text={me.org_recovery ? t('set.org_yes', { threshold }) : <>{t('set.org_no')} {t('auth.org_recovery_hint', { threshold })}</>}
       action={<button aria-disabled={task.busy} onClick={() => { if (!task.busy) change(); }}>{t(me.org_recovery ? 'set.org_end' : 'set.org_allow')}</button>}>
@@ -129,11 +133,12 @@ function MailAddress({ mail, setMail }: { mail: MailSettings | undefined; setMai
   const [note, setNote] = useState<string>();
   const task = useTask();
   const ask = useAsk();
+  const confirm = useConfirm();
   if (!mail || !snapshot || !(snapshot.server.email_notices || snapshot.server.email_reset || mail.address)) return null;
   const load = async () => setMail(await core.api('GET', '/v1/me/mail', undefined) as MailSettings);
   const remove = async () => {
     if (!await ask(t('set.mail_remove_ask'), t('set.mail_remove'))) return;
-    await task.run(async () => { await core.api('DELETE', '/v1/me/mail', undefined); setNote(undefined); await load(); });
+    await task.run(async () => { await confirm(() => core.api('DELETE', '/v1/me/mail', undefined)); setNote(undefined); await load(); });
   };
   return (
     <Group title={t('set.mail')}>
@@ -207,7 +212,8 @@ function Earlier() {
   );
 }
 function EarlierEntry({ k, reload }: { k: EarlierKeys; reload: () => Promise<void> }) {
-  const names: Record<SecretKind, string> = { password: t('auth.password'), recovery_code: t('auth.code'), key_file: t('auth.key_file'), passkey: 'Passkey' };
+  const names = secretNames();
+  const confirm = useConfirm();
   const kinds = [...new Set(k.methods.map((m) => m.kind))].filter((x) => x !== 'passkey' || passkey.supported());
   const [kind, setKind] = useState<SecretKind>(kinds[0] ?? 'password');
   const [done, setDone] = useState(false);
@@ -223,7 +229,7 @@ function EarlierEntry({ k, reload }: { k: EarlierKeys; reload: () => Promise<voi
         await act(core.open_earlier_keys(k, kind, value));
         secret.clear();
         setDone(true);
-      }} extra={<button type="button" className="final" onClick={async () => { if (await ask(t('set.earlier_forget_ask'), t('set.earlier_forget'))) await task.run(async () => { await core.api('DELETE', `/v1/me/retired/${k.id}`, undefined); await reload(); }); }}>{t('set.earlier_forget')}</button>}>
+      }} extra={<button type="button" className="final" onClick={async () => { if (await ask(t('set.earlier_forget_ask'), t('set.earlier_forget'))) await task.run(async () => { await confirm(() => core.api('DELETE', `/v1/me/retired/${k.id}`, undefined)); await reload(); }); }}>{t('set.earlier_forget')}</button>}>
         <Select label={t('set.earlier_with')} value={kind} options={kinds.map((x) => [x, names[x]])} onChange={(x) => { setKind(x as SecretKind); secret.clear(); }} />
         {kind !== 'passkey' && secret.field}
       </Form>
@@ -245,6 +251,7 @@ function Security({ mail, onMail }: { mail: MailSettings | undefined; onMail: ()
   const [lost, setLost] = useState(false);
   const [phrase, setPhrase] = useState('');
   const task = useTask();
+  const confirm = useConfirm();
   const choose = (w: Way) => { setWhat(what === w ? undefined : w); setPassword(''); setLost(false); setPhrase(''); setNote(undefined); setCode(undefined); setTotp(undefined); task.setError(undefined); };
   const current = <Field label={t('set.current')} type="password" value={password} onChange={setPassword} autoComplete="current-password" required />;
   const finish = (text: string) => { setNote(what && { at: what, text }); setWhat(undefined); setPassword(''); setFresh(''); setDigits(''); void loadMe(); };
@@ -268,7 +275,7 @@ function Security({ mail, onMail }: { mail: MailSettings | undefined; onMail: ()
           if (me.totp) return <Form task={task} danger submit={t('set.totp_disable')} working={t('auth.deriving')} onSubmit={async () => { await core.disable_totp('password', password); finish(''); }}>{current}</Form>;
           if (!totp) return <Form task={task} submit={t('common.next')} onSubmit={async () => setTotp(await core.api('GET', '/v1/me/totp', undefined) as typeof totp)}>{null}</Form>;
           return (
-            <Form task={task} submit={t('set.totp_enable')} onSubmit={async () => { await core.api('POST', '/v1/me/totp', { secret: totp.secret, code: digits.replace(/\s/g, '') }); finish(''); }}>
+            <Form task={task} submit={t('set.totp_enable')} onSubmit={async () => { await confirm(() => core.api('POST', '/v1/me/totp', { secret: totp.secret, code: digits.replace(/\s/g, '') })); finish(''); }}>
               <p>{t('set.totp_scan')}</p>
               <Qr text={totp.uri} label={t('set.totp_qr')} />
               <p className="code">{totp.text}</p>
@@ -321,9 +328,10 @@ const seen = (d: Device) => t('set.device_seen', { date: dateTime(d.last_seen) }
 function OtherDevice({ d, onGone }: { d: Device; onGone: () => Promise<void> }) {
   const task = useTask();
   const ask = useAsk();
+  const confirm = useConfirm();
   const remove = async () => {
     if (task.busy || !await ask(t('set.device_ask', { name: d.name }), t('set.sign_out'))) return;
-    if (await task.run(() => act(core.remove_device(d.id)))) await onGone().catch(() => {});
+    if (await task.run(() => act(confirm(() => core.remove_device(d.id))))) await onGone().catch(() => {});
   };
   return (
     <Line title={d.name} text={seen(d)} note={task.busy ? t('set.device_going') : undefined}

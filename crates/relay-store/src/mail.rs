@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 /// Minutes that a code from an e-mail works.
 pub const CODE_MINUTES: i32 = 30;
+/// Nobody can fill somebody else's mailbox with codes.
+const CODES_AN_HOUR: i64 = 3;
+const CODES_A_DAY: i64 = 6;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MailSettings {
@@ -64,12 +67,17 @@ impl Store {
             notify: DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? },
         })
     }
-    /// A person who may still use this server and is still signed in, their wishes for notices, and
-    /// the version of their personal settings.
-    pub async fn active(&self, s: &Session) -> Result<(User, DefaultNotify, i64)> {
-        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar,notify_app,notify_mail,preferences_version FROM users WHERE id = $1 AND NOT deactivated AND NOT erased
+    /// The address of somebody with the language for it, if there is one.
+    pub async fn letter_to(&self, user: Uuid) -> Result<Option<Letter>> {
+        let r = sqlx::query("SELECT email, language, display_name FROM users WHERE id = $1").bind(user).fetch_one(&self.pool).await?;
+        r.try_get::<Option<Vec<u8>>, _>("email")?.map(|s| Ok(Letter { address: self.open_address(user, &s)?, language: r.try_get("language")?, name: r.try_get("display_name")? })).transpose()
+    }
+    /// A person who may still use this server and is still signed in, their wishes for notices,
+    /// the version of their personal settings, and what they allow.
+    pub async fn active(&self, s: &Session) -> Result<(User, DefaultNotify, i64, Privacy)> {
+        let r = sqlx::query("SELECT id,username,display_name,role,deactivated,avatar,notify_app,notify_mail,preferences_version,privacy FROM users WHERE id = $1 AND NOT deactivated AND NOT erased
              AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = $2 AND expires_at > now())").bind(s.user.id).bind(&s.token_hash).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
-        Ok((self.user_row(&r)?, DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? }, r.try_get("preferences_version")?))
+        Ok((self.user_row(&r)?, DefaultNotify { app: parse(r.try_get("notify_app")?)?, mail: parse(r.try_get("notify_mail")?)? }, r.try_get("preferences_version")?, self.privacy_of(&r)?))
     }
     /// The language for everything the server writes to somebody.
     pub async fn language(&self, user: Uuid) -> Result<String> {
@@ -89,6 +97,8 @@ impl Store {
     }
 
     async fn new_code(&self, user: Uuid, what: CodeFor, address: Option<&str>) -> Result<Option<String>> {
+        let (hour, day): (i64, i64) = sqlx::query_as("SELECT count(*) FILTER (WHERE at > now() - interval '1 hour'), count(*) FROM codes_sent WHERE user_id = $1 AND at > now() - interval '1 day'").bind(user).fetch_one(&self.pool).await?;
+        if hour >= CODES_AN_HOUR || day >= CODES_A_DAY { return Ok(None); }
         let code = vault::short_code();
         let mac = self.mac("email code", &[user.as_bytes(), what.as_str().as_bytes(), vault::clean_code(&code).as_bytes()]);
         let sealed = address.map(|a| primitives::seal(&self.seal_key, &[b"email", user.as_bytes()], a.as_bytes()));
@@ -96,13 +106,15 @@ impl Store {
         let n = sqlx::query("INSERT INTO email_codes (user_id,purpose,code_mac,address,expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(mins => $5))
              ON CONFLICT (user_id,purpose) DO UPDATE SET code_mac = EXCLUDED.code_mac, address = EXCLUDED.address, expires_at = EXCLUDED.expires_at, tries_left = 5 WHERE email_codes.expires_at < now() + make_interval(mins => $5 - 1)")
             .bind(user).bind(what.as_str()).bind(mac).bind(sealed).bind(CODE_MINUTES).execute(&self.pool).await?.rows_affected();
-        Ok((n > 0).then_some(code))
+        if n == 0 { return Ok(None); }
+        sqlx::query("INSERT INTO codes_sent (user_id) VALUES ($1)").bind(user).execute(&self.pool).await?;
+        Ok(Some(code))
     }
     /// The address counts only after its owner has entered the code.
     pub async fn new_address(&self, u: &User, address: &str, language: &str) -> Result<(Letter, String)> {
         let address = check_address(address)?;
         self.set_language(u.id, language).await?;
-        let code = self.new_code(u.id, CodeFor::Address, Some(&address)).await?.ok_or_else(|| StoreError::Conflict("a code was sent just now; please wait a minute".into()))?;
+        let code = self.new_code(u.id, CodeFor::Address, Some(&address)).await?.ok_or_else(|| StoreError::Conflict("a code was sent just now, or too many today; please wait".into()))?;
         Ok((Letter { address, language: language.into(), name: u.info.display_name.clone() }, code))
     }
     pub async fn confirm_address(&self, user: Uuid, code: &str) -> Result<()> {
@@ -111,12 +123,12 @@ impl Store {
         Ok(())
     }
     /// A code for a new password, if the account exists and has a confirmed address.
-    pub async fn password_code(&self, username: &str) -> Result<Option<(Letter, String)>> {
+    pub async fn password_code(&self, username: &str) -> Result<Option<(Uuid, Letter, String)>> {
         let r = sqlx::query("SELECT id, email, language, display_name FROM users WHERE username = $1 AND email IS NOT NULL AND NOT deactivated AND NOT erased").bind(username.to_ascii_lowercase()).fetch_optional(&self.pool).await?;
         let Some(r) = r else { return Ok(None) };
         let id: Uuid = r.try_get("id")?;
         let to = Letter { address: self.open_address(id, r.try_get("email")?)?, language: r.try_get("language")?, name: r.try_get("display_name")? };
-        Ok(self.new_code(id, CodeFor::Password, None).await?.map(|c| (to, c)))
+        Ok(self.new_code(id, CodeFor::Password, None).await?.map(|c| (id, to, c)))
     }
     /// Uses a code up. `None`: wrong, too old, or tried too often.
     pub async fn use_code(&self, user: Uuid, what: CodeFor, code: &str) -> Result<Option<Option<Vec<u8>>>> {
@@ -161,23 +173,25 @@ impl Store {
         if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(7236002)").fetch_one(&mut *tx).await? {
             return Ok(vec![]);
         }
-        let news = "SELECT u.id AS user_id, m.member, m.channel_id, greatest(m.read_seq, m.mailed_seq) AS since, m.mailed_seq, m.mailed_at, coalesce(m.notify_mail, u.notify_mail) AS often, c.name, c.level, c.kind, c.message_seq, u.email, u.language, u.display_name
+        let news = "SELECT u.id AS user_id, m.member, m.channel_id, greatest(m.read_seq, m.mailed_seq) AS since, m.mailed_seq, m.mailed_at, coalesce(m.notify_mail, u.notify_mail) AS often, c.name, c.level, c.kind, least(c.message_seq, m.frozen_seq) AS message_seq, u.email, u.language, u.display_name, coalesce((u.privacy->>'mail_names')::boolean, $2) AS names
              FROM users u JOIN channel_members m ON m.member = '@' || u.username || ':' || $1 JOIN channels c ON c.id = m.channel_id
-             WHERE u.email IS NOT NULL AND NOT u.deactivated AND NOT u.erased AND coalesce(m.notify_mail, u.notify_mail) <> 'off' AND c.message_seq > greatest(m.read_seq, m.mailed_seq) AND NOT c.archived";
+             WHERE u.email IS NOT NULL AND NOT u.deactivated AND NOT u.erased AND coalesce(m.notify_mail, u.notify_mail) <> 'off' AND least(c.message_seq, m.frozen_seq) > greatest(m.read_seq, m.mailed_seq) AND NOT c.archived";
+        // Messages of blocked people are no news.
+        let counted = "e.channel_id = n.channel_id AND e.seq > n.since AND e.kind IN ('message','encrypted') AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = n.user_id AND b.who IN (e.sender, substr(e.sender, strpos(e.sender, ':') + 1)))";
         // One due conversation is enough: the e-mail then mentions everything new, which means fewer e-mails.
         let sql = format!("WITH news AS ({news}), due AS (SELECT DISTINCT user_id FROM news n WHERE (mailed_at IS NULL OR mailed_at <= now() - CASE often WHEN 'hourly' THEN interval '1 hour' WHEN 'daily' THEN interval '1 day' WHEN 'weekly' THEN interval '7 days' ELSE interval '0' END)
-                 AND (SELECT min(at) FROM events e WHERE e.channel_id = n.channel_id AND e.seq > n.since AND e.kind IN ('message','encrypted')) < now() - interval '1 minute' LIMIT 200)
-             SELECT n.*, (SELECT count(*) FROM events e WHERE e.channel_id = n.channel_id AND e.seq > n.since AND e.kind IN ('message','encrypted')) AS n FROM news n JOIN due USING (user_id) ORDER BY n.user_id, lower(n.name), n.channel_id");
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&self.server).fetch_all(&mut *tx).await?;
+                 AND (SELECT min(at) FROM events e WHERE {counted}) < now() - interval '1 minute' LIMIT 200)
+             SELECT n.*, (SELECT count(*) FROM events e WHERE {counted}) AS n FROM news n JOIN due USING (user_id) ORDER BY n.user_id, lower(n.name), n.channel_id");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&self.server).bind(self.usual_privacy().mail_names).fetch_all(&mut *tx).await?;
         let mut out: Vec<DueNotice> = vec![];
-        for r in &rows {
+        for r in rows.iter().filter(|r| r.try_get::<i64, _>("n").is_ok_and(|n| n > 0)) {
             let (user, member): (Uuid, String) = (r.try_get("user_id")?, r.try_get("member")?);
             let channel: Uuid = r.try_get("channel_id")?;
             if out.last().is_none_or(|d| d.member != member) {
                 out.push(DueNotice { to: Letter { address: self.open_address(user, r.try_get("email")?)?, language: r.try_get("language")?, name: r.try_get("display_name")? }, items: vec![], member: member.clone(), before: vec![] });
             }
             let d = out.last_mut().expect("added above");
-            let open = r.try_get::<&str, _>("level")? == "open" && r.try_get::<&str, _>("kind")? == "channel";
+            let open = r.try_get("names")? && r.try_get::<&str, _>("level")? == "open" && r.try_get::<&str, _>("kind")? == "channel";
             d.items.push((open.then(|| r.try_get("name")).transpose()?, r.try_get("n")?));
             d.before.push((channel, r.try_get("mailed_seq")?, r.try_get("mailed_at")?));
             sqlx::query("UPDATE channel_members SET mailed_seq = $3, mailed_at = now() WHERE channel_id = $1 AND member = $2").bind(channel).bind(&member).bind(r.try_get::<i64, _>("message_seq")?).execute(&mut *tx).await?;

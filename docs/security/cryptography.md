@@ -68,6 +68,16 @@ Each account has an identity key. It signs a certificate for each device. A clie
 Clients remember the first identity key they see for a person. If it changes, each message shows a warning, and this client neither adds the person anywhere
 nor writes in encrypted conversations that the person can read, until its user confirms the new key. Another member may have added the person with the new key before. Two people can compare a safety number of 60 digits to rule out a false first key.
 
+### Strangers
+
+A device hands out single-use keys so that others can add it while it is offline. If anybody could fetch them, a stranger could use them up and count the devices. So the server gives them only to somebody in a channel **in which the person already is**. First contact works without any key:
+
+1. The sender creates the conversation alone, and the server passes a request on to the other person, with a short introduction. **The servers can read the introduction.**
+2. If the person accepts, they become a member. Only then a device of the sender fetches the keys and adds them to the group.
+3. What was written before can be read through the history link, as for everybody who joins later.
+
+When somebody fetches keys very often, they get only the reusable one, and the device replaces it afterwards.
+
 ## Groups
 
 A change of members and the change of keys are one step. The server accepts it only for the current epoch, otherwise it answers `stale_epoch`. It knows no key, but checks with the
@@ -128,6 +138,8 @@ Each change of the group brings a new key. Without one, the next device that wri
 Each file has its own random key, which is part of the message. It is encrypted in chunks; number and end mark are part of each nonce, so
 missing, swapped or cut chunks are noticed. The message also has a checksum of the whole file.
 
+Before that, the client takes out what the file says about place, time, device and author (`relay-client/src/scrub.rs`). The picture itself does not change. This covers JPEG, PNG, WebP, HEIC and AVIF, MP4 and MOV, and PDF. It does **not** cover GIF, WebM, raw photos, Office files, and PDF files that are signed or locked; the app says so for the ones it recognises. What can be seen in a picture stays, of course.
+
 ## On the device
 
 | Where | How the state is protected |
@@ -135,6 +147,8 @@ missing, swapped or cut chunks are noticed. The message also has a checksum of t
 | Browser | AES-GCM with a WebCrypto key that scripts can use but not export, in IndexedDB |
 | Windows, macOS, iOS, Linux | Encrypted file; key in the Credential Manager, the Keychain or the Secret Service |
 | Android | Encrypted file; key locked by a key in the Android Keystore |
+
+The **app lock** is something else. Its code is not part of any of these keys: it only keeps people out of the open app who pick up the device. The app stores a slow hash of it (Argon2id) and waits longer after each wrong attempt. Somebody who can read the memory or the storage of the device gets around it.
 
 ## Between servers
 

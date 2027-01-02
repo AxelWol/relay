@@ -30,11 +30,16 @@ impl Store {
         };
         Ok(json!({
             "format": "relay-export-1",
-            "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL,'preferences',encode(preferences,'base64'),'avatar',avatar) FROM users WHERE id = $1", false).await?,
+            "profile": list("SELECT jsonb_build_object('username',username,'display_name',display_name,'role',role,'created_at',created_at,'two_factor',totp_secret IS NOT NULL,'org_recovery',org_recovery IS NOT NULL,'preferences',encode(preferences,'base64'),'avatar',avatar,'privacy',privacy) FROM users WHERE id = $1", false).await?,
             "profile_picture": sqlx::query_scalar::<_, String>("SELECT encode(data,'base64') FROM avatars WHERE member = $1").bind(&addr).fetch_optional(&self.pool).await?,
             "sign_in_methods": list("SELECT jsonb_build_object('kind',kind,'created_at',created_at) FROM credentials WHERE user_id = $1", false).await?,
             "card": list("SELECT jsonb_build_object('card',data,'published',published,'created_at',created_at,'updated_at',updated_at) FROM cards WHERE user_id = $1", false).await?,
             "email": self.mail_settings(u.id).await?,
+            "blocked": list("SELECT jsonb_build_object('who',who) FROM blocks WHERE user_id = $1", false).await?,
+            "requests": list("SELECT jsonb_build_object('from',by_addr,'state',state,'at',at,'request',data) FROM requests WHERE user_id = $1", false).await?,
+            "invitations": list("SELECT jsonb_build_object('channel',channel_id,'person',member,'introduction',intro,'at',at) FROM invited WHERE by_addr = $1", true).await?,
+            "first_contacts": list("SELECT jsonb_build_object('person',to_addr,'at',at) FROM first_contacts WHERE by_addr = $1", true).await?,
+            "security_notes": list("SELECT jsonb_build_object('kind',kind,'detail',detail,'at',at) FROM security_notes WHERE user_id = $1", false).await?,
             "groups": list("SELECT jsonb_build_object('group',g.name) FROM group_members m JOIN groups g ON g.id = m.group_id WHERE user_id = $1", false).await?,
             "earlier_keys": list("SELECT jsonb_build_object('retired_at',retired_at) FROM retired_keys WHERE user_id = $1", false).await?,
             "devices": list("SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'last_seen',last_seen) FROM devices WHERE user_id = $1", false).await?,
@@ -57,7 +62,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         // Also if messages are kept: a card is not one.
         self.retract_cards(&mut tx, &[u.id]).await?;
-        for t in ["cards", "credentials", "devices", "sessions", "vault", "team_members", "group_members", "email_codes", "retired_keys"] {
+        for t in ["cards", "credentials", "devices", "sessions", "vault", "team_members", "group_members", "email_codes", "codes_sent", "retired_keys", "blocks", "requests", "security_notes"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t} WHERE user_id = $1"))).bind(u.id).execute(&mut *tx).await?;
         }
         // Encryption commits contain the person's address.
@@ -81,6 +86,10 @@ impl Store {
         sqlx::query("UPDATE blobs SET uploader = $2 WHERE uploader = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
         sqlx::query("UPDATE channels SET created_by = $2 WHERE created_by = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
         sqlx::query("UPDATE reports SET reporter = $2 WHERE reporter = $1").bind(&addr).bind(&paddr).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM first_contacts WHERE $1 IN (by_addr, to_addr)").bind(&addr).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM requests WHERE by_addr = $1").bind(&addr).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM invited WHERE $1 IN (by_addr, member)").bind(&addr).execute(&mut *tx).await?;
+        self.forget_tries(&mut tx, &[username.to_owned()]).await?;
         let ch: Vec<Uuid> = sqlx::query_scalar("DELETE FROM channel_members WHERE member = $1 RETURNING channel_id").bind(&addr).fetch_all(&mut *tx).await?;
         for c in ch {
             bump(&mut tx, ChannelId(c)).await?;
@@ -88,7 +97,7 @@ impl Store {
         }
         sqlx::query("DELETE FROM avatars WHERE member = $1").bind(&addr).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM profile_news WHERE user_id = $1").bind(u.id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', identity_key = '', sealed_identity = '', org_recovery = NULL, preferences = NULL, avatar = NULL, totp_secret = NULL, email = NULL, email_since = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
+        sqlx::query("UPDATE users SET username = $2, display_name = 'Deleted account', privacy = '{}', identity_key = '', sealed_identity = '', org_recovery = NULL, preferences = NULL, avatar = NULL, totp_secret = NULL, email = NULL, email_since = NULL, deactivated = true, erased = true WHERE id = $1").bind(u.id).bind(&pseudonym).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -105,6 +114,10 @@ impl Store {
         // would still add it to conversations. The day leaves time for signing in.
         sqlx::query("DELETE FROM devices d WHERE created_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = d.id)").execute(&mut *tx).await?;
         sqlx::query("DELETE FROM email_codes WHERE expires_at < now()").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM codes_sent WHERE at < now() - interval '1 day'").execute(&mut *tx).await?;
+        // Only networks where somebody has signed in are of use for longer than a day.
+        sqlx::query("DELETE FROM sign_in_tries WHERE at < now() - interval '1 day' AND coalesce(good_at, '-infinity') < now() - interval '30 days' AND coalesce(locked_until, '-infinity') < now()").execute(&mut *tx).await?;
+        Self::clean_requests(&mut tx).await?;
         sqlx::query("DELETE FROM invites WHERE expires_at < now() OR uses_left <= 0").execute(&mut *tx).await?;
         Self::drop_old_avatars(&mut tx, &self.server).await?;
         sqlx::query("SET LOCAL relay.audit_retention = 'on'").execute(&mut *tx).await?;

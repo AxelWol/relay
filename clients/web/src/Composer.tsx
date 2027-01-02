@@ -2,13 +2,14 @@ import { type ChangeEvent, type ClipboardEvent, type KeyboardEvent, useEffect, u
 import { relay_complete, relay_write } from '../../../crates/relay-app/src/write.js';
 import { Avatar } from './Avatar';
 import { errorText, t } from './i18n';
-import { act, core, post } from './relay';
+import { act, type Added, core, get, post } from './relay';
 import type { ChannelView, Member, Message, Page } from './types';
-import { Field, Problem } from './ui';
+import { Check, Field, Problem } from './ui';
 import { address, short } from './People';
 import { EmojiPicker, Help, search, Toolbar, useCommands, useEmojis } from './Write';
 
-interface Added { file: File; alt: string }
+/** `found`: whether place, time and device can be taken out of this file. */
+interface Chosen extends Added { found?: 'clean' | 'kept' | 'unknown' }
 const drafts = new Map<string, string>();
 
 /** Whether one of the names of somebody begins like this. `word` is in small letters. */
@@ -48,7 +49,7 @@ export function Composer({ c, thread, reply, edit, onDone, onEdit }: { c: Channe
   const label = thread ? t('thread.write') : t('write.label', { name: c.title });
   const [text, setText] = useState(() => drafts.get(draft) ?? '');
   const [cursor, setCursor] = useState(0);
-  const [files, setFiles] = useState<Added[]>([]);
+  const [files, setFiles] = useState<Chosen[]>([]);
   const [problem, setProblem] = useState<string>();
   const [extra, setExtra] = useState<'emoji' | 'help'>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -114,7 +115,13 @@ export function Composer({ c, thread, reply, edit, onDone, onEdit }: { c: Channe
   };
   const cancel = () => { if (edit) setText(''); onDone(); };
   // Copied at once: the list becomes empty when the input is cleared, and React may call the function later.
-  const add = (list: FileList | null) => { const added = [...(list ?? [])].map((file) => ({ file, alt: '' })); setFiles((f) => [...f, ...added]); };
+  const add = (list: FileList | null) => { const added = [...(list ?? [])].map((file) => ({ file, alt: '' })); setFiles((f) => [...f, ...added]); for (const x of added) void look(x.file); };
+  // Tells before sending what stays in the file.
+  const look = async (file: File) => {
+    if (get().snapshot?.prefs.strip === false) return;
+    const found = await core.can_clean(new Uint8Array(await file.arrayBuffer())).catch(() => 'unknown' as const);
+    setFiles((f) => f.map((x) => (x.file === file ? { ...x, found } : x)));
+  };
   const paste = (e: ClipboardEvent) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } };
 
   if (c.info.archived) return <p className="composer quiet">{t('chat.archived')}</p>;
@@ -133,6 +140,8 @@ export function Composer({ c, thread, reply, edit, onDone, onEdit }: { c: Channe
               {/^(image|video|audio)\//.test(f.file.type)
                 ? <Field label={t('write.alt', { name: f.file.name })} value={f.alt} optional onChange={(alt) => setFiles(files.map((x) => (x === f ? { ...x, alt } : x)))} />
                 : <span>{f.file.name}</span>}
+              {f.found === 'kept' && <p className="hint">{t('write.kept')}</p>}
+              {f.found === 'clean' && <div className="full"><Check label={t('write.original', { name: f.file.name })} hint={t('write.cleaned')} checked={!!f.original} onChange={(original) => setFiles(files.map((x) => (x === f ? { ...x, original } : x)))} /></div>}
               <button type="button" className="plain" onClick={() => setFiles(files.filter((x) => x !== f))}>{t('write.remove_file', { name: f.file.name })}</button>
             </li>
           ))}

@@ -52,6 +52,7 @@ services:
       RELAY_AUDIT_DAYS: ${RELAY_AUDIT_DAYS:-365}
       RELAY_REQUESTS_PER_MINUTE: ${RELAY_REQUESTS_PER_MINUTE:-2400}
       RELAY_SIGN_UPS_PER_HOUR: ${RELAY_SIGN_UPS_PER_HOUR:-120}
+      RELAY_LIMITS: ${RELAY_LIMITS:-}
     secrets: [relay_database_url, relay_master_key, relay_smtp_url]
     volumes:
       - files:/data

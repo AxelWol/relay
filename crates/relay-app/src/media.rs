@@ -24,6 +24,11 @@ impl Kind {
     }
     fn word(self) -> &'static str { match self { Self::Image => "image", Self::Video => "video", Self::Pdf => "pdf" } }
 }
+/// Whether a file loads by itself: not too large, and from people the person trusts with that.
+pub fn loads(a: &Attachment, trusted: bool) -> bool {
+    let when = SNAPSHOT.read().as_ref().and_then(|s| s.prefs.media.clone());
+    a.size < AUTO && match when.as_deref().unwrap_or("contacts") { "always" => true, "wifi" => platform::wifi(), "contacts" => trusted, _ => false }
+}
 fn describe(a: &Attachment) -> String { a.alt.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| a.name.clone()) }
 
 #[derive(Clone, PartialEq)]
@@ -34,7 +39,7 @@ struct Entry { data: Option<Result<Loaded, String>>, users: usize }
 static MEDIA: GlobalSignal<HashMap<String, Entry>> = Signal::global(HashMap::new);
 
 async fn load(channel: ChannelId, a: Attachment) -> Result<Loaded, String> {
-    let data = client().map_err(|e| error(&e))?.download(channel, &a).await.map_err(|e| error(&e))?;
+    let data = client().map_err(|e| error(&e))?.view(channel, &a).await.map_err(|e| error(&e))?;
     if Kind::of(&a) != Some(Kind::Pdf) { return Ok(Loaded::Url(platform::media(&data, &a.mime))) }
     platform::pdf_open(data).await.map(Loaded::Pdf).ok_or_else(|| t("media.unreadable"))
 }
@@ -91,9 +96,11 @@ fn use_page(pdf: Option<Pdf>, page: usize, width: u32) -> Option<Result<String, 
 }
 
 #[component]
-pub fn Thumb(channel: ChannelId, a: Attachment, kind: Kind, onopen: EventHandler<()>) -> Element {
-    let auto = a.size < AUTO;
-    let got = use_media(channel, &a, auto);
+pub fn Thumb(channel: ChannelId, a: Attachment, kind: Kind, auto: bool, onopen: EventHandler<()>) -> Element {
+    // Once it was opened large, the small picture is there as well.
+    let mut asked = use_signal(|| false);
+    let on = auto || asked() && a.size < AUTO;
+    let got = use_media(channel, &a, on);
     let pdf = match &got { Some(Ok(Loaded::Pdf(p))) => Some(p.clone()), _ => None };
     let pages = pdf.as_ref().map(|p| p.ratios.len());
     let page = use_page(pdf, 0, if kind == Kind::Pdf { 400 } else { 0 });
@@ -106,10 +113,10 @@ pub fn Thumb(channel: ChannelId, a: Attachment, kind: Kind, onopen: EventHandler
     };
     if broken() { problem = Some(t("media.unreadable")); }
     let url = url.filter(|_| !broken());
-    let tile = problem.unwrap_or_else(|| if auto { t("media.loading") } else { format!("{} ({})", a.name, size(a.size)) });
+    let tile = problem.unwrap_or_else(|| if on { t("media.loading") } else { tv("media.wait", &[("name", &a.name), ("size", &size(a.size))]) });
     let word = kind.word();
     rsx! {
-        button { class: "thumb {word}", aria_haspopup: "dialog", onclick: move |_| onopen.call(()),
+        button { class: "thumb {word}", aria_haspopup: "dialog", onclick: move |_| { asked.set(true); onopen.call(()) },
             span { class: "sr", {tv("media.open", &[("what", &t(&format!("media.{word}"))), ("name", &describe(&a))])} }
             match (url, kind) {
                 (Some(u), Kind::Video) => rsx! { video { src: "{u}#t=0.1", muted: true, "playsinline": "true", preload: "metadata", tabindex: "-1", aria_hidden: "true", onerror: move |_| broken.set(true) } },
@@ -126,11 +133,11 @@ pub fn Thumb(channel: ChannelId, a: Attachment, kind: Kind, onopen: EventHandler
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Item { pub key: String, a: Attachment, kind: Kind }
+pub struct Item { pub key: String, a: Attachment, kind: Kind, auto: bool }
 /// Everything in the conversation that can be shown large, in the order of the messages.
 pub fn gather(messages: &[MessageView]) -> Vec<Item> {
-    messages.iter().filter(|m| matches!(m.state, MessageState::Ok | MessageState::IdentityChanged))
-        .flat_map(|m| m.attachments.iter().enumerate().filter_map(|(i, a)| Some(Item { key: format!("{}/{i}", m.id), kind: Kind::of(a)?, a: a.clone() })))
+    messages.iter().filter(|m| !m.hidden && matches!(m.state, MessageState::Ok | MessageState::IdentityChanged))
+        .flat_map(|m| m.attachments.iter().enumerate().filter_map(|(i, a)| Some(Item { key: format!("{}/{i}", m.id), kind: Kind::of(a)?, auto: loads(a, m.trusted), a: a.clone() })))
         .collect()
 }
 
@@ -141,7 +148,7 @@ fn step(width: f64) -> u32 { if width <= 0.0 { 0 } else if width <= 800.0 { 800 
 fn Slide(channel: ChannelId, item: Item, page: usize, near: bool, here: bool, room: (f64, f64), label: String, onpages: EventHandler<(String, usize)>) -> Element {
     let mut asked = use_signal(|| false);
     use_effect(use_reactive!(|(here,)| if here { asked.set(true) }));
-    let got = use_media(channel, &item.a, near && (here || asked() || item.a.size < AUTO));
+    let got = use_media(channel, &item.a, near && (here || asked() || item.auto));
     let pdf = match &got { Some(Ok(Loaded::Pdf(p))) => Some(p.clone()), _ => None };
     let count = pdf.as_ref().map(|p| p.ratios.len());
     let key = use_hook(|| CopyValue::new(item.key.clone()));

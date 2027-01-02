@@ -85,6 +85,12 @@ An administrator can **close** a channel for everybody. **Putting away** is pers
 
 Favourites, categories, folded groups, archive, colours, language, compared safety numbers and the levels of encrypted channels are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
 
+### Who may reach whom
+
+The server checks every new conversation and every new member of a channel against the choices of the person (`relay-store/src/reach.rs`). If it is not allowed, a *request* is stored in place of a membership. Between servers, the hub asks the server of the person, which answers only "added" or nothing: unknown, blocked, declined and not answered yet look the same. Blocking is enforced by the server for new conversations and invitations. Messages in common channels still arrive, and the client hides them.
+
+What only the clients need is in the sealed settings: whether files are cleaned, when pictures load, whether search words may go to the server, and who counts as known. Hints such as *first contact* or *same name as somebody else*, and warnings about typical scams (`relay-client/src/people.rs`, `scam.rs`), are made on the device.
+
 ### Pictures of people
 
 A profile picture is a photo of 256 × 256 points that the app makes itself, which also removes the place and time of the picture. Or it is a seed from which every app draws the same face. Both are visible to the server and to connected servers with common channels. Pictures are fetched from the own server only, never directly from another one.
@@ -113,6 +119,8 @@ Each language is one file with all texts and one with the names of the emojis. B
 ## Notices and e-mail
 
 While a client is open, it shows notices itself. The server knows only the choice (*at once, hourly, daily, weekly, off*), for the account and for each conversation.
+
+Reactions and other events that nobody sees wake a client as well, so a stranger could find out with them when a device is on. If somebody sends many of them, the client asks the server for a while not to wake it for that channel (`slow` in the sync).
 
 For e-mail a job looks every 30 seconds for unread messages that are due, and remembers what it has reported. The text comes from the same language files as the apps. E-mail goes through your own mail server; there is no other service.
 

@@ -7,15 +7,19 @@ mod admin;
 mod arrange;
 mod auth;
 mod cards;
+mod confirm;
 mod conversation;
 mod details;
 mod dom;
 mod face;
 mod lists;
+mod lock;
 mod media;
 mod menu;
 mod people;
 mod platform;
+mod privacy;
+mod requests;
 mod secret;
 mod settings;
 mod sidebar;
@@ -72,7 +76,8 @@ fn page() -> String {
 fn App() -> Element {
     use_hook(|| boot(false));
     // The page exists only now: before that there is nothing to set the language on.
-    use_effect(|| { auth::apply_look(); dom::relay_keys(); dom::relay_write_keys(); dom::relay_watch(); });
+    use_effect(|| { auth::apply_look(); dom::relay_keys(); dom::relay_write_keys(); dom::relay_watch(); dom::relay_use(); lock::apply(); go(platform::learn_wifi()); });
+    use_hook(lock::start);
     use_hook(|| {
         #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
         let window = dioxus::desktop::window();
@@ -94,11 +99,13 @@ fn App() -> Element {
         dioxus::desktop::window().set_title(&title);
     });
     let phase = PHASE();
+    let locked = phase == Phase::In && lock::locked();
     let offline = phase == Phase::In && !ONLINE();
     rsx! {
         document::Stylesheet { href: "{FONTS}/font.css" }
         document::Stylesheet { href: CSS }
         match (phase, CODE()) {
+            (Phase::In, _) if locked => rsx! { lock::LockScreen {} },
             (Phase::In, Some(code)) => rsx! { auth::FirstCode { code } },
             (Phase::In, None) => rsx! {
                 a { class: "skip", href: "#main", onclick: move |e| { e.prevent_default(); dom::relay_focus("main") }, {t("app.skip")} }
@@ -132,7 +139,9 @@ fn App() -> Element {
         // What the page tells the app, see `tell` in dom.js.
         input { r#type: "hidden", id: "window-state", oninput: move |e| window_state(e.value()) }
         input { r#type: "hidden", id: "notice-open", oninput: move |e| if let Ok(c) = e.value().parse() { go(open(Some(c))) } }
+        input { r#type: "hidden", id: "window-use", oninput: move |_| lock::used() }
         ui::AskDialog {}
+        confirm::Proof {}
         div { id: "live", class: "sr", aria_live: "polite", for (i, x) in LIVE() { p { key: "{i}", "{x}" } } }
         div { class: "sr", role: "status", if offline { {t("app.offline")} } }
     }

@@ -72,8 +72,8 @@ test('addresses and mentions', () => {
   expect(mentions('@kim, siehe @kim:b.org. Nicht x@eva', m)).toEqual(['@kim:a.org', '@kim:b.org']);
 });
 test('names of devices', () => {
-  expect(deviceName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/140 Safari/537 Edg/140')).toBe('Edge (Windows)');
-  expect(deviceName('Mozilla/5.0 (iPhone) AppleWebKit Version/26 Safari/605')).toBe('Safari (iOS)');
+  expect(deviceName('Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/140 Safari/537 Edg/140')).toBe('Computer');
+  expect(deviceName('Mozilla/5.0 (iPhone) AppleWebKit Version/26 Safari/605')).toBe('Phone');
 });
 test('base64url', () => expect([...bytes('-_8')]).toEqual([251, 255]));
 test('the page may not load or run anything foreign', () => {

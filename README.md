@@ -40,12 +40,13 @@ The level of a channel can never be changed. If a server claims another one, the
 * **Search** across everything, on the device for encrypted channels.
 * **Connected servers:** organisations write to each other, each on its own server. Administrators choose the servers, and people find the channels that are shared with them.
 * **Extensions:** plugins in WebAssembly without access to network or files, webhooks, and bots with keys of their own.
-* **Security for accounts:** passkeys, second factor, device list, safety numbers.
+* **Security for accounts:** passkeys, second factor, device list, safety numbers, app lock, and a note when somebody changes something.
+* **Protection from strangers and scams:** they send a request first. You can block and report them, and your device warns of typical tricks.
 * **Ways back in:** recovery code, key file for the safe, a new password by e-mail that cannot open old messages, and optional recovery by several administrators together, only for those who agree.
 * **For thousands of people:** groups that open teams and channels, changes for many accounts at once, sign-up with few rights for new people.
 * **A good start:** a bot greets new people with a message of the administrators and answers questions from the user manual, without AI.
 * **Administration:** in the app and with one command line tool; tamper-evident audit log, storage periods, one encrypted file as backup.
-* **Data protection:** e-mail addresses only if somebody wants them, no telemetry, export and erasure, templates for the GDPR.
+* **Data protection:** one page in the settings for who reaches you and what others see. Place, time and device are removed from photos. E-mail addresses only if somebody wants them, no telemetry, export and erasure, templates for the GDPR.
 * **For everybody:** built for WCAG 2.2 AA, keyboard, screen readers, light and dark.
 * **Nine languages:** Danish, Dutch, English, French, German, Italian, Polish, Portuguese and Spanish, chosen by each person.
 * **Your own look:** name, logo and colour of your organisation, always readable.

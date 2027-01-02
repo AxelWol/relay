@@ -90,7 +90,7 @@ async fn two_administrators_recover_an_account() {
 
         let anna = register(&s, "anna", None, true).await.unwrap();
         let ben = register(&s, "ben", None, false).await.unwrap();
-        let r = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: false, members: vec![ben.me().await], newcomers: false, keys_stay: false };
+        let r = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: false, members: vec![ben.me().await], newcomers: false, intro: String::new(), keys_stay: false };
         let ch = anna.create_channel(r).await.unwrap();
         anna.send(ch, Content::text("Bitte nicht verlieren")).await.unwrap();
 
@@ -217,7 +217,7 @@ async fn groups_settings_and_channels() {
 
     let l = Login { username: "anna".into(), secret: Secret::Password("korrekt pferd batterie".into()), totp: None, device_name: "PC".into(), cookie: false };
     let anna = Client::login(&s.url, Arc::new(MemoryStorage::default()), l).await.unwrap();
-    let ch = |name: &str, visibility, level| CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false, keys_stay: false };
+    let ch = |name: &str, visibility, level| CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false, intro: String::new(), keys_stay: false };
     anna.create_channel(ch("Halle", Visibility::Public, SecurityLevel::Open)).await.unwrap();
     anna.create_channel(ch("Tresor", Visibility::Private, SecurityLevel::Protected)).await.unwrap();
     ok(&["channel", "newcomers", "Halle", "on"]).await;

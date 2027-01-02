@@ -37,6 +37,8 @@ pub enum Change {
     /// Settings or members of a channel changed. The people are the members from now on: some of
     /// them may not know the channel yet.
     Access(ChannelId, Arc<HashSet<UserAddr>>),
+    /// Somebody is typing in a channel.
+    Typing(ChannelId, UserAddr),
     /// Something that only this person sees, on all their devices.
     Person(UserAddr),
     /// The session with this hash, in hexadecimal digits, is over.
@@ -47,7 +49,7 @@ impl Change {
     /// `channels` are those the person was in when they last looked.
     pub fn concerns(&self, person: &UserAddr, channels: &HashSet<ChannelId>) -> bool {
         match self {
-            Self::News(c) => channels.contains(c),
+            Self::News(c) | Self::Typing(c, _) => channels.contains(c),
             Self::Access(c, now) => channels.contains(c) || now.contains(person),
             Self::Person(p) => p == person,
             // Not the person, only one of their devices.
@@ -74,7 +76,8 @@ pub type Shared = Arc<App>;
 
 impl App {
     pub async fn start(cfg: Config) -> Result<Shared, Box<dyn std::error::Error + Send + Sync>> {
-        let store = Store::connect(&cfg.database_url, &cfg.master_key, &cfg.server).await?;
+        let mut store = Store::connect(&cfg.database_url, &cfg.master_key, &cfg.server).await?;
+        store.rules = cfg.rules;
         cfg.check_profile(&store).await?;
         tokio::fs::create_dir_all(cfg.data_dir.join("files")).await?;
         let key = ServerKey::derive(&cfg.master_key);

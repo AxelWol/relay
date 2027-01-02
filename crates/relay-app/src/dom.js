@@ -103,10 +103,20 @@ function tell(id, value) {
   e.dispatchEvent(new Event('input', { bubbles: true }));
 }
 /** Whether somebody looks at this window. */
+/** Tells the app that somebody uses it, at most every five seconds. */
+export function relay_use() {
+  let last = 0;
+  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (Date.now() - last > 5000) tell('window-use', String(last = Date.now())); }, true);
+}
+let covers = false;
+const cover = () => { document.documentElement.toggleAttribute('data-cover', covers && (document.visibilityState === 'hidden' || !document.hasFocus())); };
+/** Hides everything while the person works in another window. */
+export function relay_cover(on) { covers = on === '1'; cover(); }
 export function relay_watch() {
   let last;
   const now = () => {
     const s = document.visibilityState === 'hidden' ? 'hidden' : document.hasFocus() ? 'focus' : 'visible';
+    cover();
     if (s !== last) tell('window-state', last = s);
   };
   addEventListener('focus', now);

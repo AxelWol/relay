@@ -15,6 +15,7 @@
 | **Stranger** | Reach the web address | Get in, disturb |
 | **Listener** | Record network traffic, perhaps for decades | Read |
 | **Member** | Everything their account allows | See more, pretend to be someone else |
+| **Scammer** | An account here or on a connected server, or many | Money, codes, trust; find out who exists and when they are online |
 | **Thief of a device** | Unlocked or locked device | Read |
 | **Thief of a backup** | A copy of database and files, without master key | Read, guess passwords |
 | **Operator or intruder on the server** | All of the server | Read, slip into groups, change code |
@@ -42,18 +43,19 @@ flowchart LR
 | Attack | Measure |
 |---|---|
 | Listening, downgrade | TLS 1.3 only, HSTS |
-| Guessing passwords | Argon2id on the client; limits per network; sign-in to the account locks for a growing time, at most an hour, after 5 failures; second factor. A stranger can use this to delay the sign-in of somebody; devices that are signed in are not affected |
-| Finding out who has an account | Sign-in answers for unknown names look like those of an account with password and code, with a made-up but stable salt. Accounts with a passkey can be recognised, and so can an account that is locked after failures. Sign-up also says when a name is taken |
+| Guessing passwords | Argon2id on the client; after 5 failures, signing in to this name **from this network** waits for a growing time, at most an hour; second factor. So a stranger cannot lock somebody out. After 100 failures in an hour from everywhere, only networks get through from which the person has signed in during the last 30 days. Devices that are signed in are not affected, and the person is told |
+| Finding out who has an account | Sign-in answers for unknown names look like those of an account with password and code, with a made-up but stable salt, take the same work and lock in the same way. Accounts with a passkey can be recognised. Sign-up also says when a name is taken. Somebody who is signed in gets the profile of a person only with a common channel or team, after a request was accepted, or if the person allows it |
 | Stolen session | Cookie `__Host-`, `HttpOnly`, `Secure`, `SameSite`; only a hash of the token is stored; devices can be signed out, which also ends requests that are still waiting |
+| Open device in the wrong hands, stolen session | Second factor off, passkeys, devices, recovery and the e-mail address can be changed only within 5 minutes after proving who one is. All devices and the e-mail address get a note. An app lock with a code of its own |
 | Requests from other sites (CSRF) | Required header that other sites cannot set |
 | Injected script (XSS) | Messages are data, never HTML; `Content-Security-Policy` without inline scripts, with Trusted Types; HTML and SVG files are only saved |
 | Clickjacking | `frame-ancestors 'none'` |
 | SQL injection | Parameters everywhere; no text of users in SQL |
-| Overload | Limits per person and network, for request sizes and uploads |
+| Overload | Limits per person for all devices together, per address and per larger network (IPv6), before the database is asked; for request sizes, uploads, files in total, new channels, invitations, searches and changes of the encryption; 20 devices per person; slow connections are closed |
 | Mass registration | Invitation needed by default; limit per network. With open registration, people start as new members who cannot search for people or write to them first |
 | Taking over an account by e-mail | Code with 50 random bits, 30 minutes, 5 tries, only to a confirmed address; second factor still needed. The attacker gets the account with **new** keys, so no earlier encrypted message, and other members have to let the new key in. All devices are signed out. Can be switched off |
-| Finding out addresses through *Forgot your password?* | The answer is always the same |
-| Reading along in e-mails | Notices contain no message, no sender and no name of encrypted conversations |
+| Finding out addresses through *Forgot your password?* | The answer is always the same. At most 3 codes an hour and 6 a day, so nobody can fill a mailbox with them |
+| Reading along in e-mails | Notices say only that there is something new. With the choice of the person, also names of open conversations. Never a message, a sender or the name of an encrypted conversation |
 | Stolen key file | Optional passphrase with Argon2id; a new file ends the old one |
 
 ### 2. and 3. Containers and database
@@ -72,6 +74,8 @@ chained with hashes and protected against changes.
 | Server speaks for people of others | The address must belong to the signing server |
 | Server asks for foreign channels | It gets only channels in which its people are members |
 | Huge answers | Limited size and time |
+| Strangers from there write to people here | They send a request like everybody else. People can block a person or the whole server |
+| Collecting names, pictures and roles | Found only by people who want that, off by default. Pictures go only to servers with a common channel, and can be held back |
 | Requests into the internal network (SSRF) | Only addresses that an administrator has entered |
 
 ### 5. Plugins
@@ -87,6 +91,9 @@ reach anything.
 | Dangerous PDF | Own renderer without unsafe code; in browsers in a worker without keys, ended after 30 seconds; limits for pages and size |
 | Picture or video with an exploit | Left to the decoder of the browser, which has its own sandbox; only known types |
 | Tracking by external pictures | Nothing is loaded from other servers; no link previews |
+| Tracking by files: when is this fetched? | Files of people who are not known load only after a tap |
+| A small file that becomes huge | Limits for width, height and duration before it is shown |
+| Place, time and device in one's own photos | Removed before sending, see [cryptography](cryptography.md#files) for the formats |
 | Forged sender | Signature; a message that fails is not shown |
 
 ### 7. Administrators
@@ -126,6 +133,19 @@ read open channels, and change the server or the web client.
 | Send a wrong link to earlier keys | Clients try all links they have, and believe only keys that open genuine messages. The right link is added again. One link per person and change, five in all. |
 | Pass on what they can read | **Works.** No program can prevent that. |
 
+## A stranger or scammer as an attacker
+
+| Attempt | Result |
+|---|---|
+| Write to people, or add them to channels | They see a request with a short introduction, in which links do not work. At most 10 new people a day; 3 in the first week of an account if everybody can sign up. Requests end after 30 days |
+| Find out whether somebody exists, has declined or blocked them | Between servers the answer is the same. On the same server, members can find each other |
+| Use up somebody's keys, or count their devices | Keys are given out only after the person is in the channel, and seldom enough |
+| Silent pings: find out with invisible reactions when a device is on | The server cannot tell which encrypted events are reactions. It allows one person 30 events at once, then 60 a minute; in a *Postcard* only 10 and 30 of this kind. After 10 that show nothing, the client lets itself be woken for this channel only once a minute. Typing is shown only to people who have the conversation open, and can be switched off. **Works** to some degree for members of the same channel: whoever answers is online |
+| Pretend to be somebody else | Requests and first messages say *other server*, *new account* and *same or similar name as …* |
+| Ask for money, a code or another app | The device warns, in nine languages. It knows only typical wording, so **many scams are not noticed** |
+| Many accounts at once | Invitation by default; limit per network; ten refusals cause a report to the administrators. **Works** partly with many networks |
+| Invent a report about somebody | The signature of a reported message is checked. Without one it is marked as not checked |
+
 If a group gets damaged all the same, an administrator of the channel can set up its encryption anew. Earlier messages stay readable.
 
 ## Backups
@@ -150,7 +170,7 @@ with each change and each week. Known notices without a fix concern abandoned or
 2. The web client depends on an honest server.
 3. First contact without key transparency.
 4. No forward secrecy in the archive, except for a *Sealed letter* whose keys stay on the devices.
-5. Metadata on the server.
+5. Metadata on the server: who talks to whom and when, requests and their introduction, and which events get an answer at once.
 6. Hybrid suite from a draft.
 7. No protection against a compromised device. No program can offer that.
 

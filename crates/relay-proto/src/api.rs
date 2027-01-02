@@ -90,6 +90,126 @@ pub struct ServerSettings {
     pub welcome_message: Option<String>,
     /// People can publish a card about themselves in the channel "Community". On unless switched off.
     pub cards: Option<bool>,
+    /// Stricter defaults for people who have not chosen for themselves.
+    pub privacy: PrivacyChange,
+}
+
+/// What a person allows others and the server. The server enforces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    /// Who can start a conversation with the person. Others can send a request, unless it is nobody.
+    pub write_first: Reach,
+    /// Who can add the person to channels. Everybody else has to ask.
+    pub add_me: Reach,
+    /// People of connected servers who know the address find name and picture before they write.
+    pub found_elsewhere: bool,
+    /// Who sees the profile picture, and that somebody is an administrator.
+    pub profile: Audience,
+    /// Connected servers with a common channel get the picture.
+    pub picture_elsewhere: bool,
+    /// Others see that the person is typing.
+    pub typing: bool,
+    /// E-mails about new messages name the channels that are not encrypted.
+    pub mail_names: bool,
+}
+impl Default for Privacy {
+    fn default() -> Self {
+        Self { write_first: Reach::Shared, add_me: Reach::Nobody, found_elsewhere: false, profile: Audience::Shared, picture_elsewhere: true, typing: true, mail_names: false }
+    }
+}
+impl Privacy {
+    pub fn with(mut self, c: &PrivacyChange) -> Self {
+        if let Some(v) = c.write_first { self.write_first = v }
+        if let Some(v) = c.add_me { self.add_me = v }
+        if let Some(v) = c.found_elsewhere { self.found_elsewhere = v }
+        if let Some(v) = c.profile { self.profile = v }
+        if let Some(v) = c.picture_elsewhere { self.picture_elsewhere = v }
+        if let Some(v) = c.typing { self.typing = v }
+        if let Some(v) = c.mail_names { self.mail_names = v }
+        self
+    }
+    /// The stricter of both in every point.
+    pub fn strictest(self, o: Self) -> Self {
+        Self {
+            write_first: self.write_first.max(o.write_first), add_me: self.add_me.max(o.add_me), found_elsewhere: self.found_elsewhere && o.found_elsewhere, profile: self.profile.max(o.profile),
+            picture_elsewhere: self.picture_elsewhere && o.picture_elsewhere, typing: self.typing && o.typing, mail_names: self.mail_names && o.mail_names,
+        }
+    }
+}
+/// Some of the choices in [`Privacy`]. What is missing stays as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrivacyChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_first: Option<Reach>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_me: Option<Reach>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_elsewhere: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Audience>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture_elsewhere: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typing: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail_names: Option<bool>,
+}
+/// Somebody wants to write to this person or add them to a channel. Nothing is known there about
+/// whether the request arrived.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactRequest {
+    /// Identifies the request.
+    pub channel: ChannelId,
+    /// The server that manages the conversation.
+    pub hub: String,
+    pub by: UserInfo,
+    /// The day the account was created, as its server states it.
+    #[serde(default)]
+    pub since: Option<DateTime<Utc>>,
+    pub kind: ChannelKind,
+    /// Name of the channel; empty for a conversation.
+    pub name: String,
+    pub level: SecurityLevel,
+    /// What the person says about themselves. The servers can read it.
+    #[serde(default)]
+    pub intro: String,
+    pub at: DateTime<Utc>,
+}
+/// Longest introduction in a [`ContactRequest`], in characters.
+pub const MAX_INTRO: usize = 200;
+/// A change to the account, for the eyes of its owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityNote {
+    pub id: uuid::Uuid,
+    pub kind: NoteKind,
+    /// For example the name of a device.
+    #[serde(default)]
+    pub detail: String,
+    /// The device where it was done. That one does not need to show it.
+    #[serde(default)]
+    pub device: Option<DeviceId>,
+    pub at: DateTime<Utc>,
+}
+/// Somebody as [`GET /v1/users/{address}`] shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub user: UserInfo,
+    /// The day the account was created. Only for people of the same server.
+    #[serde(default)]
+    pub since: Option<DateTime<Utc>>,
+}
+/// Facts about the server for people who want to know where their data is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageFacts {
+    /// Connected servers. They get the channels their people are in.
+    pub connected: Vec<String>,
+    pub audit_days: i32,
+    pub session_days: i32,
+    /// Bytes this person has uploaded, and how many they may.
+    pub used_bytes: i64,
+    pub max_bytes: i64,
 }
 impl ServerSettings {
     pub fn check(&self) -> Result<(), &'static str> {
@@ -112,6 +232,9 @@ impl ServerSettings {
         }
         if self.welcome_message.as_ref().is_some_and(|m| m.trim().is_empty() || m.chars().count() > 4000) {
             return Err("the welcome message has 1 to 4000 characters");
+        }
+        if Privacy::default().with(&self.privacy).strictest(Privacy::default()) != Privacy::default().with(&self.privacy) {
+            return Err("defaults for privacy can only be stricter than usual");
         }
         if !url(&self.imprint_url) || !url(&self.privacy_url) {
             return Err("addresses start with https://");
@@ -394,6 +517,9 @@ pub struct CreateChannel {
     /// only.
     #[serde(default)]
     pub keys_stay: bool,
+    /// For people who have to be asked first: who is writing. The servers can read it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub intro: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -530,6 +656,20 @@ pub struct SyncResponse {
     /// Changes when the server was restored from a backup and may know less than its clients.
     #[serde(default)]
     pub restored: Option<String>,
+    #[serde(default)]
+    pub privacy: Privacy,
+    /// Waiting for an answer of this person.
+    #[serde(default)]
+    pub requests: Vec<ContactRequest>,
+    /// Addresses of people and names of servers.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+    /// Changes to the account that its owner has not confirmed yet.
+    #[serde(default)]
+    pub notes: Vec<SecurityNote>,
+    /// This device should send new keys for being added to conversations.
+    #[serde(default)]
+    pub needs_keys: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelState {
@@ -578,12 +718,46 @@ pub struct SearchHit {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
-    pub channel: ChannelId,
-    pub event: EventId,
+    /// Missing if the report is about a person.
+    #[serde(default)]
+    pub channel: Option<ChannelId>,
+    #[serde(default)]
+    pub event: Option<EventId>,
+    /// Whom the report is about.
+    #[serde(default)]
+    pub accused: Option<UserAddr>,
     pub reason: String,
     /// Decrypted text, only if the reporting person chose to include it.
+    #[serde(default)]
     pub excerpt: Option<String>,
+    /// More messages, in channels whose content the server knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<EventId>,
+    /// Messages with the signatures of whoever wrote them, so that the server can check them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
 }
+/// An encrypted message, opened by somebody who reports it. The signature shows who wrote it; the
+/// key of the conversation is not part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub event: EventId,
+    pub epoch: u64,
+    /// The content exactly as signed.
+    pub content: String,
+    pub certificate: DeviceCertificate,
+    pub signature: B64,
+}
+/// A reported message as administrators see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reported {
+    pub event: EventId,
+    pub text: String,
+    /// The server has checked the signature, or stores the message itself.
+    pub proven: bool,
+}
+/// Most messages in one report.
+pub const MAX_EVIDENCE: usize = 20;
 
 /// Every error answer has this shape. `code` is stable; `message` is for people.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -604,10 +778,16 @@ pub enum ErrorCode {
     ByGroup,
     /// A code from an e-mail or an app is wrong or too old.
     WrongCode,
+    /// The person has to prove again who they are, see `POST /v1/me/confirm`.
+    ConfirmNeeded,
     /// The encryption epoch moved on; sync and try again.
     StaleEpoch,
     TooLarge,
+    /// The files of the person take up all the space they may use.
+    StorageFull,
     RateLimited,
+    /// Too many people today with whom the person has nothing in common.
+    TooManyPeople,
     PeerUnavailable,
     Internal,
 }

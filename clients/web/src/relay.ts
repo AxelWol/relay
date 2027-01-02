@@ -1,8 +1,9 @@
 // Connects the interface with the worker and holds what is on screen.
 import { useSyncExternalStore } from 'react';
-import { errorText, isLang, language, setLanguage } from './i18n';
+import { errorText, isLang, language, setLanguage, t } from './i18n';
+import { setLock } from './device';
 import { applyBrand, applyTheme, theme } from './theme';
-import type { Attachment, Backup, Card, CardEntry, Change, Content, Device, EarlierKeys, MyCard, Notice, Me, NewChannel, Person, SearchResult, SecretKind, ServerInfo, Snapshot, Timeline, Method } from './types';
+import type { Attachment, Backup, Card, CardEntry, Change, Content, Device, EarlierKeys, MyCard, Notice, Me, NewChannel, Person, Privacy, Profile, SearchResult, SecretKind, ServerInfo, Snapshot, StorageFacts, Timeline, Method } from './types';
 import type { RelayClient } from './wasm/relay.js';
 import type { Failure, Reply, Request } from './worker';
 // oxlint-disable-next-line import/default
@@ -34,8 +35,21 @@ interface Calls {
   /** The channel with all cards. Whoever opens it joins it. */
   community(): string;
   update_channel(channel: string, u: Partial<{ name: string; topic: string; archived: boolean; retention_days: number | null; newcomers: boolean; federated: boolean }>): void;
-  upload(channel: string, name: string, mime: string, alt: string | undefined, data: Uint8Array): Attachment;
+  upload(channel: string, name: string, mime: string, alt: string | undefined, data: Uint8Array, original: boolean): Attachment;
   download(channel: string, a: Attachment): Uint8Array;
+  /** Like `download`, for showing it: refuses what could stop the page. */
+  view(channel: string, a: Attachment): Uint8Array;
+  /** Whether place, time and device can be taken out. `kept`: they may be in there and have to stay. */
+  can_clean(data: Uint8Array): 'clean' | 'kept' | 'unknown';
+  make_lock(code: string): string;
+  check_lock(kept: string, code: string): boolean;
+  /** How long to wait after this many wrong codes, in seconds. */
+  lock_pause(wrong: number): number;
+  set_privacy(c: Partial<Privacy>): void;
+  look_up(user: string): Profile;
+  storage_facts(): StorageFacts;
+  /** `false`: the conversation opens as soon as the other server answers. */
+  accept_request(channel: string): boolean;
   search(q: string, archive: boolean): SearchResult[];
   change_prefs(c: Change): void;
   picture(user: string, avatar: string): { mime: string; data: Uint8Array };
@@ -44,15 +58,17 @@ interface Calls {
   comparison(channel: string): { number: string; at: string } | null;
   devices(): Device[];
 }
-type Rest = 'poll' | 'settle_doubts' | 'load_thread' | 'set_avatar' | 'join' | 'delete_channel' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
+type Rest = 'poll' | 'settle_doubts' | 'load_thread' | 'set_avatar' | 'join' | 'delete_channel' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'report_person' | 'block' | 'decline_request' | 'note_seen' | 'confirm_again' | 'rename_device' | 'set_open' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
   | 'change_password' | 'change_password_by_mail' | 'set_mail_address' | 'new_key_file' | 'proof' | 'open_earlier_keys' | 'add_members' | 'readmit' | 'accept_readers' | 'renew_encryption' | 'new_recovery_code' | 'add_passkey' | 'disable_totp' | 'allow_org_recovery' | 'remove_device' | 'logout' | 'erase_account' | 'api';
 type Async<F> = F extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never;
 export type Core = { [K in keyof Calls]: Async<Calls[K]> } & { [K in Rest]: Async<RelayClient[K]> };
 
+/** A file to send. `original`: with everything that is in it, such as the place of a photo. */
+export interface Added { file: File; alt: string; original?: boolean }
 /** A message on its way. It stays here with its error if it could not be sent. */
 export interface Outgoing {
   channel: string; text: string; mentions: string[]; reply_to?: string | undefined;
-  files: { file: File; alt: string }[];
+  files: Added[];
   /** Which file is being encrypted and uploaded. */
   uploading?: string; error?: string;
 }
@@ -79,12 +95,11 @@ export const get = () => state;
 export const useRelay = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, get);
 
 export const base = () => location.origin;
-/** A name people recognise in the list of their devices. */
-export function deviceName(ua = navigator.userAgent): string {
-  const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
-  const s = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
-  return s ? `${b} (${s})` : b;
-}
+/**
+ * The server sees this name, so it does not tell which browser and system somebody uses. Whoever
+ * has several devices of a kind gives them names of their own.
+ */
+export const deviceName = (ua = navigator.userAgent): string => t(/iPad|Tablet|Android(?!.*Mobile)/.test(ua) ? 'device.tablet' : /Mobile|iPhone|Android/.test(ua) ? 'device.phone' : 'device.computer');
 
 let worker: Worker | undefined;
 let next = 0;
@@ -157,6 +172,8 @@ export async function loadMe() {
   try { set({ me: await core.api('GET', '/v1/me', undefined) as Me }); } catch { /* offline: tried again when settings open */ }
 }
 export function signedOut() {
+  // The app lock belongs to this sign-in.
+  setLock(null);
   set({ phase: 'out', snapshot: undefined, timeline: undefined, current: undefined, me: undefined, code: undefined, pending: [] });
 }
 
@@ -218,7 +235,7 @@ export async function post(m: Outgoing) {
     const attachments: Attachment[] = [];
     for (const f of m.files) {
       update({ uploading: f.file.name });
-      attachments.push(await core.upload(m.channel, f.file.name, f.file.type || 'application/octet-stream', f.alt || undefined, new Uint8Array(await f.file.arrayBuffer())));
+      attachments.push(await core.upload(m.channel, f.file.name, f.file.type || 'application/octet-stream', f.alt || undefined, new Uint8Array(await f.file.arrayBuffer()), !!f.original));
     }
     await act(core.send(m.channel, { type: 'text', body: m.text, mentions: m.mentions, attachments, ...(m.reply_to && { reply_to: m.reply_to }) }));
     discard(entry);

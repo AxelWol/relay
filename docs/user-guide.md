@@ -45,6 +45,8 @@ The button with the person and the plus above a conversation adds people. In a p
 * **Start a new conversation with everybody:** they see nothing of what was written so far.
 * **Add them to this conversation:** they can read everything that was written before. This works for up to 10 people.
 
+People with whom you have no team or channel in common are asked first. Until they accept, they are in the details with the note *was asked*.
+
 ### Format, emojis, mentions and commands
 
 The buttons below the message field do all of this for you. Or type the signs yourself:
@@ -100,7 +102,7 @@ Pictures, videos and PDF files appear small in the message. **Click one to see i
 * **Scroll**, or use the arrow keys, to go to the next picture, video or page. It leads through everything in the conversation that is loaded.
 * **Escape** closes it.
 
-Large files are loaded only when you open them.
+Large files are loaded only when you open them, and so are all files of people you do not know well. Before sending, Relay removes the place, time and device from photos, films and PDF files. Below the file you can choose to send the original. *Settings → Data protection* changes both.
 
 ## Your list
 
@@ -120,7 +122,7 @@ Only you see how your list is arranged, and it is the same on all your devices.
 
 ## Your picture
 
-Without a picture, Relay shows your initials. In *Settings → Profile* you can use a photo, or choose one of the drawn faces. Everybody you talk to sees it. It is not end-to-end encrypted.
+Without a picture, Relay shows your initials. In *Settings → Profile* you can use a photo, or choose one of the drawn faces. Others see it only if they have a team or channel in common with you; *Settings → Data protection* changes that. It is not end-to-end encrypted.
 
 ## Your card
 
@@ -165,7 +167,7 @@ On phones and tablets the app cannot notify you yet. Use e-mail there.
 
 ## Search
 
-The search looks through all your conversations. Encrypted messages are searched on your device, so the first time can take a while. *Search the archive too* includes what you or others have archived.
+The search looks through all your conversations. Encrypted messages are searched on your device, so the first time can take a while. *Search the archive too* includes what you or others have archived. In *Postcards* the server searches as well, and learns the words. *Settings → Data protection* switches that off.
 
 ## Another device
 
@@ -192,10 +194,35 @@ In *Settings → Sign-in and security*:
 
 * **Passkey:** sign in with fingerprint, face or a security key. Some browsers and devices do not support it for encrypted accounts, and the installed apps do not yet.
 * **Second factor:** a code from an app on your phone, in addition to the password.
+* **App lock:** a short code for this device, under *Settings → Data protection*. It keeps others out if you leave the device unlocked. If you forget it, sign out and in again.
+
+If somebody changes your password or signs in on a new device, all your devices tell you, and you get an e-mail if you have entered an address. If that was not you, choose *That was not me*.
 
 **Is it really you?** Open a person and compare the safety number by phone. If the numbers are the same, nobody is listening in between. If Relay warns that a key has changed, ask the person by phone before you go on.
 
 The web page comes from your server. If you must protect yourself from the operator of the server, use the installed app.
+
+## People you do not know
+
+**Requests:** somebody who has no team or channel in common with you cannot simply write to you. They appear under *Requests* at the top of your list, with name, server and a short introduction. They do not learn whether you have seen it. Accept, decline, block or report them. When you write to somebody new, you can introduce yourself in the same way. The operators of the servers can read this introduction.
+
+**Block:** in the menu *•••* of a private conversation, and at each person. Whoever you have blocked cannot write to you or add you anywhere, and does not learn about it. In common channels their messages are hidden. You can also block a whole server. The list is in *Settings → Data protection*.
+
+**Report:** tells the administrators of your server about a person. You choose which messages they get to see.
+
+### Recognise scams
+
+Scammers often do the same things:
+
+* They hurry you, or ask you to keep it secret.
+* They ask for money, gift cards or cryptocurrency, often with a sad or exciting story.
+* They ask for a code or a password. Nobody honest needs that.
+* They write under the name of somebody you know, from a new account or another server.
+* They soon want to go on in another app.
+
+**What helps:** Call the person on a number you already have. Block and report whoever is lying. If you have already paid, call your bank and the police at once.
+
+If a message from somebody new looks like this, Relay warns you. It notices this on your device and sends nothing.
 
 ## Accessibility
 
@@ -203,7 +230,7 @@ Relay works with keyboard and screen readers, in light and dark colours and with
 
 ## Settings
 
-*Settings* at the bottom of the list has seven areas. On computers their names are at the left; on phones they are behind the button ☰ at the top.
+*Settings* at the bottom of the list has eight areas. On computers their names are at the left; on phones they are behind the button ☰ at the top.
 
 | Area | What you do there |
 |---|---|
@@ -211,6 +238,7 @@ Relay works with keyboard and screen readers, in light and dark colours and with
 | My card | Introduce yourself to the others |
 | Display | Language and colours |
 | Notifications | On your devices and by e-mail, your e-mail address |
+| Data protection | Who can write to you, what others and the server learn, app lock, what is stored |
 | Sign-in and security | Password, second factor, passkey, recovery code, key file |
 | Your devices | See where you are signed in, and sign out a device |
 | Your data | Download everything, erase your account |

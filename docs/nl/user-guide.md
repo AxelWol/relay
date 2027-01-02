@@ -45,6 +45,8 @@ De knop met de persoon en het plusteken boven een gesprek voegt mensen toe. In e
 * **Een nieuw gesprek met iedereen beginnen:** zij zien niets van wat tot nu toe is geschreven.
 * **Aan dit gesprek toevoegen:** zij kunnen alles lezen wat eerder is geschreven. Dat kan met maximaal 10 mensen.
 
+Mensen met wie je geen team of kanaal gemeen hebt, krijgen eerst een vraag. Tot ze accepteren, staan ze in de details met de opmerking *is gevraagd*.
+
 ### Opmaak, emoji's, vermeldingen en opdrachten
 
 De knoppen onder het berichtveld doen dit allemaal voor je. Of typ de tekens zelf:
@@ -100,7 +102,7 @@ Afbeeldingen, video's en pdf's verschijnen klein in het bericht. **Klik erop om 
 * **Scrol**, of gebruik de pijltjestoetsen, om naar de volgende afbeelding, video of pagina te gaan. Zo loop je door alles wat in het gesprek is geladen.
 * **Escape** sluit het.
 
-Grote bestanden worden pas geladen als je ze opent.
+Grote bestanden worden pas geladen als je ze opent, en zo ook alle bestanden van mensen die je niet goed kent. Voor het versturen verwijdert Relay plaats, tijd en apparaat uit foto's, films en pdf-bestanden. Onder het bestand kun je kiezen om het origineel te sturen. Beide verander je onder *Instellingen → Gegevensbescherming*.
 
 ## Je lijst
 
@@ -120,7 +122,7 @@ Alleen jij ziet hoe je lijst is geordend, en hij is op al je apparaten hetzelfde
 
 ## Je afbeelding
 
-Zonder afbeelding toont Relay je initialen. Onder *Instellingen → Profiel* kun je een foto gebruiken of een van de getekende gezichten kiezen. Iedereen met wie je praat, ziet hem. Hij is niet end-to-end versleuteld.
+Zonder afbeelding toont Relay je initialen. Onder *Instellingen → Profiel* kun je een foto gebruiken of een van de getekende gezichten kiezen. Anderen zien hem alleen als jullie een team of kanaal gemeen hebben; dat verander je onder *Instellingen → Gegevensbescherming*. Hij is niet end-to-end versleuteld.
 
 ## Je kaart
 
@@ -165,7 +167,7 @@ Op telefoons en tablets kan de app je nog geen meldingen geven. Gebruik daar e-m
 
 ## Zoeken
 
-Zoeken gaat door al je gesprekken. Versleutelde berichten worden op je apparaat doorzocht, dus de eerste keer kan even duren. *Ook in het archief zoeken* neemt mee wat jij of anderen hebben gearchiveerd.
+Zoeken gaat door al je gesprekken. Versleutelde berichten worden op je apparaat doorzocht, dus de eerste keer kan even duren. *Ook in het archief zoeken* neemt mee wat jij of anderen hebben gearchiveerd. In *ansichtkaarten* zoekt ook de server, die zo de woorden te weten komt. Onder *Instellingen → Gegevensbescherming* zet je dat uit.
 
 ## Nog een apparaat
 
@@ -192,10 +194,35 @@ Onder *Instellingen → Inloggen en beveiliging*:
 
 * **Passkey:** log in met vingerafdruk, gezicht of een beveiligingssleutel. Sommige browsers en apparaten ondersteunen dit niet voor versleutelde accounts, en de geïnstalleerde apps nog niet.
 * **Tweede factor:** een code uit een app op je telefoon, naast het wachtwoord.
+* **App-vergrendeling:** een korte code voor dit apparaat, onder *Instellingen → Gegevensbescherming*. Die houdt anderen buiten als je het apparaat open laat liggen. Ben je hem vergeten, log dan uit en weer in.
+
+Als iemand je wachtwoord verandert of inlogt op een nieuw apparaat, vertellen al je apparaten dat, en je krijgt een e-mail als je een adres hebt ingevuld. Was jij dat niet, kies dan *Dat was ik niet*.
 
 **Is het echt de juiste persoon?** Open een persoon en vergelijk het veiligheidsnummer via de telefoon. Zijn de nummers gelijk, dan luistert niemand mee. Waarschuwt Relay dat een sleutel is veranderd, vraag het dan eerst telefonisch aan die persoon.
 
 De webpagina komt van je server. Moet je je beschermen tegen de beheerder van de server, gebruik dan de geïnstalleerde app.
+
+## Onbekende mensen
+
+**Verzoeken:** wie geen team of kanaal met je gemeen heeft, kan je niet zomaar schrijven. Die persoon verschijnt onder *Verzoeken* boven in je lijst, met naam, server en een korte introductie. Diegene hoort niet of je het hebt gezien. Accepteer, weiger, blokkeer of meld. Schrijf je zelf iemand voor het eerst, dan kun je je op dezelfde manier voorstellen. De beheerders van de servers kunnen deze introductie lezen.
+
+**Blokkeren:** in het menu *•••* van een privégesprek en bij elke persoon. Wie je hebt geblokkeerd, kan je niet schrijven of ergens toevoegen, en hoort er niets van. In gezamenlijke kanalen zijn de berichten verborgen. Je kunt ook een hele server blokkeren. De lijst staat onder *Instellingen → Gegevensbescherming*.
+
+**Melden:** vertelt de beheerders van je server over een persoon. Jij kiest welke berichten ze te zien krijgen.
+
+### Oplichting herkennen
+
+Oplichters doen vaak hetzelfde:
+
+* Ze jagen je op of vragen je het geheim te houden.
+* Ze vragen om geld, cadeaukaarten of cryptovaluta, vaak met een zielig of spannend verhaal.
+* Ze vragen om een code of wachtwoord. Niemand die eerlijk is, heeft die nodig.
+* Ze schrijven onder de naam van iemand die je kent, vanaf een nieuw account of een andere server.
+* Ze willen al snel verdergaan in een andere app.
+
+**Dit helpt:** Bel de persoon op een nummer dat je al hebt. Blokkeer en meld wie liegt. Heb je al betaald, bel dan meteen je bank en de politie.
+
+Lijkt een bericht van een nieuw iemand hierop, dan waarschuwt Relay je. Je apparaat merkt dat zelf; er wordt niets verstuurd.
 
 ## Toegankelijkheid
 
@@ -203,7 +230,7 @@ Relay werkt met toetsenbord en schermlezers, in lichte en donkere kleuren en met
 
 ## Instellingen
 
-*Instellingen* onderaan de lijst heeft zeven onderdelen. Op computers staan de namen links; op telefoons zitten ze achter de knop ☰ bovenaan.
+*Instellingen* onderaan de lijst heeft acht onderdelen. Op computers staan de namen links; op telefoons zitten ze achter de knop ☰ bovenaan.
 
 | Onderdeel | Wat je daar doet |
 |---|---|
@@ -211,6 +238,7 @@ Relay werkt met toetsenbord en schermlezers, in lichte en donkere kleuren en met
 | Mijn kaart | Je voorstellen aan de anderen |
 | Weergave | Taal en kleuren |
 | Meldingen | Op je apparaten en per e-mail, je e-mailadres |
+| Gegevensbescherming | Wie je kan schrijven, wat anderen en de server te weten komen, app-vergrendeling, wat wordt bewaard |
 | Inloggen en beveiliging | Wachtwoord, tweede factor, passkey, herstelcode, sleutelbestand |
 | Je apparaten | Zien waar je bent ingelogd en een apparaat uitloggen |
 | Je gegevens | Alles downloaden, je account wissen |

@@ -1,6 +1,6 @@
 //! Finding people, starting conversations, comparing safety numbers.
 
-use crate::{cards::CardOf, face::Face, platform, store::*, texts::{t, tn, tv}, ui::*};
+use crate::{cards::CardOf, face::Face, platform, requests::{ReportPerson, block, is_blocked, unblock}, store::*, texts::{t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{Result, view::{ChannelView, MessageState, PersonView}};
 use relay_proto::*;
@@ -44,15 +44,41 @@ pub fn PersonPicker(label: String, #[props(default)] hint: Option<String>, exclu
 }
 
 /// `ready` runs before the conversation opens: a dialog has to close first, or it keeps the focus.
-pub async fn write_to(members: Vec<UserAddr>, ready: Later) -> Result<()> {
+/// `intro`: for people who do not know this person yet.
+pub async fn write_to(members: Vec<UserAddr>, intro: String, ready: Later) -> Result<()> {
     let own = SNAPSHOT.peek().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
     let id = client()?.create_channel(CreateChannel {
         kind: ChannelKind::Direct, team: None, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected,
-        federated: members.iter().any(|u| u.server() != own), members, newcomers: false, keys_stay: false,
+        federated: members.iter().any(|u| u.server() != own), members, newcomers: false, intro: intro.trim().to_owned(), keys_stay: false,
     }).await?;
     ready.call(());
     open(Some(id)).await;
     Ok(())
+}
+
+/// Whether both are in something together. Everybody else may get a request first.
+fn met(u: &UserAddr) -> bool {
+    SNAPSHOT.read().as_ref().is_some_and(|s| s.channels.iter().any(|c| c.info.visibility != Visibility::Public && c.info.members.iter().any(|m| m.user == *u)))
+}
+#[component]
+fn Intro(value: Signal<String>) -> Element {
+    rsx! { LongField { label: t("new.intro"), hint: t("new.intro_hint"), value, max: relay_proto::MAX_INTRO as i64 } }
+}
+/// Starts a conversation with one person, and lets somebody unknown introduce themselves.
+#[component]
+fn Write(user: UserAddr, onclose: Later) -> Element {
+    let mut open = use_signal(|| false);
+    let intro = use_signal(String::new);
+    let task = use_task();
+    let known = met(&user);
+    let who = use_signal(|| user);
+    let go = move || task.run(async move { write_to(vec![val(who)], val(intro), onclose).await });
+    rsx! {
+        if open() { Form { task, submit: t("new.start"), onsubmit: move |()| go(), Intro { value: intro } } } else {
+            div { class: "buttons", button { class: "primary", aria_disabled: "{task.busy}", onclick: move |_| if known { go() } else { open.set(true) }, {t("person.write")} } }
+            Problem { text: (task.error)() }
+        }
+    }
 }
 
 #[component]
@@ -105,7 +131,7 @@ pub fn AddPeople(c: ChannelView, onclose: Later) -> Element {
                         let people: Vec<_> = val(chosen).into_iter().map(|c| c.user).collect();
                         let all: Vec<_> = have.iter().filter(|u| own.as_ref() != Some(u)).cloned().chain(people.iter().cloned()).collect();
                         task.run(async move {
-                            if fresh { return write_to(all, onclose).await }
+                            if fresh { return write_to(all, String::new(), onclose).await }
                             client()?.add_members(ch, &people, Role::Member).await?;
                             refresh().await;
                             onclose.call(());
@@ -121,6 +147,7 @@ pub fn AddPeople(c: ChannelView, onclose: Later) -> Element {
 
 #[component]
 pub fn NewMessage(onclose: Later) -> Element {
+    let intro = use_signal(String::new);
     let mut chosen = use_signal(Vec::<Someone>::new);
     let task = use_task();
     let exclude: Vec<_> = me().into_iter().chain(chosen.read().iter().map(|c| c.user.clone())).collect();
@@ -128,11 +155,12 @@ pub fn NewMessage(onclose: Later) -> Element {
         Dialog { title: t("new.title"), onclose,
             PersonPicker { label: t("new.who"), hint: t("new.hint"), exclude, onpick: move |s| chosen.write().push(s) }
             Chosen { list: chosen }
+            if chosen.read().iter().any(|c| !met(&c.user)) { Intro { value: intro } }
             Problem { text: (task.error)() }
             p { role: "status", class: "hint", if (task.busy)() { {t("common.working")} } }
             div { class: "buttons",
                 button { class: "primary", disabled: chosen.read().is_empty(), aria_disabled: "{task.busy}",
-                    onclick: move |_| task.run(async move { write_to(val(chosen).into_iter().map(|c| c.user).collect(), onclose).await }),
+                    onclick: move |_| task.run(async move { write_to(val(chosen).into_iter().map(|c| c.user).collect(), val(intro), onclose).await }),
                     {t("new.start")}
                 }
             }
@@ -165,6 +193,13 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
         Ok(())
     });
     let name = who.name.clone();
+    let mut report = use_signal(|| false);
+    let off = is_blocked(&who.user);
+    let other = !bot && me().as_ref() != Some(&who.user);
+    let server = who.user.server().to_owned();
+    let stranger = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.server != server);
+    // What to lift: the block of the person, or the one of the whole server.
+    let whole = SNAPSHOT.read().as_ref().is_some_and(|s| !s.blocked.contains(&who.user.to_string()));
     let avatar = SNAPSHOT.read().iter().flat_map(|s| &s.channels).flat_map(|c| &c.info.members).find(|m| m.user == who.user).and_then(|m| m.avatar.clone())
         .or_else(|| SNAPSHOT.read().as_ref().filter(|s| s.me.user == who.user).and_then(|s| s.me.avatar.clone()));
     rsx! {
@@ -174,9 +209,7 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
                 div { class: "grow",
                     p { class: "quiet mono", "{who.user}" }
                     if bot { p { {tv("person.bot", &[("name", &name)])} } }
-                    if !bot && me().as_ref() != Some(&who.user) {
-                        div { class: "buttons", button { class: "primary", onclick: move |_| task.run(async move { write_to(vec![val(user)], onclose).await }), {t("person.write")} } }
-                    }
+                    if other && !off { Write { user: who.user.clone(), onclose } }
                 }
             }
             if !bot { CardOf { user: who.user.clone(), name: name.clone() } }
@@ -198,6 +231,18 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
                 }
                 if !v.known { p { {tv("person.no_key", &[("name", &name)])} } }
             }
+            if other {
+                Group { top: true,
+                    Line { text: if off { tv("block.now", &[("name", &name)]) } else { t("priv.blocked_text") }, open: stranger && !off,
+                        action: rsx! {
+                            button { aria_disabled: "{task.busy}", onclick: { let (u, s, n) = (who.user.to_string(), server.clone(), name.clone()); move |_| if off { let w = if whole { s.clone() } else { u.clone() }; task.run(async move { unblock(&w).await }) } else { block(u.clone(), &n, task, || {}) } }, {t(if off { "block.undo" } else { "block.do" })} }
+                            button { onclick: move |_| report.set(true), {t("msg.report")} }
+                        },
+                        button { class: "link", onclick: { let s = server.clone(); move |_| block(s.clone(), &s, task, || {}) }, {tv("block.server", &[("server", &server)])} }
+                    }
+                }
+            }
+            if report() { ReportPerson { user: who.user.clone(), name: name.clone(), channel: CURRENT(), onclose: move |()| report.set(false) } }
         }
     }
 }

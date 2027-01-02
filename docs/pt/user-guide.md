@@ -45,6 +45,8 @@ O botão com a pessoa e o sinal mais, por cima de uma conversa, adiciona pessoas
 * **Começar uma nova conversa com todos:** não veem nada do que foi escrito até agora.
 * **Adicioná-las a esta conversa:** podem ler tudo o que foi escrito antes. Funciona até 10 pessoas.
 
+Às pessoas com quem não tem nenhuma equipa ou canal em comum é perguntado primeiro. Até aceitarem, aparecem nos detalhes com a nota *pedido enviado*.
+
 ### Formato, emojis, menções e comandos
 
 Os botões por baixo do campo da mensagem fazem tudo isto por si. Ou escreva os sinais:
@@ -100,7 +102,7 @@ As imagens, os vídeos e os PDF aparecem em pequeno na mensagem. **Clique num pa
 * **Desloque**, ou use as setas, para passar à imagem, ao vídeo ou à página seguinte. Percorre tudo o que está carregado na conversa.
 * **Escape** fecha-a.
 
-Os ficheiros grandes só são carregados quando os abre.
+Os ficheiros grandes só são carregados quando os abre, tal como todos os ficheiros de pessoas que não conhece bem. Antes de enviar, o Relay remove o local, a hora e o dispositivo de fotografias, filmes e ficheiros PDF. Por baixo do ficheiro pode escolher enviar o original. Ambas as coisas se mudam em *Definições → Proteção de dados*.
 
 ## A sua lista
 
@@ -120,7 +122,7 @@ Só você vê como a sua lista está organizada, e ela é igual em todos os seus
 
 ## A sua imagem
 
-Sem imagem, o Relay mostra as suas iniciais. Em *Definições → Perfil* pode usar uma fotografia ou escolher uma das caras desenhadas. Todas as pessoas com quem fala a veem. Não é encriptada de ponta a ponta.
+Sem imagem, o Relay mostra as suas iniciais. Em *Definições → Perfil* pode usar uma fotografia ou escolher uma das caras desenhadas. Os outros só a veem se tiverem uma equipa ou um canal em comum consigo; pode mudar isso em *Definições → Proteção de dados*. Não é encriptada de ponta a ponta.
 
 ## O seu cartão
 
@@ -165,7 +167,7 @@ Em telemóveis e tablets, a aplicação ainda não o pode avisar. Use aí o e-ma
 
 ## Pesquisa
 
-A pesquisa percorre todas as suas conversas. As mensagens encriptadas são pesquisadas no seu dispositivo, por isso a primeira vez pode demorar um pouco. *Pesquisar também no arquivo* inclui o que você ou outros arquivaram.
+A pesquisa percorre todas as suas conversas. As mensagens encriptadas são pesquisadas no seu dispositivo, por isso a primeira vez pode demorar um pouco. *Pesquisar também no arquivo* inclui o que você ou outros arquivaram. Nos *postais*, o servidor também procura e fica assim a saber as palavras. Pode desligar isso em *Definições → Proteção de dados*.
 
 ## Outro dispositivo
 
@@ -192,10 +194,35 @@ Em *Definições → Início de sessão e segurança*:
 
 * **Chave de acesso (passkey):** inicie sessão com a impressão digital, o rosto ou uma chave de segurança. Alguns navegadores e dispositivos não a suportam para contas encriptadas, e as aplicações instaladas ainda não.
 * **Segundo fator:** um código de uma aplicação no seu telemóvel, além da palavra-passe.
+* **Bloqueio da aplicação:** um código curto para este dispositivo, em *Definições → Proteção de dados*. Mantém os outros de fora se deixar o dispositivo desbloqueado. Se o esquecer, termine a sessão e volte a iniciá-la.
+
+Se alguém mudar a sua palavra-passe ou iniciar sessão num novo dispositivo, todos os seus dispositivos lho dizem, e recebe um e-mail se tiver indicado um endereço. Se não foi você, escolha *Não fui eu*.
 
 **É mesmo a pessoa certa?** Abra uma pessoa e compare com ela o número de segurança por telefone. Se os números forem iguais, ninguém está a escutar. Se o Relay avisar que uma chave mudou, pergunte à pessoa por telefone antes de continuar.
 
 A página web vem do seu servidor. Se tiver de se proteger de quem gere o servidor, use a aplicação instalada.
+
+## Pessoas desconhecidas
+
+**Pedidos:** quem não tem nenhuma equipa ou canal em comum consigo não lhe pode simplesmente escrever. Essa pessoa aparece em *Pedidos*, no topo da sua lista, com o nome, o servidor e uma breve apresentação. Não fica a saber se a viu. Aceite, recuse, bloqueie ou denuncie. Quando escreve a alguém pela primeira vez, pode apresentar-se da mesma forma. Quem gere os servidores pode ler esta apresentação.
+
+**Bloquear:** no menu *•••* de uma conversa privada e em cada pessoa. Quem está bloqueado não lhe pode escrever nem adicioná-lo em lado nenhum, e não fica a saber. Nos canais comuns, as mensagens dessa pessoa ficam ocultas. Também pode bloquear um servidor inteiro. A lista está em *Definições → Proteção de dados*.
+
+**Denunciar:** informa a administração do seu servidor sobre uma pessoa. É você que escolhe que mensagens ela pode ver.
+
+### Reconhecer burlas
+
+Os burlões fazem muitas vezes o mesmo:
+
+* Apressam-no ou pedem segredo.
+* Pedem dinheiro, cartões-presente ou criptomoedas, muitas vezes com uma história triste ou empolgante.
+* Pedem um código ou uma palavra-passe. Ninguém honesto precisa disso.
+* Escrevem com o nome de alguém que conhece, a partir de uma conta nova ou de outro servidor.
+* Querem continuar depressa noutra aplicação.
+
+**O que ajuda:** Telefone à pessoa para um número que já tenha. Bloqueie e denuncie quem mente. Se já pagou, telefone de imediato ao seu banco e à polícia.
+
+Se uma mensagem de alguém novo se parecer com isto, o Relay avisa-o. É o seu dispositivo que o nota e nada é enviado.
 
 ## Acessibilidade
 
@@ -203,7 +230,7 @@ O Relay funciona com teclado e leitores de ecrã, em cores claras e escuras e co
 
 ## Definições
 
-*Definições*, no fundo da lista, tem sete áreas. Nos computadores, os nomes estão à esquerda; nos telemóveis, estão atrás do botão ☰ em cima.
+*Definições*, no fundo da lista, tem oito áreas. Nos computadores, os nomes estão à esquerda; nos telemóveis, estão atrás do botão ☰ em cima.
 
 | Área | O que faz aí |
 |---|---|
@@ -211,6 +238,7 @@ O Relay funciona com teclado e leitores de ecrã, em cores claras e escuras e co
 | O meu cartão | Apresentar-se aos outros |
 | Aspeto | Língua e cores |
 | Notificações | Nos seus dispositivos e por e-mail, o seu endereço de e-mail |
+| Proteção de dados | Quem lhe pode escrever, o que os outros e o servidor ficam a saber, bloqueio da aplicação, o que é guardado |
 | Início de sessão e segurança | Palavra-passe, segundo fator, chave de acesso, código de recuperação, ficheiro de chave |
 | Os seus dispositivos | Ver onde tem sessão iniciada e terminar a de um dispositivo |
 | Os seus dados | Descarregar tudo, apagar a sua conta |

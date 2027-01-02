@@ -10,9 +10,15 @@ import { Details } from './Details';
 import { gather, Viewer } from './Media';
 import { doubt, MessageRow } from './Message';
 import { AddPeople, PersonDialog } from './People';
+import { hintText, isBlocked } from './Requests';
 import { Thread } from './Thread';
 
 const GROUP = 5 * 60_000;
+/** Also lifts the block of a whole server, if that is what stops the conversation. */
+async function unblock(users: string[]) {
+  const all = new Set(users.flatMap((u) => [u, u.slice(u.indexOf(':') + 1)]));
+  for (const who of [...all].filter((x) => isBlocked(x))) await core.block(who, false);
+}
 
 export function Conversation() {
   const { snapshot, current, timeline, pending } = useRelay();
@@ -156,6 +162,9 @@ export function Conversation() {
         })}
         {c.broken && <div className="note warning"><p>{t('chat.broken')}</p>{c.can.renew && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.renew_encryption(c.id))); }}>{t('chat.renew')}</button>}</div>}
         <Problem text={access.error} />
+        {c.hints.map((h) => <p key={h.kind} className="note warning">{hintText(h)}</p>)}
+        {c.blocked && <div className="note"><p>{t('block.now', { name: c.title })}</p><button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(unblock(c.info.members.map((m) => m.user)))); }}>{t('block.undo')}</button></div>}
+        {!!c.info.invited?.length && <p className="note">{t('req.invited', { names: c.info.invited.map((i) => i.display_name).join(', ') })}</p>}
         {c.waiting && <p className="note">{t('chat.waiting')}</p>}
         {!c.waiting && locked.length > 0 && (
           <details className="note"><summary>{t('chat.no_access', { n: locked.length, names: locked.map((m) => m.display_name).join(', ') })}</summary><p>{t('chat.no_access_text')}</p></details>

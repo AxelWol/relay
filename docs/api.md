@@ -140,7 +140,7 @@ Authorization: Bearer 6Zr0…
 
 Browsers ask for a cookie instead, so that scripts never see the token: send `"cookie": true` when signing in. `token` is then `null`, the browser gets a cookie `__Host-relay` (HttpOnly, Secure, SameSite=Strict), and **every** request needs the header `x-relay-client` with any value. Without the header, the cookie does not count. Cookies need HTTPS or `localhost`.
 
-A token ends after a time without use: 30 days by default, 1 to 365 days as administrators decide. Each use extends it. It ends at once if the person signs the device out, changes the password elsewhere or is blocked. A waiting [sync](#following-the-news) is then answered with `unauthorized` immediately.
+A token ends after a time without use: 30 days by default, 1 to 365 days as administrators decide. Each use extends it. It ends at once if the person signs the device out, changes the password elsewhere or is blocked. An account can have 20 devices; signing in on another one is a `conflict` until somebody signs one out. A waiting [sync](#following-the-news) is then answered with `unauthorized` immediately.
 
 Store the token like a password: in the credential store of the system, never in a log.
 
@@ -161,12 +161,15 @@ Decide by `code`; it is stable. `message` is English and meant for people who re
 | `totp_required` | 401 | The password was right; a code from the authenticator app is missing | Ask for it and repeat with `totp` |
 | `forbidden` | 403 | Known, but not allowed | Say so |
 | `wrong_code` | 403 | A code from an e-mail or app is wrong or too old | Ask again |
+| `confirm_needed` | 403 | The person has to [prove again who they are](#proving-it-again) | Ask for the password, confirm, then repeat |
 | `not_found` | 404 | Does not exist, **or you may not know that it exists** | Treat as gone |
 | `conflict` | 409 | Does not fit the present state, for example a name that is taken | Load again, then decide |
 | `by_group` | 409 | This access comes from a group and cannot be changed for one person | Say so |
 | `stale_epoch` | 409 | The encryption moved on | [Catch up](#staying-up-to-date) and repeat |
 | `too_large` | 413 | Too much data | Say so |
+| `storage_full` | 413 | The person has used up the space for files | Say so. Deleting messages with files helps |
 | `rate_limited` | 429 | Too many requests, or too many wrong passwords | Wait, then repeat with growing pauses |
+| `too_many_people` | 429 | Too many people today whom the person has nothing in common with | Say so. Possible again tomorrow |
 | `peer_unavailable` | 502 | Another server does not answer | Repeat later |
 | `internal` | 500 | The server has a problem | Repeat later |
 
@@ -179,15 +182,26 @@ If the body is not this JSON, a proxy answered. With a status of 500 or more, tr
 | Text of a message | 32 KiB |
 | Event with everything | 128 KiB |
 | Body of a request | 1 MB; for `/v1/vault` and `/v1/keys` 4 MB, for commits 20 MB, for files `max_upload_bytes` |
-| Requests per device | 2400 per minute by default, 600 at once. The server first slows down and then answers `rate_limited` |
+| All requests, per person | 2400 per minute, 600 at once, all devices together |
+| Messages, reactions and changes, per person | 60 per minute, 30 at once |
+| Of these, what nobody gets a notice for: reactions, edits, links between keys; per person and channel | 30 per minute, 10 at once |
+| New channels and conversations | 20 per hour, 5 at once |
+| Adding people | 200 per hour, 50 at once. Not for administrators of the server |
+| People with whom the person has nothing in common | 10 per day. 3 in the first week of an account, unless people need an invitation to sign up |
+| Searching for messages, people, channels and cards | 30 per minute, 20 at once |
+| Changing groups of the encryption | 30 per minute, 20 at once, 50 MB per day. Without adding or removing anybody, per channel: 10 and 5 |
+| Uploads | 30 per minute, 20 at once, 5 GB altogether |
+| Reports | 1 in two minutes, 10 at once |
 | Signing in, per network | 10 per minute, 30 at once. `/v1/prelogin` 30 and 60 |
 | Signing up, per network | 120 per hour, 20 at once |
 | Code for a new password, per network | 1 per minute, 5 at once; using it 5 and 10 |
-| Confirming with the password, per person | 3 per minute, 10 at once |
-| Claiming keys of others, per person | 60 per minute, 300 at once |
-| Uploads, per person | 60 per minute, 60 at once |
+| Codes by e-mail, per account | 3 per hour, 6 per day |
+| Confirming with the password, per person | 1 in two minutes, 10 at once |
+| Claiming keys of others, per person | 60 per minute, 300 at once. [More limits](#key-packages) apply to each pair of people |
 
-An IPv6 network counts as one sender (/64). After five wrong passwords, an account is locked for 30 seconds, then twice as long each time, up to one hour. The answer is `rate_limited`, even if the password is right.
+Administrators can change most of them, so read none of these numbers into your client. **Whoever is a little too fast is held back for a moment; only who goes on gets `rate_limited`.** Give requests 30 seconds before you count them as lost.
+
+An IPv6 network counts as one sender (/64); ten times as much is allowed for a /48. After five wrong passwords for a name from one network, this network has to wait 30 seconds for that name, then twice as long each time, up to one hour. The answer is `rate_limited`, even if the password is right. Other networks are not affected until there were 100 wrong ones within an hour; then only networks get through from which the person has signed in before. Names that nobody has behave the same.
 
 ## Accounts
 
@@ -288,8 +302,11 @@ If an account has several passkeys, all of them are in the list, each with its `
 | Request | |
 |---|---|
 | `GET /v1/devices` | `[{"id", "name", "created_at", "last_seen", "current"}]` |
-| `DELETE /v1/devices/{id}` | Signs a device out at once |
+| `PATCH /v1/devices/{id}` | `{"name": "Computer at work"}` |
+| `DELETE /v1/devices/{id}` | Signs a device out at once. For all but this one, with [new proof](#proving-it-again) |
 | `POST /v1/logout` | Signs this device out and removes it |
+
+The server sees the name of a device. So suggest a plain one like *Computer* or *Phone*, not the browser and the system, and let people change it.
 
 After removing a device, take it out of all encrypted channels too: [remove it from the groups](#changing-members). Otherwise it could still read if it gets hold of ciphertext. When signing out, delete all keys and messages on the device.
 
@@ -322,6 +339,26 @@ Some requests need the person's secret again. `confirm` always looks like this, 
 | `GET /v1/me/export` | | Everything the server stores about the person, as JSON |
 | `POST /v1/me/erase` | `{"confirm": …, "keep_messages": false}` | Deletes the account for good |
 | `PUT /v1/me/org-recovery` | `{"sealed": bytes or null}` | Agrees to [recovery by the organisation](#recovery-by-the-organisation), or ends it |
+
+#### Proving it again
+
+Whoever finds a computer that is still signed in must not be able to take over the account. Some requests therefore answer `confirm_needed` unless somebody signed in or confirmed on this device within the last five minutes:
+
+* removing a passkey, an e-mail address, another device or keys from before a new start,
+* switching on the second factor,
+* agreeing to recovery by the organisation, or ending it.
+
+Ask for the password (or recovery code, key file, passkey), send it as a `confirm` object to `POST /v1/me/confirm`, and repeat the request. The requests in the table above that have a `confirm` of their own do not need this.
+
+#### Notes about the account
+
+Everything that changes how somebody signs in leaves a note for the owner, also on all other devices and by e-mail, if there is an address. They are in `notes` of the [sync](#following-the-news):
+
+```json
+{ "id": "0194…", "kind": "device_added", "detail": "Phone", "device": "0194…", "at": "2027-01-02T09:00:00Z" }
+```
+
+`kind` is `password`, `recovery_code`, `key_file`, `passkey_added`, `passkey_removed`, `totp_on`, `totp_off`, `email`, `email_removed`, `org_recovery_on`, `org_recovery_off`, `device_added`, `device_removed`, `code_sent` (somebody asked for a code for a new password) or `attempts` (many wrong passwords). `device` is where it was done; leave out those of your own device. Ask "Was that you?", and if not, lead to the password and the devices. `DELETE /v1/me/notes/{id}` when the person has answered.
 
 If somebody forgot the password but is signed in, `confirm` can be `{"email_code": "XXXXX-XXXXX"}` for a new `password`, if `email_reset` is on. `POST /v1/me/password-code` sends the code.
 
@@ -377,6 +414,28 @@ The old keys stay locked on the server. If somebody finds the old password or co
 
 `PUT /v1/me/avatar` takes `{"kind": "none"}`, `{"kind": "drawn", "seed": "aB3x"}` (1 to 32 letters and digits) or `{"kind": "image", "data": bytes}` (at most 128 KB; remove the place and other details from photos first).
 
+### What others may do and see
+
+The server enforces these choices. `GET /v1/me/privacy` gives what applies, and so does `privacy` in the [sync](#following-the-news):
+
+| Field | Values | Usual | |
+|---|---|---|---|
+| `write_first` | `everybody`, `shared`, `nobody` | `shared` | Who can start a conversation. Others send a [request](#requests-from-strangers); with `nobody`, not even that arrives |
+| `add_me` | the same | `nobody` | Who can add the person to channels. Everybody else has to ask |
+| `found_elsewhere` | `true`, `false` | `false` | People of connected servers who know the address see the name before they write |
+| `profile` | `everybody`, `shared` | `shared` | Who sees the picture, and that somebody is an administrator |
+| `picture_elsewhere` | `true`, `false` | `true` | Connected servers with a common channel get the picture |
+| `typing` | `true`, `false` | `true` | Others see that the person is typing |
+| `mail_names` | `true`, `false` | `false` | E-mails about news name the channels that are not encrypted |
+
+`shared` means: a common team, or a common channel that is not `public`. People of other servers never count as `everybody`.
+
+`PATCH /v1/me/privacy` with any of the fields changes them and answers with all of them. What somebody never chose follows the defaults of the administrators, so send only what changed.
+
+`PUT /v1/me/blocks` with `{"who": "@eve:other.example.org", "blocked": true}` blocks a person, or a whole server with its name. Somebody who is blocked cannot start a conversation or add the person anywhere, and does not learn why. The list is `blocked` in the sync. What they write in common channels still arrives: hide it behind a line that people can open.
+
+`GET /v1/privacy` says where the data is: `{"connected": ["other.example.org"], "audit_days": 365, "session_days": 30, "used_bytes": 52428800, "max_bytes": 5368709120}`. `connected` are the other servers, `used_bytes` the space for files that the person uses.
+
 ### Settings that follow the person
 
 `GET /v1/me/preferences` → `{"version": 7, "sealed": bytes or null}`
@@ -393,19 +452,27 @@ The server cannot read them. They are sealed with the account key and this conte
   "theme": "auto",
   "language": "en",
   "newest": false,
+  "strip": true,
+  "media": "contacts",
+  "server_search": true,
+  "contacts": ["@ben:chat.example.org"],
   "folded": ["…"],
   "verified": { "@ben:chat.example.org": "identity key, base64" },
   "channels": { "channel id": { "level": "protected", "hub": "chat.example.org", "direct": false, "keys_stay": false } }
 }
 ```
 
+`strip`: remove place, time and device from files. `media`: when pictures load on their own: `always`, `wifi`, `contacts` or `tap`. `server_search`: send search words for open channels to the server. `contacts`: people whose request was accepted, or to whom the person wrote first. All four can be missing; the values here are the usual ones.
+
 `verified` holds the people whose [safety number](#safety-number) was compared. `channels` holds what never changes about each encrypted channel, so that a server cannot tell something else to the next device of the same person: [compare it](#who-belongs-in-a-group), and add channels that are missing. Of two different entries, the higher `level` and `"keys_stay": true` count. **Keep every field that you do not know**, or you delete settings of other clients. At most 50 categories with names of up to 60 characters.
 
 ## Following the news
 
-`GET /v1/sync?since={cursor}&wait={seconds}`
+`GET /v1/sync?since={cursor}&wait={seconds}&open={true or false}&slow={channels}`
 
 Without `since`, or with `wait=0`, the answer comes at once. Otherwise the server waits until something differs from the state that `cursor` stands for, at most `wait` seconds (default 25, at most 30). Then call it again with the new `cursor`, forever.
+
+`open=false` says that nobody is looking at the app. Then nobody's typing wakes it up. `slow` names up to 50 channels, separated by commas, whose news do not end the waiting. Our apps use it for a minute when somebody keeps sending [events that nobody sees](#write), such as reactions: otherwise a stranger could find out with them when a device is switched on, and empty its battery.
 
 ```json
 {
@@ -421,7 +488,10 @@ Without `since`, or with `wait=0`, the answer comes at once. Otherwise the serve
   "notify": { "app": "direct", "mail": "off" },
   "preferences": 7,
   "typing": [ { "channel": "0194…", "user": "@ben:chat.example.org" } ],
-  "restored": null
+  "restored": null,
+  "privacy": { "write_first": "shared", "…": "see What others may do and see" },
+  "requests": [], "blocked": [], "notes": [],
+  "needs_keys": false
 }
 ```
 
@@ -434,6 +504,9 @@ The answer is always the **complete** state, not a list of changes. Compare it w
 | `last_seq` is higher than your last event | load the [events](#read) after it |
 | `message_seq` > `read_seq` | the channel has unread messages. Count them in the events after `read_seq` |
 | `preferences` changed | load the settings |
+| `requests` has entries | show [who wants to write](#requests-from-strangers) |
+| `notes` has entries | show [what changed about the account](#notes-about-the-account) |
+| `needs_keys` is `true` | upload new [key packages](#key-packages), at most once a minute |
 | `restored` differs from last time | see [After a restored backup](#after-a-restored-backup) |
 | the answer is `unauthorized` | the device was signed out. Delete its data |
 
@@ -456,7 +529,35 @@ Values are `off`, `direct`, `hourly`, `daily`, `weekly`. The server sends the e-
 
 `GET /v1/users?q=ann` → up to 50 `UserInfo` whose name or address contains the text. Guests and newcomers may not search.
 
+The list shows `avatar`, and the role `admin`, only for people who have a team or channel in common with the person or allow everybody to see them. Others look like members without a picture.
+
 People of other servers are not in the list. Somebody can enter their full address.
+
+`GET /v1/users/{address}` → `{"user": UserInfo, "since": "2026-05-01T00:00:00Z"}` shows one person, with the day the account was created (not for people elsewhere). `not_found` for people of other servers can also mean that they do not want to be found. Writing to them still works, so do not say that they do not exist.
+
+### Requests from strangers
+
+If somebody may not write to a person, or not add them to a channel, creating or adding succeeds all the same. But the person is **not** in `members`; they are in `invited` of the channel, and nothing tells whether they have seen it or declined. They find the request in their sync:
+
+```json
+{
+  "channel": "0194…", "hub": "other.example.org",
+  "by": { "user": "@eve:other.example.org", "display_name": "Eve", "role": "member", "deactivated": false },
+  "since": "2026-12-31T00:00:00Z", "kind": "direct", "name": "", "level": "protected",
+  "intro": "We met at the garden show", "at": "2027-01-02T09:00:00Z"
+}
+```
+
+`intro` comes from [creating the conversation](#create) and is the only text that arrives. **The servers can read it**, because there are no keys between the two yet. Tell people where they write it.
+
+| Request | |
+|---|---|
+| `POST /v1/requests/{channel}/accept` | Joins. → `{"channel", "waiting"}`. `waiting: true`: the other server cannot be reached now and hears of it later |
+| `DELETE /v1/requests/{channel}` | Declines. Asking again for the same channel changes nothing |
+
+Then a device of somebody in the conversation adds the keys, see [Tidying up](#tidying-up). What was written before can be read through the [history](#the-past).
+
+Requests end after 30 days. When you show one: no pictures, and links in the text stay text. Say what is known, for example that the account is two days old, that the person is from another server, or that they have the same name as somebody else the person knows. Offer to decline, to [block](#what-others-may-do-and-see) and to [report](#search-commands-webhooks-reports).
 
 `POST /v1/invites` with `{"role": "member", "team": null, "group": null, "uses": 1, "days": 7}` creates an invitation (1 to 1000 uses, 1 to 90 days) → `{"token", "expires_at"}`. Only for administrators of the server. The link for people is the address of the server with `#invite=` and the token at the end. Everything after `#` never reaches a server log.
 
@@ -508,6 +609,7 @@ In encrypted channels the server cannot let anybody in. `missing` then names the
 | `last_seq` | Number of the last event |
 | `epoch` | Of the encryption; `null` until it was set up |
 | `members` | `[{"user", "display_name", "role", "bot", "guest", "avatar"}]` with the roles `reader`, `member`, `admin` |
+| `invited` | `[{"user", "display_name", "at"}]`: people who were [asked](#requests-from-strangers) and have not joined. May be missing |
 | `member_count` | If it is more than the number of `members`, the list is only a part: in open channels with more than 200 people it has the person and the administrators. The list of an encrypted channel is always complete |
 
 ### Create
@@ -518,7 +620,8 @@ In encrypted channels the server cannot let anybody in. `missing` then names the
 {
   "team": null, "kind": "channel", "name": "garden", "topic": "",
   "visibility": "private", "level": "protected",
-  "federated": false, "newcomers": false, "keys_stay": false, "members": []
+  "federated": false, "newcomers": false, "keys_stay": false, "members": [],
+  "intro": ""
 }
 ```
 
@@ -530,6 +633,7 @@ The creator becomes its administrator. Rules:
 * `newcomers` only for `public` and `open`.
 * `keys_stay` only for `confidential`. An older server ignores the field, so check it in the answer.
 * `kind: "direct"`: `private`, encrypted, no team, 1 to 9 others in `members` (without the person). Look for an existing conversation with the same people first and use that. Everybody in it has the role `member`.
+* `intro`: up to 200 characters for people who have to be [asked first](#requests-from-strangers).
 * Only members and administrators of the server create channels. Guests and newcomers cannot; bots cannot either.
 
 An encrypted channel then needs [its encryption](#creating-a-group). Until then nobody can write.
@@ -556,7 +660,7 @@ People can read public open channels before they join.
 
 `GET /v1/channels/{id}/members?q=&offset=&limit=` lists them page by page (at most 200, default 50). `users=@a:x,@b:x` asks for certain people instead, for example to show the names of writers in a large channel.
 
-`PUT /v1/channels/{id}/members` with `{"user": "@ben:chat.example.org", "role": "member"}` adds somebody or changes the role; `null` removes. To leave, remove yourself. The answer is the new `ChannelInfo`.
+`PUT /v1/channels/{id}/members` with `{"user": "@ben:chat.example.org", "role": "member"}` adds somebody or changes the role; `null` removes, and takes back a [request](#requests-from-strangers) that is still open. People who did not allow it are asked first and appear in `invited`, not in `members`. To leave, remove yourself. The answer is the new `ChannelInfo`.
 
 In encrypted channels, adding takes more than this request, because the person needs the keys: see [Changing members](#changing-members).
 
@@ -705,6 +809,8 @@ Say why a message is gone: deleted by its author; deleted by somebody else, with
 
 ## Files
 
+Before that, take out of the file what the person does not want to send: place, time and device of photos and films, author and program of PDF files. Ours is in [scrub.rs](../crates/relay-client/src/scrub.rs). Say so if it did not work, and let people send the original.
+
 1. In encrypted channels, [encrypt the file](#files-in-encrypted-channels) with a new key.
 2. `POST /v1/channels/{id}/files` with the bytes as the body and a `content-length`. The answer is `{"blob": "0194…"}`. `too_large` above `max_upload_bytes`.
 3. Send a message with the attachment. In encrypted channels, name the file in `blobs` as well. **Files that no message names are deleted after a while.**
@@ -717,6 +823,8 @@ The answer is always `application/octet-stream`. `mime`, `name` and `size` come 
 
 SVG and HTML are missing on purpose: they can contain scripts.
 
+Load files of strangers only when the person asks for it. Loading tells the server of the sender that somebody is there, and a picture of a few kilobytes can need gigabytes of memory: check width and height before you open it.
+
 ## Search, commands, webhooks, reports
 
 `GET /v1/search?q=pond&channel={id}` → `[{"event", "channel_name"}]`, the 100 newest hits. Only open channels, because the server cannot read the others. Search in those on the device. `"exact words"`, `or` and `-without` work.
@@ -724,6 +832,14 @@ SVG and HTML are missing on purpose: they can contain scripts.
 `GET /v1/commands?channel={id}` → `[{"name", "help", "plugin"}]`: the commands that work in this channel. In the conversation with the welcome bot these are its own, otherwise those of the plugins, also without `channel`. People use them by writing a message that begins with `/name` in an open channel. Suggest them while somebody types. `/help` belongs to the client.
 
 `POST /v1/reports` with `{"channel", "event", "reason", "excerpt"}` tells the administrators about a message. `excerpt` is the decrypted text. Send it only if the person agrees, and show what will be sent.
+
+A report can also be about a person: `accused` with the address. `channel`, `event` and `excerpt` can then be missing. Add up to 20 messages that the person has chosen: in open channels their ids in `events`; in encrypted channels `evidence`, which lets the server check who wrote them without getting a key:
+
+```json
+{ "event": "0194…", "epoch": 7, "content": "the JSON text exactly as signed", "certificate": { "…": "of the device" }, "signature": "…" }
+```
+
+These are fields of the [opened message](#messages). The server checks certificate and signature, and administrators see whether a text is proven.
 
 ### The welcome bot
 
@@ -980,10 +1096,12 @@ They let others add a device while it is offline.
 |---|---|
 | `POST /v1/keys` | `{"packages": [bytes], "last_resort": bytes or null, "replace": false}` → `{"count": 50}`. At most 100 packages with 16 KiB each |
 | `GET /v1/keys/count` | `{"count": 42}`: single-use ones that will not expire soon |
-| `POST /v1/keys/claim` | `{"user": "@ben:chat.example.org"}` → `{"user", "identity_key", "devices": [{"device", "key_package"}]}`. Uses them up |
+| `POST /v1/keys/claim` | `{"user": "@ben:chat.example.org", "channel": id}` → `{"user", "identity_key", "devices": [{"device", "key_package"}]}`. Uses them up |
 
 * Upload 50 single-use ones and one marked with the extension `last_resort`, which the server hands out when the others are gone.
-* Ask for `count` at every start and once a day. Below 25, fill up, and always send a new `last_resort` along.
+* **`channel` is where the person is to be added, and both must be in it already.** If not, `devices` is empty, just as for names that nobody has. Without `channel`, keys come only for people with a common team or channel. So a stranger learns nothing, and cannot use the keys up.
+* One person gets single-use ones of another person 10 times an hour, everybody together 60 times. After that, only the `last_resort` comes.
+* Ask for `count` at every start and once a day, and when `needs_keys` in the sync is `true`. Below 25, fill up, and always send a new `last_resort` along. The server asks for a new one after it was used.
 * They are valid for **84 days** at most, beginning one hour before now because of clocks that differ. Many MLS libraries refuse longer ones. `count` leaves out those older than 60 days and is 0 if the `last_resort` is older. Nobody gets one older than 83 days.
 * **Store the private halves before you upload.** Otherwise somebody may add you with a key that you no longer have.
 * `replace: true` removes all earlier ones, for a device that lost its private halves.
@@ -1059,6 +1177,8 @@ A new device of somebody who is in the group already does not have to wait for a
 3. Send it as in [Changing members](#changing-members), with `base_epoch` 4, without `welcome` and `members`.
 
 Others accept an external commit only if a device **with the same user and the same identity key** is in the group already. Your client must check the same when it applies one. This is what keeps a dishonest server from joining.
+
+**Do not be too early.** People become members a moment before somebody adds their keys. If your device has no state for this group, is listed in `group_info`, and the `epoch` there is higher than the one you last read in the channel, its `welcome` is among the events that come next. Wait for it. If you join on your own, you lack the key for what was written in between.
 
 When you join, members may have key packages that have expired since. Do not refuse a group for that: nobody has to renew their key while they are in it.
 
@@ -1267,13 +1387,15 @@ All of these need the role `admin`; others get `forbidden`. Administrators manag
 
 | Request | |
 |---|---|
-| `GET /v1/admin/overview` | Version, counts of people, channels and files, newcomers, state of e-mail and backup |
+| `GET /v1/admin/overview` | Version, counts of people, channels and files, newcomers, open `reports`, state of e-mail and backup |
 | `GET /v1/admin/settings` | `{"settings", "effective"}`: what administrators have set, and what applies |
 | `PUT /v1/admin/settings` | All settings at once; `null` means the default. Send back what you got with your change. Unknown fields are refused here, so that a typing mistake does not go unnoticed |
 | `GET /v1/admin/accounts` | List of `UserInfo` with `created_at`, `last_seen`, `totp`, `groups`. Filters: `q`, `role`, `blocked`, `group`, `offset`, `limit` (at most 500) |
 | `POST /v1/admin/accounts` | `{"whom", "action", "confirm"}` → `{"changed": 3}` |
 | `POST /v1/admin/groups` | `{"name", "description"}` |
 | `PATCH`, `DELETE /v1/admin/groups/{id}` | Changes or deletes a group. Access that people had only through it ends |
+| `GET /v1/admin/reports` | Open reports: `[{"id", "reporter", "channel", "event", "accused", "reason", "excerpt", "messages": [{"event", "text", "proven"}], "created_at"}]`. `proven`: the signature was checked, or the server stores the message itself. Reports by `@system:SERVER` come from the server, for example when many people declined somebody |
+| `DELETE /v1/admin/reports/{id}` | Done. What the report quotes is deleted |
 | `GET /v1/admin/teams` | List with the numbers of `members` and `channels` |
 | `PATCH`, `DELETE /v1/admin/teams/{id}` | |
 | `GET /v1/admin/channels` | List without contents. `q`, `offset`, `limit` |
@@ -1315,6 +1437,7 @@ The settings:
 | `welcome_bot` | `true`, `false`: greet new people. `409` if an account already has the name `welcome-bot` |
 | `welcome_message` | 1 to 4000 characters, with `{name}` and `{server}`. `null`: a short greeting in the language of the person |
 | `cards` | `true`, `false`: people can publish [cards](#cards-and-community). `null`: `true` |
+| `privacy` | Some of the fields of [What others may do and see](#what-others-may-do-and-see): defaults for people who have not chosen. Only stricter than usual; the choices of people stay as they are |
 
 ## Connected servers
 
@@ -1343,7 +1466,9 @@ People trust the words *end-to-end encrypted* because every client keeps its par
 10. Deleted messages disappear from the device. When signing out, everything does.
 11. Recovery by the organisation is shown before somebody signs up.
 12. The [conversation is compared](#the-same-conversation-for-everybody), and what does not fit is shown.
-13. Bots have the role `bot`, and say what they do with messages.
+13. People from outside are marked, and what is known about strangers is shown before somebody answers. Nothing of theirs loads on its own.
+14. Words that are typed into the search go to the server only for open channels, and people can switch that off.
+15. Bots have the role `bot`, and say what they do with messages.
 
 Found a weakness in Relay? Please tell us [confidentially](../SECURITY.md).
 
@@ -1414,6 +1539,12 @@ Everything except the lines marked with ○ needs a session.
 | `GET` | `/v1/me/card` |  | [My card](#cards-and-community) |
 | `PUT` | `/v1/me/card` |  | Write, publish or take back my card |
 | `DELETE` | `/v1/me/card` |  | Delete my card |
+| `POST` | `/v1/me/confirm` |  | [Prove again who I am](#proving-it-again) |
+| `DELETE` | `/v1/me/notes/{id}` |  | [A note about the account](#notes-about-the-account) was seen |
+| `GET` | `/v1/me/privacy` |  | [What others may do and see](#what-others-may-do-and-see) |
+| `PATCH` | `/v1/me/privacy` |  | Change it |
+| `PUT` | `/v1/me/blocks` |  | Block a person or a server, or end it |
+| `GET` | `/v1/privacy` |  | Where data is stored, and for how long |
 | `GET` | `/v1/me/preferences` |  | [Settings that follow the person](#settings-that-follow-the-person) |
 | `PUT` | `/v1/me/preferences` |  | Store them |
 | `POST` | `/v1/me/password-code` |  | A code for a new password to the own address |
@@ -1425,6 +1556,7 @@ Everything except the lines marked with ○ needs a session.
 | `POST` | `/v1/me/erase` |  | Delete my account |
 | `GET` | `/v1/devices` |  | [My devices](#devices) |
 | `POST` | `/v1/devices` |  | Register this device |
+| `PATCH` | `/v1/devices/{id}` |  | Rename a device |
 | `DELETE` | `/v1/devices/{id}` |  | Sign a device out |
 
 **News, people, teams**
@@ -1433,6 +1565,9 @@ Everything except the lines marked with ○ needs a session.
 |---|---|---|---|
 | `GET` | `/v1/sync` |  | [What is new](#following-the-news) |
 | `GET` | `/v1/users` |  | [Find people](#people-teams-and-groups) |
+| `GET` | `/v1/users/{user}` |  | One person |
+| `POST` | `/v1/requests/{channel}/accept` |  | [Accept a request](#requests-from-strangers) |
+| `DELETE` | `/v1/requests/{channel}` |  | Decline it |
 | `GET` | `/v1/cards` |  | [Search the cards](#cards-and-community) of people |
 | `GET` | `/v1/cards/filters` |  | What the cards can be filtered by |
 | `GET` | `/v1/cards/{user}` |  | The card of a person |
@@ -1482,7 +1617,7 @@ Everything except the lines marked with ○ needs a session.
 | `GET` | `/v1/search` |  | [Search](#search-commands-webhooks-reports) in open channels |
 | `GET` | `/v1/commands` |  | Commands that work in a channel |
 | `POST` | `/v1/welcome` |  | [Open the conversation with the welcome bot](#the-welcome-bot) |
-| `POST` | `/v1/reports` |  | Report a message |
+| `POST` | `/v1/reports` |  | Report a message or a person |
 
 **Encryption**
 
@@ -1515,6 +1650,8 @@ Everything except the lines marked with ○ needs a session.
 | `GET` | `/v1/admin/channels` |  | All channels, without their contents |
 | `PATCH` | `/v1/admin/channels/{id}` |  | Manage a channel |
 | `POST` | `/v1/admin/channels/{id}/delete` |  | Delete a channel |
+| `GET` | `/v1/admin/reports` |  | Open reports |
+| `DELETE` | `/v1/admin/reports/{id}` |  | Close one |
 | `GET` | `/v1/admin/audit` |  | The log |
 | `PUT` | `/v1/admin/logo` |  | Logo |
 | `POST` | `/v1/admin/mail-test` |  | Send a test e-mail |

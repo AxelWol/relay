@@ -43,7 +43,8 @@ People with the role *administrator* find **Administration** on the left, in eve
 | Groups | Create groups, put people in, see what each group opens |
 | Teams | Members and groups of each team |
 | Channels | Archive, open for new members, appoint an administrator, delete. **Never the contents** |
-| Server settings | Name, colour and logo, legal pages, who can sign up, welcome message, who creates teams and channels, storage period, largest file, e-mail |
+| Reports | What people have [reported](#reports-and-protection-of-people) |
+| Server settings | Name, colour and logo, legal pages, who can sign up, welcome message, who creates teams and channels, storage period, largest file, data protection for everybody, e-mail |
 | Log | Who changed what |
 
 ![Server settings in the administration.](images/settings.png)
@@ -108,6 +109,16 @@ relay-admin settings set cards false
 
 A new member becomes a full member when an administrator changes the role, or by itself after the number of days you set. An invitation gives the role that it was made for, whatever is set here. To open a channel for new members, use its details or `relay-admin channel newcomers NAME on`. It has to be public and a *Postcard*.
 
+## Reports and protection of people
+
+**Requests:** nobody can write to a person, or add them to a channel, with whom they have no team or channel in common. They send a request first, and the other person accepts or declines. People decide themselves who needs to ask, in *Settings → Data protection*. Put people who should reach each other right away into a common team. A group that is linked to a team or open channel lets its people in without asking.
+
+**Stricter for everybody:** under *Server settings → Data protection for everybody* you choose what applies to those who have not decided: no requests from strangers at all, no pictures on connected servers, no signs that somebody is typing. You can only make it stricter, and you cannot change what somebody has chosen.
+
+**Reports:** people can report a message or a person. Under *Administration → Reports* you see the reason and the messages that they chose, and nothing else of the conversation. *Genuine, the signature was checked* means that the server has checked the signature, so nobody has invented the message. Otherwise it is only the word of whoever reported it. Relay itself adds a report when ten different people have declined somebody. Block the account if you have to, then close the report: what it quotes is deleted.
+
+**Changes to an account:** if somebody changes their password, second factor, recovery or devices, all their devices and their e-mail address get a note. Somebody who says "that was not me" needs your help: end all sessions under *Accounts*.
+
 ## Groups
 
 With 5000 people nobody assigns channels one by one. Put people into groups, such as *Nursing* or *Site Hamburg*, and give the **group** access to teams and channels.
@@ -147,7 +158,8 @@ relay-admin mail test you@example.org
 
 * An e-mail is in the language that the person uses in Relay.
 * People enter their address themselves and confirm it with a code. Administrators do not see it.
-* A notice contains the names of open channels and numbers, for encrypted ones only a number. **Never** a message or a sender.
+* A notice says that there is something new. Whoever wants can have the names of open channels in it, with numbers; for encrypted ones there is never more than a number. **Never** a message or a sender.
+* People also get an e-mail when their password, their devices or the ways to sign in change.
 * Both uses can be switched off separately in the server settings.
 
 ## Forgotten passwords
@@ -177,11 +189,28 @@ In `deploy/.env`. Apply with `docker compose up -d`. Those marked with * can be 
 | `RELAY_MAIL_FROM` | empty | Sender of e-mails |
 | `RELAY_MAX_UPLOAD_MB` * | 200 | Largest file |
 | `RELAY_AUDIT_DAYS` | 365 | How long the audit log is kept |
-| `RELAY_REQUESTS_PER_MINUTE` | 2400 | Per device. Faster ones are held back, and refused only if they go on |
+| `RELAY_REQUESTS_PER_MINUTE` | 2400 | Per person, all devices together. Faster ones are held back, and refused only if they go on |
 | `RELAY_SIGN_UPS_PER_HOUR` | 120 | Per network address. Raise it while a whole office signs up |
+| `RELAY_LIMITS` | empty | What one person can do, see [below](#limits) |
 | `RELAY_BIND`, `RELAY_HTTP_PORT`, `RELAY_HTTPS_PORT` | all, 80, 443 | Where Relay listens |
 
 The server also reads `RELAY_LOG` (for example `info`), and every setting can come from a file with `NAME_FILE`.
+
+### Limits
+
+They keep one account from disturbing everybody else. Ordinary use does not come near them. Name only what you want to change, separated by spaces: `RELAY_LIMITS=send=60/120 space=20480`. The first number is how much somebody can do at once, the second how much after that.
+
+| Name | Default | What |
+|---|---|---|
+| `send` | `30/60` | Messages, reactions and changes, per minute |
+| `create` | `5/20` | New channels and conversations, per hour |
+| `add` | `50/200` | Adding people, per hour. Not for administrators of the server |
+| `strangers` | `10/3` | People with whom the person has no team or channel in common, per day. The second number is for accounts in their first week, if everybody can sign up. Not for administrators of the server |
+| `search` | `20/30` | Searching for messages, people and channels, per minute |
+| `group` | `20/30` | Changes of the encryption, per minute |
+| `group_mb` | `50` | Megabytes for these changes, per day |
+| `upload` | `20/30` | Files, per minute |
+| `space` | `5120` | Megabytes of files that one person can have on the server |
 
 ## The command line
 

@@ -50,9 +50,18 @@ pub struct Outgoing {
     pub text: String,
     pub mentions: Vec<UserAddr>,
     pub reply_to: Option<EventId>,
-    pub files: Vec<(dioxus::html::FileData, String)>,
+    pub files: Vec<Added>,
     pub uploading: Option<String>,
     pub error: Option<String>,
+}
+/// A file to send. `original`: with everything that is in it, such as the place of a photo.
+#[derive(Clone, PartialEq)]
+pub struct Added {
+    pub file: dioxus::html::FileData,
+    pub alt: String,
+    pub original: bool,
+    /// Whether place, time and device can be taken out of it, once that is known.
+    pub found: Option<relay_client::scrub::Done>,
 }
 pub fn number() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,6 +132,7 @@ pub fn boot(steal: bool) {
 pub async fn signed_in(c: Client) {
     let c = Arc::new(c);
     *CLIENT.write() = Some(c.clone());
+    c.set_open(*WINDOW.peek() != "hidden");
     refresh().await;
     *PHASE.write() = Phase::In;
     dioxus::core::spawn_forever(follow(c));
@@ -150,6 +160,7 @@ pub fn signed_out() {
     *CODE.write() = None;
     *MARK.write() = None;
     PENDING.write().clear();
+    crate::lock::set(None);
 }
 
 /// Waits for news from the server as long as somebody is signed in.
@@ -223,7 +234,9 @@ async fn notices() {
     let Ok(c) = client() else { return };
     if !platform::may_notify() { return }
     let reading = CURRENT.peek().filter(|_| *WINDOW.peek() == "focus");
-    for n in c.notices(reading).await { platform::notice(&n.title, &texts::tn("notice.count", n.count, &[]), n.channel); }
+    // Behind the app lock, a notice does not even say where it is.
+    let locked = crate::lock::is_locked();
+    for n in c.notices(reading).await { platform::notice(if locked { "Relay" } else { &n.title }, &texts::tn("notice.count", n.count, &[]), n.channel); }
 }
 /// Somebody looks at the window, or stopped doing so.
 pub fn window_state(state: String) {
@@ -233,6 +246,10 @@ pub fn window_state(state: String) {
         let ch = *CURRENT.peek();
         if let (Some(c), Some(seq)) = (ch, last) { *MARK.write() = Some(Mark::new(c, seq)); }
     }
+    // Others see that somebody is typing only while the app is open, and so does this person.
+    if let Ok(c) = client() { c.set_open(state != "hidden"); }
+    crate::lock::look();
+    if state == "focus" { go(platform::learn_wifi()); }
     *WINDOW.write() = state;
     // The phone may have been set to dark meanwhile.
     if cfg!(target_os = "android") { crate::auth::apply_look(); }
@@ -277,11 +294,11 @@ pub fn post(mut m: Outgoing) {
         let r = async {
             let c = client()?;
             let mut attachments = vec![];
-            for (f, alt) in &m.files {
+            for Added { file: f, alt, original, .. } in &m.files {
                 update(m.id, &|x| x.uploading = Some(f.name()));
                 let data = f.read_bytes().await.map_err(|_| Error::Invalid("file", "the file could not be read"))?;
                 let mime = platform::mime(f);
-                attachments.push(c.upload(m.channel, &f.name(), &mime, Some(alt.trim().to_owned()).filter(|a| !a.is_empty()), data.to_vec()).await?);
+                attachments.push(c.upload(m.channel, &f.name(), &mime, Some(alt.trim().to_owned()).filter(|a| !a.is_empty()), data.to_vec(), *original).await?);
             }
             c.send(m.channel, Content::Text { body: m.text.clone(), reply_to: m.reply_to, mentions: m.mentions.clone(), attachments }).await
         }.await;

@@ -1,7 +1,7 @@
 //! Channels: following the encryption group, reading and writing.
 
-use crate::{Client, Error, Result, http::escape, state::State, view::*};
-use relay_crypto::{Key, attachment, group::Change, message};
+use crate::{Client, Error, Result, http::escape, prefs::Change, scrub, state::State, view::*};
+use relay_crypto::{Key, attachment, group::Change as GroupChange, message};
 use relay_proto::{policy::{Action, allowed}, *};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -190,6 +190,7 @@ impl Client {
                 }
             }
             let i = st.read(e);
+            st.count_noise(&i);
             st.insert(i);
         }
     }
@@ -246,7 +247,7 @@ impl Client {
         Ok(())
     }
 
-    fn post(change: &Change, base: Option<u64>, link: Option<B64>, members: Vec<MemberChange>) -> PostCommit {
+    fn post(change: &GroupChange, base: Option<u64>, link: Option<B64>, members: Vec<MemberChange>) -> PostCommit {
         PostCommit {
             base_epoch: base, link, members, renew: false, group_info: change.group_info.clone(),
             payload: CommitPayload { epoch: change.epoch, commit: change.commit.clone(), welcome: change.welcome.clone(), welcome_for: change.welcome_for.clone() },
@@ -281,6 +282,13 @@ impl Client {
         let level = st.chans[&id].info.as_ref().map(|i| i.level);
         for _ in 0..TRIES {
             let g: GroupInfoResponse = self.http.get(&format!("/v1/channels/{id}/group-info")).await?;
+            // Somebody has just added this device, and the invitation is among the news that come
+            // next. Going in alone now would mean to miss what was written in between.
+            let read = st.chans[&id].info.as_ref().and_then(|i| i.epoch);
+            if st.device.epoch(id).is_none() && read.is_some_and(|e| e < g.epoch) && st.device.is_in(&g.group_info) {
+                st.chans.entry(id).or_default().waiting = true;
+                return Ok(());
+            }
             let (old, known) = (st.device.keep()?, st.known.get(&id).cloned());
             let (c, by) = match st.device.join_by_itself(id, &g.group_info) {
                 Ok(c) => c,
@@ -384,7 +392,7 @@ impl Client {
         let invited: Vec<_> = st.invited(id).into_iter().filter(|u| info.role_of(u).is_some() && !group.iter().any(|c| c.user == *u)).collect();
         if !invited.is_empty() && st.may_send(id).is_ok() && (allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) || info.kind == ChannelKind::Direct) {
             for u in invited {
-                if let Ok(k) = self.claim(st, &u).await && !k.devices.is_empty() {
+                if let Ok(k) = self.claim(st, &u, Some(id)).await && !k.devices.is_empty() {
                     add.push(k);
                 }
             }
@@ -431,7 +439,7 @@ impl Client {
         let past = info.epoch.ok_or(Error::Waiting)?.max(st.device.epoch(id).unwrap_or(0));
         let (mut now, mut later) = (vec![], vec![]);
         for m in &info.members {
-            let mut k = self.claim(st, &m.user).await?;
+            let mut k = self.claim(st, &m.user, Some(id)).await?;
             k.devices.retain(|d| d.device != st.device.id());
             if &m.user != st.me() && k.devices.is_empty() { later.push(m.user.clone()) } else if !k.devices.is_empty() { now.push(k) }
         }
@@ -531,25 +539,27 @@ impl Client {
         self.http.call(Method::PUT, &format!("/v1/channels/{id}/read"), &json!({ "seq": last })).await
     }
 
-    /// Searches everywhere: the server searches open channels, this device the encrypted ones.
-    /// Conversations in the archive only count with `archive`.
+    /// Searches everywhere: the server searches open channels if the person allows that, this device
+    /// everything else. Conversations in the archive only count with `archive`.
     pub async fn search(&self, q: &str, archive: bool) -> Result<Vec<SearchResult>> {
         let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
             return Ok(vec![]);
         }
-        let hits: Vec<SearchHit> = self.http.get(&format!("/v1/search?q={}", escape(q))).await?;
+        // What somebody searches for says a lot. Without an open channel the server learns nothing.
+        let ask = { let st = self.st.lock().await; st.prefs.now.server_search != Some(false) && st.chans.values().filter_map(|c| c.info.as_ref()).any(|i| !i.level.is_e2ee()) };
+        let hits: Vec<SearchHit> = if ask { self.http.get(&format!("/v1/search?q={}", escape(q))).await? } else { vec![] };
         let st = &mut *self.st.lock().await;
         let away: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| channel(st, **id, c).is_some_and(|c| c.archived)).map(|(id, _)| *id).collect();
         let mut out: Vec<SearchResult> = vec![];
         // In encrypted channels the server finds nothing. If it says so, it made that up.
-        for h in hits.into_iter().filter(|h| (archive || !away.contains(&h.event.channel)) && st.encrypted(h.event.channel).is_none()) {
+        for h in hits.into_iter().filter(|h| (archive || !away.contains(&h.event.channel)) && st.encrypted(h.event.channel).is_none() && !st.blocks(&h.event.sender)) {
             let info = st.chans.get(&h.event.channel);
             if let Some(Content::Text { body, .. }) = st_content(&h.event) {
                 out.push(SearchResult { channel: h.event.channel, channel_title: h.channel_name, archived: away.contains(&h.event.channel), id: h.event.id, at: h.event.at, sender_name: name(info, &h.event.sender), body });
             }
         }
-        let secret: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| (archive || !away.contains(id)) && c.info.as_ref().is_some_and(|i| i.level.is_e2ee())).map(|(id, _)| *id).collect();
+        let secret: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| (archive || !away.contains(id)) && c.info.as_ref().is_some_and(|i| i.level.is_e2ee() || !ask)).map(|(id, _)| *id).collect();
         for id in secret {
             while self.older(st, id, 500).await? {}
             self.look_back(st, id);
@@ -557,7 +567,7 @@ impl Client {
             let channel_title = ch.info.as_ref().map(|i| title(i, me)).unwrap_or_default();
             for m in timeline(st, ch).messages {
                 let text = format!("{} {}", m.body, m.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
-                if m.system.is_none() && words.iter().all(|w| text.contains(w.as_str())) {
+                if m.system.is_none() && !m.hidden && words.iter().all(|w| text.contains(w.as_str())) {
                     out.push(SearchResult { channel: id, channel_title: channel_title.clone(), archived: away.contains(&id), id: m.id, at: m.at, sender_name: m.sender_name, body: m.body });
                 }
             }
@@ -577,7 +587,12 @@ impl Client {
         let r = self.send_locked(st, id, event, content).await;
         match r {
             // Show it right away instead of waiting for the next answer from the server.
-            Ok(()) => { let _ = self.catch_up(st, id).await; }
+            Ok(()) => {
+                let _ = self.catch_up(st, id).await;
+                // Whoever writes to somebody in private knows them.
+                let others: Vec<UserAddr> = st.chans.get(&id).and_then(|c| c.info.as_ref()).filter(|i| i.kind == ChannelKind::Direct).map(|i| i.members.iter().map(|m| m.user.clone()).filter(|u| !st.is_contact(u)).collect()).unwrap_or_default();
+                for user in others { let _ = self.change_prefs_in(st, Change::Contact { user, at: Some(chrono::Utc::now()) }).await; }
+            }
             Err(_) => st.chans.entry(id).or_default().sending.retain(|(e, _)| *e != event),
         }
         r.map(|_| event)
@@ -650,7 +665,10 @@ impl Client {
     }
 
     /// Encrypts (if the channel does) and uploads a file. Send the result as part of a message.
-    pub async fn upload(&self, id: ChannelId, name: &str, mime: &str, alt: Option<String>, data: Vec<u8>) -> Result<Attachment> {
+    /// Unless it is to stay as it is (`original`) or the person has switched that off, it loses what
+    /// it says about place, time and device.
+    pub async fn upload(&self, id: ChannelId, name: &str, mime: &str, alt: Option<String>, mut data: Vec<u8>, original: bool) -> Result<Attachment> {
+        if !original && self.st.lock().await.prefs.now.strip != Some(false) { scrub::clean(&mut data); }
         let (server, max, level) = {
             let st = self.st.lock().await;
             st.may_send(id)?;
@@ -682,6 +700,11 @@ impl Client {
         }
         Ok(b)
     }
+    /// Like `download`, for showing the file at once: refuses what would bring the device to a halt.
+    pub async fn view(&self, id: ChannelId, a: &Attachment) -> Result<Vec<u8>> {
+        let b = self.download(id, a).await?;
+        if crate::measure::fits(&b) { Ok(b) } else { Err(Error::Invalid("too_large_to_show", "the picture or film is too large to show")) }
+    }
 
     // ---- Channels and members ----
 
@@ -694,7 +717,11 @@ impl Client {
             want.sort();
             want.dedup();
             // One conversation per group of people, not a new one each time.
-            let have = st.chans.iter().find(|(_, c)| c.info.as_ref().is_some_and(|i| i.kind == ChannelKind::Direct && i.members.iter().map(|m| &m.user).eq(want.iter())));
+            let have = st.chans.iter().find(|(_, c)| c.info.as_ref().is_some_and(|i| {
+                let mut all: Vec<&UserAddr> = i.members.iter().map(|m| &m.user).chain(i.invited.iter().map(|i| &i.user)).collect();
+                all.sort();
+                i.kind == ChannelKind::Direct && all.into_iter().eq(want.iter())
+            }));
             if let Some((id, _)) = have {
                 return Ok(*id);
             }
@@ -707,6 +734,7 @@ impl Client {
         if !same || st.compare(&mut info) {
             return Err(Error::Invalid("level_changed", "the server created another channel than the one asked for"));
         }
+        let inside: Vec<UserAddr> = info.members.iter().map(|m| m.user.clone()).collect();
         st.chans.entry(id).or_default().info = Some(info);
         if r.level.is_e2ee() {
             self.set_up(st, id).await?;
@@ -714,8 +742,9 @@ impl Client {
             let mut later = vec![];
             let me = st.me().clone();
             for u in r.members.iter().filter(|u| **u != me) {
-                let k = self.claim(st, u).await?;
-                if k.devices.is_empty() { later.push(u.clone()) } else { add.push(k) }
+                // Who was asked first gets in with one of our devices after saying yes.
+                let k = if inside.contains(u) { Some(self.claim(st, u, Some(id)).await?).filter(|k| !k.devices.is_empty()) } else { None };
+                match k { Some(k) => add.push(k), None => later.push(u.clone()) }
             }
             if !add.is_empty() {
                 self.change_group(st, id, &add, &|_, _| false, vec![]).await?;
@@ -761,21 +790,21 @@ impl Client {
             if st.device.epoch(id).is_none() {
                 self.catch_up(st, id).await?;
             }
+            // The server knows who has to be asked first. Only the others get the keys right away.
+            for u in users {
+                self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change(u)).await?;
+            }
+            self.catch_up(st, id).await?;
+            let info = self.info(st, id).await?;
             for part in users.chunks(50) {
                 let (mut now, mut later) = (vec![], vec![]);
                 for u in part {
-                    let k = self.claim(st, u).await?;
-                    if k.devices.is_empty() { later.push(u) } else { now.push(k) }
+                    let asked = info.invited.iter().any(|i| i.user == *u);
+                    let k = if asked { None } else { Some(self.claim(st, u, Some(id)).await?).filter(|k| !k.devices.is_empty()) };
+                    match k { Some(k) => now.push(k), None => later.push(u) }
                 }
-                if !now.is_empty() {
-                    let changes = now.iter().map(|k| change(&k.user)).collect();
-                    self.change_group(st, id, &now, &|_, _| false, changes).await?;
-                }
-                for u in later {
-                    self.http.call::<_, Value>(Method::PUT, &format!("/v1/channels/{id}/members"), &change(u)).await?;
-                    self.catch_up(st, id).await?;
-                    self.send_locked(st, id, EventId::new(), Content::Invite { user: u.clone() }).await?;
-                }
+                if !now.is_empty() { self.change_group(st, id, &now, &|_, _| false, vec![]).await?; }
+                for u in later { self.send_locked(st, id, EventId::new(), Content::Invite { user: u.clone() }).await?; }
             }
         } else {
             for u in users {
@@ -795,7 +824,7 @@ impl Client {
         if info.role_of(user).is_none() {
             return Err(Error::Invalid("not_member", "this person is not in the channel"));
         }
-        let k = self.accept(st, user).await?;
+        let k = self.accept(st, user, Some(id)).await?;
         if k.devices.is_empty() {
             return Err(Error::Invalid("no_device", "this person has no device yet; try again once they are signed in"));
         }
@@ -849,12 +878,28 @@ impl Client {
     /// Reports a message to the administrators. In encrypted channels they see its text only if
     /// the reporting person agrees.
     pub async fn report(&self, id: ChannelId, event: EventId, reason: &str, include_text: bool) -> Result<()> {
-        let excerpt = if include_text {
-            self.timeline(id).await.messages.into_iter().find(|m| m.id == event).map(|m| m.body)
-        } else {
-            None
-        };
-        self.http.call(Method::POST, "/v1/reports", &Report { channel: id, event, reason: reason.into(), excerpt }).await
+        let r = Report { channel: Some(id), event: Some(event), reason: reason.into(), ..self.evidence(id, if include_text { std::slice::from_ref(&event) } else { &[] }).await };
+        self.http.call(Method::POST, "/v1/reports", &r).await
+    }
+    /// Reports a person, with some of their messages if somebody chooses to.
+    pub async fn report_person(&self, user: &UserAddr, id: Option<ChannelId>, events: &[EventId], reason: &str) -> Result<()> {
+        let mut r = match id { Some(id) => self.evidence(id, events).await, None => Report { channel: None, event: None, accused: None, reason: String::new(), excerpt: None, events: vec![], evidence: vec![] } };
+        // The channel of a request is none this person could see into.
+        if r.events.is_empty() && r.evidence.is_empty() { r.channel = None; }
+        (r.accused, r.reason) = (Some(user.clone()), reason.to_owned());
+        self.http.call(Method::POST, "/v1/reports", &r).await
+    }
+    /// Messages in a form that the server can check: with the signature of whoever wrote them, but
+    /// without the key of the conversation.
+    async fn evidence(&self, id: ChannelId, events: &[EventId]) -> Report {
+        let st = self.st.lock().await;
+        let mut r = Report { channel: Some(id), event: None, accused: None, reason: String::new(), excerpt: None, events: vec![], evidence: vec![] };
+        let Some(ch) = st.chans.get(&id) else { return r };
+        for i in ch.items.values().filter(|i| events.contains(&i.event.id)).take(MAX_EVIDENCE) {
+            if i.event.kind == EventKind::Message { r.events.push(i.event.id); }
+            if let Ok(p) = serde_json::from_value::<EncryptedPayload>(i.event.payload.clone()) && i.event.kind == EventKind::Encrypted { r.evidence.extend(st.reveal(id, i.event.id, &p)); }
+        }
+        r
     }
 }
 

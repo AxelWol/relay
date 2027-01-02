@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 // People and what they share, then the server itself.
-const AREAS: [&str; 7] = ["overview", "accounts", "groups", "teams", "channels", "settings", "log"];
+const AREAS: [&str; 8] = ["overview", "accounts", "groups", "teams", "channels", "reports", "settings", "log"];
 
 #[component]
 pub fn Admin(onclose: EventHandler<()>) -> Element {
@@ -29,6 +29,7 @@ pub fn Admin(onclose: EventHandler<()>) -> Element {
                 "groups" => rsx! { Groups {} },
                 "teams" => rsx! { TeamsArea {} },
                 "channels" => rsx! { Channels {} },
+                "reports" => rsx! { Reports {} },
                 _ => rsx! { Log {} },
             }
         }
@@ -36,7 +37,7 @@ pub fn Admin(onclose: EventHandler<()>) -> Element {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct Overview { version: String, newcomers: i64, mail: Option<String>, last_backup: Option<Backup>, stats: Stats }
+struct Overview { version: String, newcomers: i64, reports: i64, mail: Option<String>, last_backup: Option<Backup>, stats: Stats }
 #[derive(Clone, PartialEq, Deserialize)]
 struct Backup { at: DateTime<Utc>, bytes: u64 }
 #[derive(Clone, PartialEq, Deserialize)]
@@ -67,6 +68,7 @@ fn OverviewArea(ongo: EventHandler<(&'static str, bool)>) -> Element {
                     Fact { name: t("admin.o_newcomers"), onclick: move |()| ongo.call(("accounts", true)), "{o.newcomers}" }
                     Fact { name: t("admin.teams"), onclick: move |()| ongo.call(("teams", false)), "{o.stats.teams}" }
                     Fact { name: t("admin.o_channels"), onclick: move |()| ongo.call(("channels", false)), {tv("admin.o_channels_value", &[("all", &o.stats.channels), ("encrypted", &o.stats.encrypted_channels)])} }
+                    Fact { name: t("admin.reports"), onclick: move |()| ongo.call(("reports", false)), "{o.reports}" }
                     Fact { name: t("admin.o_files"), {tn("admin.o_files_value", usize::try_from(o.stats.files).unwrap_or(0), &[("size", &size(o.stats.file_bytes))])} }
                 }
             }
@@ -158,6 +160,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
     let mut bot = use_signal(|| shown.bot);
     let mut cards = use_signal(|| shown.cards);
     let hello = use_signal(|| shown.hello.clone());
+    let mut guard = use_signal(|| own.peek().privacy);
     let show = use_task();
     let mut groups = use_signal(|| chosen);
     let mut saved = use_signal(|| false);
@@ -172,7 +175,7 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
             teams_by_admins: changed(&f.teams, val(teams), o.teams_by_admins), channels_by_admins: changed(&f.channels, val(channels), o.channels_by_admins), retention_days: number(keep),
             max_upload_mb: if *upload.peek() == f.upload { o.max_upload_mb } else { number(upload) }, session_days: if *session.peek() == f.session { o.session_days } else { number(session) },
             email_notices: changed(&f.notices, val(notices), o.email_notices), email_reset: changed(&f.reset, val(reset), o.email_reset),
-            cards: changed(&f.cards, val(cards), o.cards), welcome_bot: changed(&f.bot, val(bot), o.welcome_bot), welcome_message: Some(hello.peek().trim().to_owned()).filter(|h| !h.is_empty()),
+            cards: changed(&f.cards, val(cards), o.cards), welcome_bot: changed(&f.bot, val(bot), o.welcome_bot), welcome_message: Some(hello.peek().trim().to_owned()).filter(|h| !h.is_empty()), privacy: val(guard),
         };
         api("PUT", "/v1/admin/settings", json!(s)).await?;
         let (mut own, mut first) = (own, first);
@@ -229,6 +232,12 @@ fn SettingsForm(settings: ServerSettings, effective: ServerSettings, chosen: Vec
                 Check { label: t("admin.s_teams"), checked: teams(), onchange: move |v| teams.set(v) }
                 Check { label: t("admin.s_channels"), hint: t("admin.s_channels_hint"), checked: channels(), onchange: move |v| channels.set(v) }
                 Field { label: t("admin.s_retention"), hint: t("admin.s_retention_hint"), kind: "number", min: 1, max: 36500, value: keep, optional: true }
+            }
+            // What is not stricter than usual is not stored at all.
+            Group { title: t("admin.s_people"), text: t("admin.s_people_text"),
+                Select { label: t("admin.s_write"), value: if guard.read().write_first == Some(Reach::Nobody) { "nobody" } else { "" }, options: vec![(String::new(), t("admin.s_write_shared")), ("nobody".into(), t("priv.nobody"))], onchange: move |v: String| guard.write().write_first = (v == "nobody").then_some(Reach::Nobody) }
+                Check { label: t("admin.s_picture"), checked: guard.read().picture_elsewhere != Some(false), onchange: move |v: bool| guard.write().picture_elsewhere = (!v).then_some(false) }
+                Check { label: t("admin.s_typing"), checked: guard.read().typing != Some(false), onchange: move |v: bool| guard.write().typing = (!v).then_some(false) }
             }
             Group { title: t("admin.o_mail"),
                 Check { label: t("admin.s_email_notices"), checked: notices(), onchange: move |v| notices.set(v) }
@@ -587,6 +596,43 @@ fn ChannelPane(c: ChannelRow, reload: Later) -> Element {
 
 #[derive(Clone, PartialEq, Deserialize)]
 struct Entry { id: i64, at: DateTime<Utc>, actor: String, action: String, target: String, detail: Value }
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct Report { id: uuid::Uuid, reporter: String, accused: String, reason: String, excerpt: Option<String>, messages: Vec<ReportedText>, created_at: DateTime<Utc> }
+#[derive(Clone, PartialEq, Deserialize)]
+struct ReportedText { text: String, proven: bool }
+
+#[component]
+fn Reports() -> Element {
+    let mut list = use_signal(|| None::<Vec<Report>>);
+    let task = use_task();
+    use_hook(move || task.run(async move { list.set(Some(get("/v1/admin/reports").await?)); Ok(()) }));
+    let close = move |id: uuid::Uuid| ask(t("admin.r_done_ask"), t("admin.r_done"), move |()| task.run(async move {
+        api("DELETE", &format!("/v1/admin/reports/{id}"), Value::Null).await?;
+        list.set(Some(get("/v1/admin/reports").await?));
+        Ok(())
+    }));
+    let who = |a: &str| a.parse::<UserAddr>().map_or_else(|_| a.to_owned(), |u| short(&u));
+    let system = SNAPSHOT.read().as_ref().map(|s| format!("@system:{}", s.server.server)).unwrap_or_default();
+    rsx! {
+        p { {t("admin.r_text")} }
+        Problem { text: (task.error)() }
+        if list.read().as_ref().is_some_and(Vec::is_empty) { p { class: "quiet", {t("admin.r_none")} } }
+        if let Some(l) = list().filter(|l| !l.is_empty()) {
+            ul { class: "box",
+                for r in l {
+                    li { key: "{r.id}",
+                        Line { title: who(&r.accused), text: format!("{} – {}{}", r.reason, if r.reporter == system { String::new() } else { format!("{}, ", tv("admin.r_by", &[("name", &who(&r.reporter))])) }, date_time(r.created_at)), open: !r.messages.is_empty() || r.excerpt.is_some(),
+                            action: rsx! { button { aria_label: tv("req.of", &[("action", &t("admin.r_done")), ("name", &who(&r.accused))]), onclick: move |_| close(r.id), {t("admin.r_done")} } },
+                            for (i, m) in r.messages.iter().enumerate() { blockquote { key: "{i}", class: "intro", "{m.text}" br {} span { class: "quiet small", {t(if m.proven { "admin.r_proven" } else { "admin.r_open" })} } } }
+                            if let (true, Some(x)) = (r.messages.is_empty(), &r.excerpt) { blockquote { class: "intro", "{x}" br {} span { class: "quiet small", {t("admin.r_open")} } } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[component]
 fn Log() -> Element {

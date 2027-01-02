@@ -17,7 +17,9 @@ pub mod mail;
 pub mod manage;
 pub mod peers;
 pub mod privacy;
+pub mod reach;
 pub mod recover;
+pub mod signin;
 pub mod teams;
 pub mod welcome;
 #[cfg(feature = "testing")]
@@ -26,12 +28,14 @@ pub mod testing;
 pub use accounts::*;
 pub use admin::*;
 pub use channels::*;
-pub use config::{Config, Effective, Mail};
+pub use config::{Config, Effective, Limits, Mail, Rate};
 pub use files::*;
 pub(crate) use groups::*;
 pub use mail::*;
 pub use peers::*;
+pub use reach::{Accepted, Answered, Ask, Rules};
 pub use recover::*;
+pub use signin::{CONFIRMED_MINUTES, MAX_DEVICES};
 pub use manage::ManageChannel;
 pub use teams::*;
 
@@ -57,6 +61,10 @@ pub enum StoreError {
     WrongCode,
     #[error("this comes from a group; change the group, or its access here")]
     ByGroup,
+    #[error("{0}")]
+    TooMany(String),
+    #[error("{0}")]
+    NoSpace(String),
     #[error("{0}")]
     Invalid(String),
     #[error("database: {0}")]
@@ -98,6 +106,8 @@ pub struct Store {
     logo: Arc<RwLock<Option<Arc<logo::Logo>>>>,
     /// Set when the database came out of a backup.
     pub restored: Option<String>,
+    /// Limits and defaults from the configuration.
+    pub rules: Rules,
 }
 
 impl Store {
@@ -108,7 +118,7 @@ impl Store {
             .connect(url)
             .await?;
         MIGRATIONS.run(&pool).await.map_err(|e| StoreError::Db(e.into()))?;
-        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), recovery: Arc::default(), logo: Arc::default(), restored: None };
+        let mut s = Self { pool, server: server.into(), mac_key: master.derive("relay server mac v1"), seal_key: master.derive("relay server seal v1"), settings: Arc::default(), recovery: Arc::default(), logo: Arc::default(), restored: None, rules: Rules::default() };
         s.reload_settings().await?;
         s.restored = s.setting::<backup::Restored>("restored").await?.map(|r| r.id);
         Ok(s)
@@ -143,7 +153,7 @@ impl Store {
         self.set_setting("server", Some(s)).await?;
         self.switch_community(s.cards != Some(false)).await
     }
-    pub(crate) fn session_days(&self) -> i32 {
+    pub fn session_days(&self) -> i32 {
         self.settings().session_days.map_or(SESSION_DAYS, |d| d as i32)
     }
 

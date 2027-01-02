@@ -7,6 +7,12 @@
 	# HTTP/3 would announce the port inside the container.
 	servers {
 		protocols h1 h2
+		# Connections that only hold a place end soon. Uploads may take as long as they need.
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+		max_header_size 32KB
 	}
 	{$RELAY_ACME}
 }

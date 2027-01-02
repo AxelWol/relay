@@ -5,7 +5,7 @@ use relay_proto::*;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::{BTreeSet, HashMap, HashSet}, sync::{Arc, Mutex as Now}};
+use std::{collections::{BTreeSet, HashMap, HashSet}, sync::{Arc, Mutex as Now, atomic::{AtomicBool, Ordering}}};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -21,6 +21,10 @@ pub struct Client {
     cursor: Now<(String, u32)>,
     /// When there were enough keys on the server for being added to conversations.
     keys_checked: Now<DateTime<Utc>>,
+    /// Somebody looks at the app. Otherwise it does not hear who is typing.
+    open: AtomicBool,
+    /// When this device last looked at channels that do not wake it up.
+    looked: Now<DateTime<Utc>>,
 }
 
 pub enum Secret {
@@ -252,14 +256,21 @@ impl Client {
             Err(Error::Offline(_)) => {}
             Err(e) => return Err(e),
         }
-        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default() };
+        let c = Self::with(http, storage, st);
         let _ = c.prepare().await;
         Ok(Some(c))
     }
 
+    fn with(http: Http, storage: Arc<dyn Storage>, st: State) -> Self {
+        Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default(), open: AtomicBool::new(true), looked: Now::default() }
+    }
+    /// Say `false` while the app is in the background.
+    pub fn set_open(&self, yes: bool) {
+        self.open.store(yes, Ordering::Relaxed);
+    }
     async fn start(http: Http, storage: Arc<dyn Storage>, st: State) -> Result<Self> {
         let http = Http { token: st.token.clone(), ..http };
-        let c = Self { http, storage, st: Mutex::new(st), cursor: Now::default(), keys_checked: Now::default() };
+        let c = Self::with(http, storage, st);
         c.prepare().await?;
         c.poll(0).await?;
         Ok(c)
@@ -317,15 +328,28 @@ impl Client {
                 return Err(e);
             }
         }
-        let (since, failed) = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (mut since, failed) = self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // Try again soon, but with growing pauses. News end the pause.
         let wait = if failed == 0 { wait } else { wait.min(1 << failed.min(5)) };
-        let known: HashSet<_> = self.st.lock().await.chans.keys().copied().collect();
-        let r: SyncResponse = self.http.get(&format!("/v1/sync?since={since}&wait={wait}")).await?;
+        let (known, noisy): (HashSet<_>, _) = { let st = &mut *self.st.lock().await; (st.chans.keys().copied().collect(), st.noisy()) };
+        let (mut wait, mut slow) = (wait, String::new());
+        if !noisy.is_empty() {
+            // What happens there is fetched once a minute. Everything else arrives as always.
+            slow = format!("&slow={}", noisy.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(","));
+            let left = 60 - (Utc::now() - *self.looked.lock().unwrap_or_else(|e| e.into_inner())).num_seconds().clamp(0, 60);
+            if left == 0 { (since, wait) = (String::new(), 0) } else { wait = wait.min(left as u64) }
+        }
+        let open = self.open.load(Ordering::Relaxed);
+        let r: SyncResponse = self.http.get(&format!("/v1/sync?since={since}&wait={wait}&open={open}{slow}")).await?;
         if r.cursor == since && failed == 0 {
             return Ok(false);
         }
+        *self.looked.lock().unwrap_or_else(|e| e.into_inner()) = Utc::now();
+        // Others have used up keys. Not more often than once a minute, whatever the server says.
+        if r.needs_keys && Utc::now() - *self.keys_checked.lock().unwrap_or_else(|e| e.into_inner()) > chrono::Duration::minutes(1)
+            && let Err(e @ Error::Offline(_)) = self.top_up(&mut *self.st.lock().await).await { return Err(e); }
         let st = &mut *self.st.lock().await;
+        (st.privacy, st.requests, st.blocked, st.notes) = (r.privacy, r.requests, r.blocked, r.notes);
         // A new sign-in has nothing from before.
         if st.restored.as_ref().is_some_and(|x| *x != r.restored) {
             st.go_back(&r.channels)?;
@@ -374,7 +398,10 @@ impl Client {
         let mut channels: Vec<ChannelView> = st.chans.iter().filter_map(|(id, c)| channel(&st, *id, c)).collect();
         channels.sort_by_key(|c| (c.is_chat(), c.title.to_lowercase()));
         let newest = prefs::newest(&channels, &st.prefs.now);
-        Snapshot { me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify, newest, prefs: st.prefs.now.clone() }
+        Snapshot {
+            me: st.user.clone(), server: st.server.clone(), channels, notify: st.notify, newest, prefs: st.prefs.now.clone(), privacy: st.privacy, blocked: st.blocked.clone(), requests: st.request_views(),
+            notes: st.notes.iter().filter(|n| n.device != Some(st.device.id())).cloned().collect(),
+        }
     }
 
     /// What to tell the owner of this device now, according to their choices. Each message is
@@ -471,6 +498,11 @@ impl Client {
         self.set_credential(&st, current, c).await?;
         Ok(text)
     }
+    /// Proves to the server who is here, if it asks with `confirm_needed`. Counts for some minutes.
+    pub async fn confirm_again(&self, current: &Secret) -> Result<()> {
+        let c = self.proof(current).await?;
+        self.http.call(Method::POST, "/v1/me/confirm", &c).await
+    }
     /// Proof of who is asking, for administrative actions that need it.
     pub async fn proof(&self, current: &Secret) -> Result<Value> {
         self.confirm(&*self.st.lock().await, current).await
@@ -548,6 +580,9 @@ impl Client {
     pub async fn devices(&self) -> Result<Vec<DeviceInfo>> {
         self.http.get("/v1/devices").await
     }
+    pub async fn rename_device(&self, d: DeviceId, name: &str) -> Result<()> {
+        self.http.call(Method::PATCH, &format!("/v1/devices/{d}"), &json!({ "name": name })).await
+    }
     /// Signs out a lost device and renews the keys of all channels, so that it can read nothing new.
     pub async fn remove_device(&self, d: DeviceId) -> Result<()> {
         self.http.call::<_, ()>(Method::DELETE, &format!("/v1/devices/{d}"), &Value::Null).await?;
@@ -562,9 +597,10 @@ impl Client {
 
     // ---- People ----
 
-    /// Gets keys for adding somebody and compares them with what is known about the person.
-    pub(crate) async fn claim(&self, st: &mut State, u: &UserAddr) -> Result<ClaimedKeys> {
-        let mut k: ClaimedKeys = self.http.call(Method::POST, "/v1/keys/claim", &json!({ "user": u })).await?;
+    /// Gets keys for adding somebody and compares them with what is known about the person. Without
+    /// a channel, the server hands them out only for people one has something to do with.
+    pub(crate) async fn claim(&self, st: &mut State, u: &UserAddr, channel: Option<ChannelId>) -> Result<ClaimedKeys> {
+        let mut k: ClaimedKeys = self.http.call(Method::POST, "/v1/keys/claim", &json!({ "user": u, "channel": channel })).await?;
         // One broken device must not keep the person out. It can join on its own later.
         k.devices.retain(|d| st.device.can_add(&d.key_package));
         if &k.user != u || (!k.devices.is_empty() && !st.pin(u, &k.identity_key)) {
@@ -579,7 +615,7 @@ impl Client {
             let seen = st.chans.keys().filter_map(|c| st.device.members(*c).ok()).flatten().find(|c| &c.user == u && verify_certificate(st.account.suite, c).is_ok());
             match seen {
                 Some(c) => { st.pin(u, &c.identity_key); }
-                None => { let _ = self.claim(st, u).await; }
+                None => { let _ = self.claim(st, u, None).await; }
             }
             self.save(st).await?;
         }
@@ -596,15 +632,17 @@ impl Client {
     /// Accepts the new key of somebody who had to set up their account again.
     pub async fn accept_new_identity(&self, u: &UserAddr) -> Result<()> {
         let st = &mut *self.st.lock().await;
-        self.accept(st, u).await?;
+        // In which channel does not matter, but the server wants to know that there is one.
+        let common = st.chans.iter().find(|(_, c)| c.info.as_ref().is_some_and(|i| i.level.is_e2ee() && i.role_of(u).is_some())).map(|(id, _)| *id);
+        self.accept(st, u, common).await?;
         self.save(st).await
     }
-    pub(crate) async fn accept(&self, st: &mut State, u: &UserAddr) -> Result<ClaimedKeys> {
+    pub(crate) async fn accept(&self, st: &mut State, u: &UserAddr, channel: Option<ChannelId>) -> Result<ClaimedKeys> {
         if u == st.me() {
             return Err(Error::Invalid("own_identity", "your own key never changes"));
         }
         let old = st.pins.remove(u);
-        let r = self.claim(st, u).await;
+        let r = self.claim(st, u, channel).await;
         // The clock of this device may be behind the server's.
         let news = st.chans.values().flat_map(|c| c.items.values()).filter(|i| i.event.kind == EventKind::Membership && i.event.payload.get("user").and_then(|x| x.as_str()) == Some(&u.to_string())).map(|i| i.event.at).max();
         let since = Some(Utc::now()).max(news);

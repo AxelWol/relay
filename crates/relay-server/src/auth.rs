@@ -1,12 +1,24 @@
-use crate::{Shared, error::{Answer, Failure, fail}, limit::network};
+use crate::{Shared, error::{Answer, Failure, fail}, limit::{network, wide_network}, sync::hex};
 use axum::{extract::{ConnectInfo, FromRequest, FromRequestParts, Request}, http::{HeaderMap, header, request::Parts}};
 use relay_proto::ErrorCode;
-use relay_store::{Actor, Session, StoreError};
+use relay_store::{Actor, Rate, Session, StoreError};
+use sha2::{Digest, Sha256};
 use serde::de::DeserializeOwned;
 use std::{net::SocketAddr, time::Duration};
 
 /// How long the server holds back somebody who is too fast, before it refuses.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Tokens that do not exist, for one network.
+const WRONG_TOKENS: Rate = Rate { burst: 120.0, per_minute: 60.0 };
+
+/// Holds somebody back who is too fast, or refuses if they go on. `n`: how often this counts.
+pub async fn hold(app: &Shared, key: String, n: f64, r: Rate) -> Answer<()> {
+    match app.limits.take(key, n, r.per_minute, r.burst, PATIENCE) {
+        Some(d) if d.is_zero() => Ok(()),
+        Some(d) => { tokio::time::sleep(d).await; Ok(()) }
+        None => Err(fail(ErrorCode::RateLimited, "that was a lot at once; please wait a while")),
+    }
+}
 
 /// The `__Host-` prefix makes browsers insist on HTTPS and on this exact host.
 pub const COOKIE: &str = "__Host-relay";
@@ -34,23 +46,32 @@ impl FromRequestParts<Shared> for Auth {
     type Rejection = Failure;
     async fn from_request_parts(p: &mut Parts, app: &Shared) -> Answer<Self> {
         let denied = || fail(ErrorCode::Unauthorized, "please sign in");
-        let s = app.store.session(&token(&p.headers).ok_or_else(denied)?).await.map_err(|e| match e {
-            StoreError::NotFound => denied(),
+        let token = token(&p.headers).ok_or_else(denied)?;
+        let all = Rate { burst: app.cfg.requests_per_minute / 4.0, per_minute: app.cfg.requests_per_minute };
+        // Limits come before the database, or questions alone could keep it busy. A token that was
+        // right before is not held up by wrong ones from the same network.
+        let key = format!("token {}", hex(&Sha256::digest(token.as_bytes())));
+        let known = app.limits.knows(&key);
+        let from = From_::from_request_parts(p, app).await?;
+        if known { hold(app, key.clone(), 1.0, all).await?; } else if app.limits.spent(&format!("wrong token {}", from.0), WRONG_TOKENS.per_minute) {
+            return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
+        }
+        let s = app.store.session(&token).await.map_err(|e| match e {
+            StoreError::NotFound => {
+                app.limits.allow(format!("wrong token {}", from.0), WRONG_TOKENS.per_minute, WRONG_TOKENS.burst);
+                denied()
+            }
             e => e.into(),
         })?;
-        // Every device on its own: a new one that fetches the whole history must not block the others.
-        let who = format!("device {} {:?}", s.user.id, s.device);
-        match app.limits.wait(who, app.cfg.requests_per_minute, app.cfg.requests_per_minute / 4.0, PATIENCE) {
-            Some(d) if d.is_zero() => {}
-            Some(d) => tokio::time::sleep(d).await,
-            None => return Err(fail(ErrorCode::RateLimited, "too many requests; please wait a moment")),
-        }
+        if !known { app.limits.allow(key, all.per_minute, all.burst); }
+        // All devices of a person together.
+        hold(app, format!("person {}", s.user.id), 1.0, all).await?;
         Ok(Self(s))
     }
 }
 
 /// Network address of the caller, for rate limits only.
-pub struct From_(pub String);
+pub struct From_(pub String, Option<String>);
 impl FromRequestParts<Shared> for From_ {
     type Rejection = Failure;
     async fn from_request_parts(p: &mut Parts, app: &Shared) -> Answer<Self> {
@@ -58,12 +79,13 @@ impl FromRequestParts<Shared> for From_ {
         // Only the last entry was written by our own proxy; the ones before it can be forged.
         let forwarded = || p.headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?.rsplit(',').next()?.trim().parse().ok();
         let ip = if app.cfg.trust_proxy { forwarded().or(direct) } else { direct };
-        Ok(Self(ip.map(network).unwrap_or_else(|| "unknown".into())))
+        Ok(Self(ip.map(network).unwrap_or_else(|| "unknown".into()), ip.and_then(wide_network)))
     }
 }
 impl From_ {
     pub fn limit(&self, app: &Shared, what: &str, per_minute: f64, burst: f64) -> Answer<()> {
-        if app.limits.allow(format!("{what} {}", self.0), per_minute, burst) { Ok(()) } else { Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes")) }
+        let wide = self.1.as_ref().is_none_or(|w| app.limits.allow(format!("{what} {w}/48"), per_minute * 10.0, burst * 10.0));
+        if wide && app.limits.allow(format!("{what} {}", self.0), per_minute, burst) { Ok(()) } else { Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes")) }
     }
 }
 

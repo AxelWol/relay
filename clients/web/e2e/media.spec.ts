@@ -112,8 +112,13 @@ test('pictures, videos and PDF pages: thumbnails and a preview window', async ({
   await expect(viewer).toHaveCount(0);
   await expect(thumb('Open PDF: vertrag.pdf')).toBeFocused();
 
-  // The other side gets the same.
+  // The other side gets the same. But files of somebody new wait until the person wants them.
   await entry(ben.page, /Anna/).click();
+  const waiting = ben.page.getByRole('button', { name: /^Open PDF: vertrag.pdf.*tap to load/ });
+  await expect(waiting).toBeVisible();
+  await expect(ben.page.locator('.thumb img')).toHaveCount(0);
+  await waiting.click();
+  await ben.page.keyboard.press('Escape');
   await expect.poll(() => ben.page.getByRole('button', { name: 'Open PDF: vertrag.pdf' }).locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(400);
   anna.check();
   ben.check();

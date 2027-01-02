@@ -204,11 +204,11 @@ async fn signed_out_devices_stop_waiting() {
     };
     let soon = async || tokio::time::sleep(Duration::from_millis(700)).await;
 
-    // The lost phone hears nothing more, not even the names of its channels. The others notice nothing.
+    // The lost phone hears nothing more, not even the names of its channels. The others only hear that it is gone.
     let id = phone.get("/v1/devices").await.1[0]["id"].as_str().unwrap().to_owned();
     let (lost, other, ()) = tokio::join!(waiting(&phone, 20), waiting(&tablet, 3), async { soon().await; pc.ok(Method::DELETE, &format!("/v1/devices/{id}"), json!({})).await; });
     assert!(lost.0 == 401 && lost.2 < Duration::from_secs(3) && lost.1["channels"].is_null(), "{lost:?}");
-    assert!(other.0 == 200 && other.2 >= Duration::from_millis(2900), "{other:?}");
+    assert!(other.0 == 200 && other.1["notes"][0]["kind"] == "device_removed", "{other:?}");
 
     // Somebody signs out, or an administrator does it for them, here or with the command line.
     let (own, ()) = tokio::join!(waiting(&tablet, 20), async { soon().await; tablet.ok(Method::POST, "/v1/logout", json!({})).await; });
@@ -324,7 +324,7 @@ async fn two_connected_servers() {
     assert_eq!(r.status(), 401);
     let evil = relay_federation::Client::new(relay_federation::ServerKey::derive(&relay_crypto::Key::generate()), "b.test");
     let peer = b.app.store.peer("a.test").await.unwrap();
-    assert!(evil.keys(&peer, &anna.addr).await.is_err());
+    assert!(evil.keys(&peer, &anna.addr, &ben.addr, None).await.is_err());
     // A connected server cannot speak for people of others.
     let act = relay_federation::Act { user: anna.addr.clone(), device: None, channel: ch.parse().unwrap(), what: relay_federation::What::Send(message("forged")) };
     assert!(b.app.fed.act(&peer, &act).await.is_err());

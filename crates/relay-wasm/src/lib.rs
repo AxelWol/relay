@@ -54,6 +54,27 @@ pub async fn read_key_file(text: String, passphrase: Option<String>) -> Js<js_sy
     let Secret::KeyFile(k) = s else { return Err(bad("unexpected")) };
     Ok(js_sys::Array::of2(&user.name().into(), &js_sys::Uint8Array::from(k.as_bytes().as_slice()).into()))
 }
+/// Whether place, time and device can be taken out of a file: `clean`, `kept` (it has to stay as it
+/// is) or `unknown` (no such kind of file).
+#[wasm_bindgen]
+pub fn can_clean(mut data: Vec<u8>) -> String {
+    use relay_client::scrub::{Done, clean};
+    match clean(&mut data) { Done::Clean => "clean", Done::Kept => "kept", Done::Unknown => "unknown" }.into()
+}
+/// What the page keeps to recognise the code of the app lock.
+#[wasm_bindgen]
+pub fn make_lock(code: &str) -> Js<String> {
+    relay_client::lock::make(code).map_err(err)
+}
+#[wasm_bindgen]
+pub fn check_lock(kept: &str, code: &str) -> bool {
+    relay_client::lock::check(kept, code)
+}
+/// Seconds to wait after so many wrong codes in a row.
+#[wasm_bindgen]
+pub fn lock_pause(wrong: u32) -> u32 {
+    relay_client::lock::pause(wrong)
+}
 #[wasm_bindgen]
 pub async fn request_password_code(base: String, username: String) -> Js<()> {
     client::request_password_code(&base, &username).await.map_err(err)
@@ -119,17 +140,62 @@ impl RelayClient {
     pub async fn delete(&self, channel: String, event: String) -> Js<()> {
         self.0.delete(id(&channel)?, id(&event)?).await.map_err(err)
     }
-    pub async fn upload(&self, channel: String, name: String, mime: String, alt: Option<String>, data: Vec<u8>) -> Js {
-        out(&self.0.upload(id(&channel)?, &name, &mime, alt, data).await.map_err(err)?)
+    pub async fn upload(&self, channel: String, name: String, mime: String, alt: Option<String>, data: Vec<u8>, original: bool) -> Js {
+        out(&self.0.upload(id(&channel)?, &name, &mime, alt, data, original).await.map_err(err)?)
     }
     pub async fn download(&self, channel: String, attachment: JsValue) -> Js<Vec<u8>> {
         self.0.download(id(&channel)?, &input(attachment)?).await.map_err(err)
+    }
+    /// For showing a file on the screen: refuses pictures and films that could stop the page.
+    pub async fn view(&self, channel: String, attachment: JsValue) -> Js<Vec<u8>> {
+        self.0.view(id(&channel)?, &input(attachment)?).await.map_err(err)
     }
     pub async fn search(&self, q: String, archive: bool) -> Js {
         out(&self.0.search(&q, archive).await.map_err(err)?)
     }
     pub async fn report(&self, channel: String, event: String, reason: String, include_text: bool) -> Js<()> {
         self.0.report(id(&channel)?, id(&event)?, &reason, include_text).await.map_err(err)
+    }
+    /// `channel` and `events`: messages to show to whoever decides about the report.
+    pub async fn report_person(&self, user: String, channel: Option<String>, events: Vec<String>, reason: String) -> Js<()> {
+        let c = channel.map(|c| id(&c)).transpose()?;
+        let events = events.iter().map(|e| id(e)).collect::<Js<Vec<_>>>()?;
+        self.0.report_person(&id(&user)?, c, &events, &reason).await.map_err(err)
+    }
+
+    pub async fn set_privacy(&self, change: JsValue) -> Js<()> {
+        self.0.set_privacy(&input(change)?).await.map_err(err)
+    }
+    /// `who`: an address, or the name of a server.
+    pub async fn block(&self, who: String, on: bool) -> Js<()> {
+        self.0.block(&who, on).await.map_err(err)
+    }
+    /// `false`: the conversation opens as soon as the other server answers.
+    pub async fn accept_request(&self, channel: String) -> Js<bool> {
+        self.0.accept_request(id(&channel)?).await.map_err(err)
+    }
+    pub async fn decline_request(&self, channel: String) -> Js<()> {
+        self.0.decline_request(id(&channel)?).await.map_err(err)
+    }
+    pub async fn look_up(&self, user: String) -> Js {
+        out(&self.0.look_up(&id(&user)?).await.map_err(err)?)
+    }
+    pub async fn note_seen(&self, note: String) -> Js<()> {
+        self.0.note_seen(id(&note)?).await.map_err(err)
+    }
+    pub async fn storage_facts(&self) -> Js {
+        out(&self.0.storage_facts().await.map_err(err)?)
+    }
+    /// After an error with the code `confirm_needed`; then the same action works.
+    pub async fn confirm_again(&self, kind: String, current: JsValue) -> Js<()> {
+        self.0.confirm_again(&secret(&kind, current)?).await.map_err(err)
+    }
+    pub async fn rename_device(&self, device: String, name: String) -> Js<()> {
+        self.0.rename_device(id(&device)?, &name).await.map_err(err)
+    }
+    /// Say `false` while the page is in the background.
+    pub fn set_open(&self, yes: bool) {
+        self.0.set_open(yes);
     }
 
     pub async fn create_channel(&self, r: JsValue) -> Js<String> {

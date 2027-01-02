@@ -1,6 +1,6 @@
 //! Files on disk. In encrypted channels they arrive encrypted; the server cannot open them.
 
-use crate::{App, Shared, auth::Auth, error::{Answer, fail, internal}};
+use crate::{App, Shared, auth::{Auth, hold}, error::{Answer, fail, internal}};
 use axum::{Json, body::Body, extract::{Path, Query, State}, http::{HeaderMap, HeaderValue, StatusCode, header}, response::{IntoResponse, Response}};
 use futures_util::StreamExt;
 use relay_federation::{AskAvatar, AskBlob};
@@ -31,9 +31,7 @@ pub async fn upload(State(app): State<Shared>, auth: Auth, Path(channel): Path<C
     if size > app.max_upload() {
         return Err(fail(ErrorCode::TooLarge, format!("files can have at most {} MB", app.max_upload() / 1024 / 1024)));
     }
-    if !app.limits.allow(format!("upload {}", a.addr), 60.0, 60.0) {
-        return Err(fail(ErrorCode::RateLimited, "too many uploads; please wait a moment"));
-    }
+    hold(&app, format!("upload {}", a.addr), 1.0, app.cfg.limits.upload).await?;
     let id = BlobId::new();
     let path = app.blob_path(id);
     // Row first: if the server stops now, the cleanup finds the unfinished file.

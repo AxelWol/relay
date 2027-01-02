@@ -195,14 +195,25 @@ pub(crate) struct State {
     /// Which backup the server was last restored from, if any. The outer `None`: not known yet.
     pub restored: Option<Option<String>>,
     pub prefs: Synced,
+    pub privacy: Privacy,
+    pub requests: Vec<ContactRequest>,
+    pub blocked: Vec<String>,
+    pub notes: Vec<SecurityNote>,
+    /// When somebody lately did something in a channel that nobody sees.
+    /// The last part of the key: changes of the group, which are more common than the rest.
+    pub noise: HashMap<(ChannelId, UserAddr, bool), HashMap<EventId, DateTime<Utc>>>,
 }
+/// More than this from one person in five minutes, and their channel no longer wakes this device up.
+const NOISE: usize = 10;
+/// The same for changes of the group: each comes with every person who is added or removed.
+const CHANGES: usize = 40;
 
 impl State {
     pub fn new(base: String, token: Option<String>, server: ServerInfo, user: UserInfo, account: Account, device: Device) -> Self {
         let sealed_identity = account.sealed_identity();
         let mut pins = BTreeMap::new();
         pins.insert(account.user.clone(), Pin::new(account.identity.public.clone().into(), true));
-        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), known: BTreeMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: Notified::default(), restored: None, prefs: Synced::default() }
+        Self { base, token, server, user, account, sealed_identity, device, keys: HashMap::new(), known: BTreeMap::new(), crypto_seq: BTreeMap::new(), pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: Notified::default(), restored: None, prefs: Synced::default(), privacy: Privacy::default(), requests: vec![], blocked: vec![], notes: vec![], noise: HashMap::new() }
     }
     pub fn export(&self) -> Result<Vec<u8>> {
         let s = Saved {
@@ -224,14 +235,34 @@ impl State {
         for (c, e, k) in s.keys {
             keys.entry(c).or_default().entry(e).or_default().push(Held { key: Key::from_slice(&k.0)?, sure: true });
         }
-        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, known: s.known, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored), prefs: s.prefs })
+        Ok(Self { base: s.base, token: s.token, server: s.server, user: s.user, account, sealed_identity: s.sealed_identity, device: Device::import(&s.device.0)?, keys, known: s.known, crypto_seq: s.crypto_seq, pins: s.pins, chans: BTreeMap::new(), typing: vec![], to_vault: vec![], my_devices: vec![], notify: DefaultNotify::default(), notified: s.notified, restored: Some(s.restored), prefs: s.prefs, privacy: Privacy::default(), requests: vec![], blocked: vec![], notes: vec![], noise: HashMap::new() })
     }
 
     pub fn me(&self) -> &UserAddr {
         &self.account.user
     }
+    /// Counts what came from others and is not shown as a message.
+    pub fn count_noise(&mut self, i: &Item) {
+        let change = matches!(i.event.kind, EventKind::Commit | EventKind::EpochLink);
+        let unseen = change || matches!(i.event.kind, EventKind::Message | EventKind::Encrypted) && !matches!(i.content, Some(Content::Text { .. }));
+        if unseen && i.event.sender != *self.me() && Utc::now() - i.event.at < chrono::Duration::minutes(5) {
+            self.noise.entry((i.event.channel, i.event.sender.clone(), change)).or_default().insert(i.event.id, i.event.at);
+        }
+    }
+    /// Channels in which somebody makes devices wake up all the time.
+    pub fn noisy(&mut self) -> Vec<ChannelId> {
+        let now = Utc::now();
+        self.noise.retain(|_, v| { v.retain(|_, at| now - *at < chrono::Duration::minutes(5)); !v.is_empty() });
+        let mut v: Vec<ChannelId> = self.noise.iter().filter(|((_, _, change), v)| v.len() > if *change { CHANGES } else { NOISE }).map(|((c, _, _), _)| *c).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
     fn held(&self, c: ChannelId, epoch: u64) -> &[Held] {
         self.keys.get(&c).and_then(|m| m.get(&epoch)).map_or(&[], Vec::as_slice)
+    }
+    pub fn reveal(&self, c: ChannelId, id: EventId, p: &EncryptedPayload) -> Option<Evidence> {
+        self.held(c, p.epoch).iter().find_map(|h| relay_crypto::message::reveal(self.account.suite, &h.key, c, id, p).ok())
     }
     /// The key of an epoch, if this device is sure about it.
     pub fn key(&self, c: ChannelId, epoch: u64) -> Option<&Key> {

@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD as BASE64};
 use p384::ecdsa::{Signature, SigningKey, VerifyingKey, signature::{Signer, Verifier}};
 use relay_crypto::{Key, primitives::encode, random};
 use relay_proto::*;
-use relay_store::{Peer, Push, PushAnswer};
+use relay_store::{Ask, Peer, Push, PushAnswer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha384};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -60,6 +60,23 @@ pub enum What {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskUser {
     pub user: UserAddr,
+    /// Who wants to know, and for which channel. Older servers do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<UserAddr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<ChannelId>,
+}
+/// Answer to an [`Ask`](relay_store::Ask). Everything but a yes looks the same.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Asked {
+    /// Somebody who lets the person who asks add them right away.
+    pub added: Option<UserInfo>,
+}
+/// Somebody has accepted a request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaidYes {
+    pub channel: ChannelId,
+    pub user: UserInfo,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskJoin {
@@ -190,13 +207,21 @@ impl Client {
     pub async fn act(&self, p: &Peer, act: &Act) -> Result<serde_json::Value, FedError> {
         self.ask(p, "/fed/v1/act", act).await
     }
-    pub async fn keys(&self, p: &Peer, user: &UserAddr) -> Result<ClaimedKeys, FedError> {
-        let k: ClaimedKeys = self.ask(p, "/fed/v1/keys", &AskUser { user: user.clone() }).await?;
+    pub async fn keys(&self, p: &Peer, user: &UserAddr, by: &UserAddr, channel: Option<ChannelId>) -> Result<ClaimedKeys, FedError> {
+        let k: ClaimedKeys = self.ask(p, "/fed/v1/keys", &AskUser { user: user.clone(), by: Some(by.clone()), channel }).await?;
         if &k.user == user { Ok(k) } else { Err(FedError::Signature) }
     }
     pub async fn profile(&self, p: &Peer, user: &UserAddr) -> Result<UserInfo, FedError> {
-        let u: UserInfo = self.ask(p, "/fed/v1/profile", &AskUser { user: user.clone() }).await?;
+        let u: UserInfo = self.ask(p, "/fed/v1/profile", &AskUser { user: user.clone(), by: None, channel: None }).await?;
         if &u.user == user { Ok(u) } else { Err(FedError::Signature) }
+    }
+    /// Asks whether somebody may be added to a channel here, or passes the request on to them.
+    pub async fn request(&self, p: &Peer, a: &Ask) -> Result<Option<UserInfo>, FedError> {
+        let r: Asked = self.ask(p, "/fed/v1/request", a).await?;
+        if r.added.as_ref().is_none_or(|u| u.user == a.user) { Ok(r.added) } else { Err(FedError::Signature) }
+    }
+    pub async fn said_yes(&self, p: &Peer, q: &SaidYes) -> Result<(), FedError> {
+        self.ask(p, "/fed/v1/accepted", q).await
     }
     /// Tells the server that manages channels of one of our people about their new name or picture.
     pub async fn tell_profile(&self, p: &Peer, u: &UserInfo) -> Result<(), FedError> {

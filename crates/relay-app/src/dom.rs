@@ -23,6 +23,8 @@ mod js {
         pub fn relay_print();
         pub fn relay_keys();
         pub fn relay_watch();
+        pub fn relay_use();
+        pub fn relay_cover(on: &str);
     }
     #[wasm_bindgen(module = "/src/dom.js")]
     extern "C" {
@@ -50,6 +52,7 @@ mod media {
     use wasm_bindgen::prelude::*;
     #[wasm_bindgen(module = "/src/media.js")]
     extern "C" {
+        pub fn relay_wifi() -> bool;
         pub fn relay_viewer_open(id: &str);
         pub fn relay_viewer_do(id: &str, what: &str);
         pub fn relay_viewer_go(id: &str, index: &str);
@@ -118,6 +121,8 @@ page! {
     relay_print();
     relay_keys();
     relay_watch();
+    relay_use();
+    relay_cover(on);
     relay_viewer_open(id);
     relay_viewer_do(id, what);
     relay_viewer_go(id, index);
@@ -130,7 +135,12 @@ page! {
     relay_menu_closed();
     relay_menu_back();
 }
-/// The only function of the page that answers.
+/// Whether loading costs nothing, as far as the page knows.
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "desktop")))]
+pub async fn relay_wifi() -> bool {
+    let answer = dioxus::core::Runtime::current().in_scope(dioxus::core::ScopeId::ROOT, || dioxus::document::eval("return relay_wifi()"));
+    answer.join::<bool>().await.unwrap_or(false)
+}
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn relay_shrink(data: &str, what: &str) -> Option<String> {
     let code = format!("return await relay_shrink({}, {})", serde_json::Value::from(data), serde_json::Value::from(what));

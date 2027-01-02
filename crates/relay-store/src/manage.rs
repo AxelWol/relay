@@ -53,7 +53,9 @@ impl Store {
             AccountAction::Role { role } => self.set_roles(&mut tx, &ids, *role).await?,
             AccountAction::Block | AccountAction::Unblock => {
                 let off = *act == AccountAction::Block;
-                sqlx::query("UPDATE users SET deactivated = $2, failed_logins = 0, locked_until = NULL WHERE id = ANY($1)").bind(&ids).bind(off).execute(&mut *tx).await?;
+                sqlx::query("UPDATE users SET deactivated = $2 WHERE id = ANY($1)").bind(&ids).bind(off).execute(&mut *tx).await?;
+                let names: Vec<String> = sqlx::query_scalar("SELECT username FROM users WHERE id = ANY($1)").bind(&ids).fetch_all(&mut *tx).await?;
+                self.forget_tries(&mut tx, &names).await?;
                 if off {
                     self.retract_cards(&mut tx, &ids).await?;
                     sqlx::query("DELETE FROM sessions WHERE user_id = ANY($1)").bind(&ids).execute(&mut *tx).await?;

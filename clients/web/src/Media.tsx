@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { relay_pdf_close, relay_pdf_open, relay_pdf_page, relay_pdf_text, relay_viewer_closed, relay_viewer_do, relay_viewer_go, relay_viewer_open } from '../../../crates/relay-app/src/media.js';
+import { relay_pdf_close, relay_pdf_open, relay_pdf_page, relay_pdf_text, relay_viewer_closed, relay_viewer_do, relay_viewer_go, relay_viewer_open, relay_wifi } from '../../../crates/relay-app/src/media.js';
 import { errorText, size, t } from './i18n';
-import { core } from './relay';
+import { core, get } from './relay';
 import { type Attachment, INLINE, type Message } from './types';
 
 /** Larger files are loaded only when somebody asks for them. */
 export const AUTO = 10_000_000;
+/** Whether a file loads by itself: not too large, and from people the person trusts with that. */
+export function loads(a: Attachment, trusted: boolean): boolean {
+  const when = get().snapshot?.prefs.media ?? 'contacts';
+  return a.size < AUTO && (when === 'always' || (when === 'wifi' ? relay_wifi() : when === 'contacts' && trusted));
+}
 export type Kind = 'image' | 'video' | 'pdf';
 export function kindOf(a: Attachment): Kind | undefined {
   if (a.mime === 'application/pdf') return 'pdf';
@@ -15,12 +20,14 @@ export function kindOf(a: Attachment): Kind | undefined {
 const describe = (a: Attachment) => a.alt || a.name;
 
 export async function blobUrl(channel: string, a: Attachment): Promise<string> {
-  const data = await core.download(channel, a);
+  return toUrl(await core.view(channel, a), a);
+}
+function toUrl(data: Uint8Array, a: Attachment): string {
   // Types that could carry scripts never get their real type, so they cannot run here.
   return URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: INLINE.has(a.mime) ? a.mime : 'application/octet-stream' }));
 }
 export async function saveFile(channel: string, a: Attachment, have?: string) {
-  const u = have ?? await blobUrl(channel, a);
+  const u = have ?? toUrl(await core.download(channel, a), a);
   const link = document.createElement('a');
   link.href = u;
   link.download = a.name;
@@ -34,7 +41,7 @@ interface Entry { data: Promise<Loaded>; users: number; end?: ReturnType<typeof 
 const cache = new Map<string, Entry>();
 async function load(channel: string, a: Attachment): Promise<Loaded> {
   if (kindOf(a) !== 'pdf') return { url: await blobUrl(channel, a) };
-  const [id = 0, ...ratios] = await relay_pdf_open(await core.download(channel, a) as Uint8Array);
+  const [id = 0, ...ratios] = await relay_pdf_open(await core.view(channel, a));
   return { pdf: { id, ratios } };
 }
 function take(channel: string, a: Attachment): Entry {
@@ -85,8 +92,11 @@ function usePage(pdf: Loaded['pdf'], page: number, width: number) {
   return { url, bad };
 }
 
-export function Thumb({ channel, a, kind, onOpen }: { channel: string; a: Attachment; kind: Kind; onOpen: () => void }) {
-  const got = useMedia(channel, a, a.size < AUTO);
+export function Thumb({ channel, a, kind, auto, onOpen }: { channel: string; a: Attachment; kind: Kind; auto: boolean; onOpen: () => void }) {
+  // Once it was opened large, the small picture is there as well.
+  const [asked, setAsked] = useState(false);
+  const on = auto || (asked && a.size < AUTO);
+  const got = useMedia(channel, a, on);
   const page = usePage(got?.data?.pdf, 0, kind === 'pdf' ? 400 : 0);
   const [broken, setBroken] = useState(false);
   const bad = () => setBroken(true);
@@ -94,29 +104,29 @@ export function Thumb({ channel, a, kind, onOpen }: { channel: string; a: Attach
   const problem = got?.error ?? (broken || page.bad ? t('media.unreadable') : undefined);
   const pages = got?.data?.pdf?.ratios.length;
   return (
-    <button className={`thumb ${kind}`} aria-haspopup="dialog" onClick={onOpen}>
+    <button className={`thumb ${kind}`} aria-haspopup="dialog" onClick={() => { setAsked(true); onOpen(); }}>
       <span className="sr">{t('media.open', { what: t(`media.${kind}`), name: describe(a) })}</span>
       {url && kind !== 'video' && <img src={url} alt="" onError={bad} />}
       {/* A moment after the start: some browsers show nothing before. */}
       {url && kind === 'video' && <video src={`${url}#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" onError={bad} />}
-      {!url && <span className="tile"> {problem ?? (a.size < AUTO ? t('media.loading') : `${a.name} (${size(a.size)})`)}</span>}
+      {!url && <span className="tile"> {problem ?? (on ? t('media.loading') : t('media.wait', { name: a.name, size: size(a.size) }))}</span>}
       {kind !== 'image' && <span className="kind"> {kind === 'video' ? <><span aria-hidden="true">▶ </span>{t('media.video')}</> : pages ? t('media.pages', { n: pages }) : 'PDF'}</span>}
     </button>
   );
 }
 
-export interface Item { key: string; a: Attachment; kind: Kind }
+export interface Item { key: string; a: Attachment; kind: Kind; auto: boolean }
 /** Everything in the conversation that can be shown large, in the order of the messages. */
 export function gather(messages: Message[]): Item[] {
-  return messages.filter((m) => m.state === 'ok' || m.state === 'identity_changed').flatMap((m) =>
-    m.attachments.flatMap((a, i) => { const kind = kindOf(a); return kind ? [{ key: `${m.id}/${i}`, a, kind }] : []; }));
+  return messages.filter((m) => !m.hidden && (m.state === 'ok' || m.state === 'identity_changed')).flatMap((m) =>
+    m.attachments.flatMap((a, i) => { const kind = kindOf(a); return kind ? [{ key: `${m.id}/${i}`, a, kind, auto: loads(a, m.trusted) }] : []; }));
 }
 
 const STEPS = [800, 1600, 3200];
 interface SlideProps { channel: string; item: Item; page: number; near: boolean; here: boolean; room: { w: number; h: number }; label: string; onPages: (key: string, n: number) => void }
-function Slide({ channel, item: { key, a, kind }, page, near, here, room, label, onPages }: SlideProps) {
+function Slide({ channel, item: { key, a, kind, auto }, page, near, here, room, label, onPages }: SlideProps) {
   const [asked, setAsked] = useState(false);
-  const got = useMedia(channel, a, near && (here || asked || a.size < AUTO));
+  const got = useMedia(channel, a, near && (here || asked || auto));
   const pdf = got?.data?.pdf;
   const ratio = pdf?.ratios[page] ?? 1;
   const need = Math.min(room.w, room.h * ratio) * 2;

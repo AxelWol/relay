@@ -1,4 +1,4 @@
-use crate::{Shared, admin::{self, List}, auth::{Auth, COOKIE, From_, Input}, blobs, cards, error::{Answer, fail}, federation::{self, dispatch}, sync};
+use crate::{Shared, admin::{self, List}, auth::{Auth, COOKIE, From_, Input, hold}, blobs, cards, error::{Answer, fail}, federation::{self, dispatch}, mail::tell_owner, sync};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -51,9 +51,17 @@ pub fn router(app: Shared) -> Router {
         .route("/v1/me/export", get(export))
         .route("/v1/me/erase", post(erase))
         .route("/v1/devices", get(devices).post(add_device))
-        .route("/v1/devices/{id}", delete(remove_device))
+        .route("/v1/devices/{id}", delete(remove_device).patch(rename_device))
+        .route("/v1/me/confirm", post(confirm_again))
+        .route("/v1/me/notes/{id}", delete(note_seen))
+        .route("/v1/me/privacy", get(privacy).patch(set_privacy))
+        .route("/v1/me/blocks", put(block))
+        .route("/v1/requests/{channel}", delete(decline_request))
+        .route("/v1/requests/{channel}/accept", post(accept_request))
+        .route("/v1/privacy", get(storage_facts))
         .route("/v1/vault", get(vault).put(put_vault).layer(big(4)))
         .route("/v1/users", get(users))
+        .route("/v1/users/{user}", get(person))
         .route("/v1/invites", post(create_invite))
         .route("/v1/keys", post(upload_keys).layer(big(4)))
         .route("/v1/keys/count", get(count_keys))
@@ -93,6 +101,8 @@ pub fn router(app: Shared) -> Router {
         .route("/fed/v1/profile-news", post(federation::profile_news))
         .route("/fed/v1/discover", post(federation::discover))
         .route("/fed/v1/join", post(federation::join))
+        .route("/fed/v1/request", post(federation::request))
+        .route("/fed/v1/accepted", post(federation::accepted))
         .route("/fed/v1/deleted", post(federation::deleted))
         .route("/fed/v1/avatar", post(federation::avatar))
         .route("/fed/v1/blob", post(federation::blob))
@@ -166,7 +176,7 @@ async fn prelogin(State(app): S, from: From_, Input(r): Input<PreloginRequest>) 
 }
 async fn login(State(app): S, from: From_, Input(r): Input<LoginRequest>) -> Answer<Response> {
     from.limit(&app, "login", 10.0, 30.0)?;
-    match app.store.login(&r).await? {
+    match app.store.login(&r, &from.0).await? {
         LoginOutcome::Ok { user, sealed_account_key, sealed_identity, identity_key } => {
             let token = app.store.create_session(user.id, None, &r.device_name).await?;
             if matches!(r.kind, CredentialKind::RecoveryCode | CredentialKind::KeyFile) {
@@ -174,7 +184,10 @@ async fn login(State(app): S, from: From_, Input(r): Input<LoginRequest>) -> Ans
             }
             Ok(with_cookie(token, r.cookie, SessionResponse { user: user.info, token: None, sealed_account_key, sealed_identity, identity_key }))
         }
-        LoginOutcome::Denied => Err(fail(ErrorCode::Unauthorized, "name or password is not correct")),
+        LoginOutcome::Denied { warn } => {
+            if let Some(u) = warn { tell_owner(&app, u, NoteKind::Attempts, "", None, None).await; }
+            Err(fail(ErrorCode::Unauthorized, "name or password is not correct"))
+        }
         LoginOutcome::TotpNeeded => Err(fail(ErrorCode::TotpRequired, "please enter the code from your authenticator app")),
         LoginOutcome::Locked => Err(fail(ErrorCode::RateLimited, "too many failed attempts; please wait before you try again")),
     }
@@ -182,7 +195,7 @@ async fn login(State(app): S, from: From_, Input(r): Input<LoginRequest>) -> Ans
 async fn logout(State(app): S, Auth(s): Auth) -> Answer<Response> {
     // The device goes too, so that nobody encrypts for it any more.
     match s.device {
-        Some(d) => app.store.remove_device(s.user.id, d).await?,
+        Some(d) => { app.store.remove_device(s.user.id, d).await?; }
         None => app.store.end_session(&s.token_hash).await?,
     }
     Ok(([(header::SET_COOKIE, format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"))], StatusCode::NO_CONTENT).into_response())
@@ -211,10 +224,24 @@ pub struct Confirm {
     pub auth_key: B64,
 }
 pub async fn confirm(app: &Shared, u: &User, c: &Confirm) -> Answer<()> {
-    if !app.limits.allow(format!("confirm {}", u.id), 3.0, 10.0) {
+    if !app.limits.allow(format!("confirm {}", u.id), 0.5, 10.0) {
         return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
     }
     if app.store.check_secret(u.id, c.kind, &c.auth_key).await? { Ok(()) } else { Err(fail(ErrorCode::Forbidden, "the password is not correct")) }
+}
+/// For everything that changes how somebody signs in, gets back in, or on which devices: whoever
+/// has signed in or confirmed in the last minutes can go on, everybody else has to confirm first.
+async fn fresh(app: &Shared, s: &Session) -> Answer<()> {
+    if app.store.is_confirmed(s).await? { Ok(()) } else { Err(fail(ErrorCode::ConfirmNeeded, "please confirm first that it is you")) }
+}
+async fn confirm_again(State(app): S, Auth(s): Auth, Input(c): Input<Confirm>) -> Done {
+    confirm(&app, &s.user, &c).await?;
+    app.store.confirmed(&s).await?;
+    DONE
+}
+async fn note_seen(State(app): S, Auth(s): Auth, Path(id): Path<Uuid>) -> Done {
+    app.store.note_seen(&s.user, id).await?;
+    DONE
 }
 /// A new password may also be confirmed with a code from an e-mail, on a device that is signed in
 /// and therefore still has the account key. Nothing gets lost that way.
@@ -239,10 +266,20 @@ async fn set_credential(State(app): S, Auth(s): Auth, Input(r): Input<NewCredent
     }
     app.store.set_credential(&s, &r.credential).await?;
     app.store.audit(&s.user.info.user.to_string(), "credential.changed", &s.user.id.to_string(), json!({ "kind": r.credential.kind })).await?;
+    let (kind, detail) = match r.credential.kind {
+        CredentialKind::Password => (NoteKind::Password, ""),
+        CredentialKind::RecoveryCode => (NoteKind::RecoveryCode, ""),
+        CredentialKind::KeyFile => (NoteKind::KeyFile, ""),
+        CredentialKind::Passkey => (NoteKind::PasskeyAdded, r.credential.label.as_str()),
+    };
+    tell_owner(&app, s.user.id, kind, detail, s.device, None).await;
     DONE
 }
 async fn remove_passkey(State(app): S, Auth(s): Auth, Path(label): Path<String>) -> Done {
+    fresh(&app, &s).await?;
     app.store.remove_passkey(s.user.id, &label).await?;
+    app.store.audit(&s.user.info.user.to_string(), "credential.removed", &s.user.id.to_string(), json!({ "kind": "passkey" })).await?;
+    tell_owner(&app, s.user.id, NoteKind::PasskeyRemoved, &label, s.device, None).await;
     DONE
 }
 async fn new_totp(State(app): S, Auth(s): Auth) -> Json<Value> {
@@ -263,14 +300,17 @@ async fn enable_totp(State(app): S, Auth(s): Auth, Input(r): Input<EnableTotp>) 
     if r.secret.0.len() < 16 || r.secret.0.len() > 64 {
         return Err(fail(ErrorCode::BadRequest, "invalid secret"));
     }
+    fresh(&app, &s).await?;
     app.store.enable_totp(s.user.id, &r.secret.0, &r.code).await?;
     app.store.audit(&s.user.info.user.to_string(), "totp.enabled", &s.user.id.to_string(), json!({})).await?;
+    tell_owner(&app, s.user.id, NoteKind::TotpOn, "", s.device, None).await;
     DONE
 }
 async fn disable_totp(State(app): S, Auth(s): Auth, Input(c): Input<Confirm>) -> Done {
     confirm(&app, &s.user, &c).await?;
     app.store.disable_totp(s.user.id).await?;
     app.store.audit(&s.user.info.user.to_string(), "totp.disabled", &s.user.id.to_string(), json!({})).await?;
+    tell_owner(&app, s.user.id, NoteKind::TotpOff, "", s.device, None).await;
     DONE
 }
 #[derive(Deserialize)]
@@ -285,7 +325,13 @@ async fn org_recovery(State(app): S, Auth(s): Auth, Input(r): Input<OrgRecovery>
     if r.sealed.as_ref().is_some_and(|b| b.0.len() > 8192) {
         return Err(fail(ErrorCode::BadRequest, "invalid data"));
     }
+    fresh(&app, &s).await?;
+    let before = app.store.org_recovery_blob(s.user.id).await?.is_some();
     app.store.set_org_recovery_blob(s.user.id, r.sealed.as_ref()).await?;
+    // Apps renew the agreement by themselves now and then. Only a change is news.
+    if before != r.sealed.is_some() {
+        tell_owner(&app, s.user.id, if before { NoteKind::OrgRecoveryOff } else { NoteKind::OrgRecoveryOn }, "", s.device, None).await;
+    }
     DONE
 }
 async fn export(State(app): S, Auth(s): Auth) -> Answer<Json<Value>> {
@@ -334,12 +380,18 @@ struct Code {
     code: String,
 }
 async fn confirm_address(State(app): S, Auth(s): Auth, Input(c): Input<Code>) -> Done {
+    // The old address hears about it, too: it can still set a new password until now.
+    let old = app.store.letter_to(s.user.id).await?;
     app.store.confirm_address(s.user.id, &c.code).await?;
+    tell_owner(&app, s.user.id, NoteKind::Email, "", s.device, old).await;
     app.store.audit(&s.user.info.user.to_string(), "email.confirmed", &s.user.id.to_string(), json!({})).await?;
     DONE
 }
 async fn remove_address(State(app): S, Auth(s): Auth) -> Done {
+    fresh(&app, &s).await?;
+    let old = app.store.letter_to(s.user.id).await?;
     app.store.remove_address(s.user.id).await?;
+    if old.is_some() { tell_owner(&app, s.user.id, NoteKind::EmailRemoved, "", s.device, old).await; }
     app.store.audit(&s.user.info.user.to_string(), "email.removed", &s.user.id.to_string(), json!({})).await?;
     DONE
 }
@@ -384,7 +436,11 @@ fn send_password_code(app: Shared, username: String) {
     tokio::spawn(async move {
         let Some(mail) = app.mail.as_ref().filter(|_| app.email_reset()) else { return };
         match app.store.password_code(&username).await {
-            Ok(Some((to, code))) => if let Err(e) = mail.code(&app.name(), &to, "password", &code).await { tracing::warn!(error = %e, "code not sent") },
+            Ok(Some((user, to, code))) => {
+                // Only in the apps: the e-mail is the code itself.
+                if let Err(e) = app.store.note(user, NoteKind::CodeSent, "", None).await { tracing::error!(error = %e, "note lost"); }
+                if let Err(e) = mail.code(&app.name(), &to, "password", &code).await { tracing::warn!(error = %e, "code not sent") }
+            }
             Ok(None) => {}
             Err(e) => tracing::error!(error = %e, "code not created"),
         }
@@ -409,12 +465,13 @@ async fn retired(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<Retired>>> {
     Ok(Json(app.store.retired(s.user.id).await?))
 }
 async fn open_retired(State(app): S, Auth(s): Auth, Path(id): Path<Uuid>, Input(c): Input<Confirm>) -> Answer<Json<RetiredKeys>> {
-    if !app.limits.allow(format!("confirm {}", s.user.id), 3.0, 10.0) {
+    if !app.limits.allow(format!("confirm {}", s.user.id), 0.5, 10.0) {
         return Err(fail(ErrorCode::RateLimited, "too many attempts; please wait a few minutes"));
     }
     Ok(Json(app.store.open_retired(s.user.id, id, c.kind, &c.auth_key).await?))
 }
 async fn forget_retired(State(app): S, Auth(s): Auth, Path(id): Path<Uuid>) -> Done {
+    fresh(&app, &s).await?;
     app.store.forget_retired(s.user.id, id).await?;
     DONE
 }
@@ -424,11 +481,67 @@ async fn devices(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<DeviceInfo>>> 
 }
 async fn add_device(State(app): S, Auth(s): Auth, Input(d): Input<DeviceSetup>) -> Done {
     app.store.add_device(&s, &d).await?;
+    tell_owner(&app, s.user.id, NoteKind::DeviceAdded, &d.name, Some(d.id), None).await;
     DONE
 }
 async fn remove_device(State(app): S, Auth(s): Auth, Path(d): Path<DeviceId>) -> Done {
-    app.store.remove_device(s.user.id, d).await?;
+    // Everybody can leave. But whoever finds an open app must not lock its owner out everywhere else.
+    if s.device != Some(d) { fresh(&app, &s).await?; }
+    let name = app.store.remove_device(s.user.id, d).await?;
+    if s.device != Some(d) { tell_owner(&app, s.user.id, NoteKind::DeviceRemoved, &name, s.device, None).await; }
     DONE
+}
+#[derive(Deserialize)]
+struct NewName {
+    name: String,
+}
+async fn rename_device(State(app): S, Auth(s): Auth, Path(d): Path<DeviceId>, Input(n): Input<NewName>) -> Done {
+    app.store.rename_device(s.user.id, d, &n.name).await?;
+    DONE
+}
+
+async fn privacy(State(app): S, Auth(s): Auth) -> Answer<Json<Privacy>> {
+    Ok(Json(app.store.privacy(s.user.id).await?))
+}
+async fn set_privacy(State(app): S, Auth(s): Auth, Input(c): Input<PrivacyChange>) -> Answer<Json<Privacy>> {
+    Ok(Json(app.store.set_privacy(&s.user, &c).await?))
+}
+#[derive(Deserialize)]
+struct Block {
+    /// An address, or the name of a server.
+    who: String,
+    blocked: bool,
+}
+async fn block(State(app): S, Auth(s): Auth, Input(b): Input<Block>) -> Done {
+    app.store.block(&s.user, &b.who, b.blocked).await?;
+    DONE
+}
+async fn accept_request(State(app): S, Auth(s): Auth, Path(c): Path<ChannelId>) -> Answer<Json<Value>> {
+    Ok(Json(json!({ "channel": c, "waiting": !federation::accept(&app, &s.user, c).await? })))
+}
+async fn decline_request(State(app): S, Auth(s): Auth, Path(c): Path<ChannelId>) -> Done {
+    federation::decline(&app, &s.user, c).await?;
+    DONE
+}
+async fn storage_facts(State(app): S, Auth(s): Auth) -> Answer<Json<StorageFacts>> {
+    Ok(Json(StorageFacts {
+        connected: app.store.peers().await?.into_iter().filter(|p| p.enabled).map(|p| p.server).collect(),
+        audit_days: app.cfg.audit_days, session_days: app.store.session_days(),
+        used_bytes: app.store.space_used(&s.user.info.user).await?, max_bytes: app.store.rules.space,
+    }))
+}
+/// Everything that looks for something shares one limit, so that nobody copies the whole directory.
+async fn search_limit(app: &Shared, s: &Session) -> Answer<()> {
+    hold(app, format!("search {}", s.user.id), 1.0, app.cfg.limits.search).await
+}
+/// One person: somebody from here, or from a connected server whose full address is known.
+async fn person(State(app): S, Auth(s): Auth, Path(u): Path<UserAddr>) -> Answer<Json<Profile>> {
+    search_limit(&app, &s).await?;
+    if let Some(name) = app.store.local(&u) { return Ok(Json(app.store.person(&s.user, name).await?)); }
+    let gone = || fail(ErrorCode::NotFound, "not found");
+    if s.user.info.role.is_limited() { return Err(gone()); }
+    let peer = app.store.peer(u.server()).await.map_err(|_| gone())?;
+    Ok(Json(Profile { user: app.fed.profile(&peer, &u).await?, since: None }))
 }
 async fn vault(State(app): S, Auth(s): Auth) -> Answer<Json<Vec<VaultEntry>>> {
     Ok(Json(app.store.vault(s.user.id).await?))
@@ -449,7 +562,8 @@ async fn users(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Jso
     if auth.0.user.info.role.is_limited() {
         return Err(fail(ErrorCode::Forbidden, "guests and new members cannot search for people"));
     }
-    Ok(Json(app.store.users(&q.q, 50).await?.into_iter().filter(|u| !u.info.deactivated).map(|u| u.info).collect()))
+    search_limit(&app, &auth.0).await?;
+    Ok(Json(app.store.people(&auth.0.user, &q.q, 50).await?))
 }
 #[derive(Deserialize)]
 struct NewInvite {
@@ -484,16 +598,20 @@ async fn count_keys(State(app): S, Auth(s): Auth) -> Answer<Json<Value>> {
 #[derive(Deserialize)]
 struct Claim {
     user: UserAddr,
+    /// The channel that the person gets added to.
+    channel: Option<ChannelId>,
 }
+/// Nobody gets keys of a stranger. The answer is empty then, the same as for somebody who does not exist.
 async fn claim_keys(State(app): S, auth: Auth, Input(c): Input<Claim>) -> Answer<Json<ClaimedKeys>> {
     if !app.limits.allow(format!("claim {}", auth.0.user.id), 60.0, 300.0) {
         return Err(fail(ErrorCode::RateLimited, "too many requests; please wait a moment"));
     }
+    let me = &auth.0.user.info.user;
     Ok(Json(match app.store.local(&c.user) {
-        Some(name) => app.store.claim_keys(name).await?,
+        Some(_) => federation::give_keys(&app, &c.user, &me.to_string(), app.store.may_have_keys(&c.user, me, c.channel).await?).await?,
         None => {
             let peer = app.store.peer(c.user.server()).await.map_err(|_| fail(ErrorCode::NotFound, format!("this server is not connected with {}", c.user.server())))?;
-            app.fed.keys(&peer, &c.user).await?
+            app.fed.keys(&peer, &c.user, me, c.channel).await?
         }
     }))
 }
@@ -569,11 +687,17 @@ async fn channels(State(app): S, auth: Auth) -> Answer<Json<Vec<ChannelInfo>>> {
     Ok(Json(app.store.my_channels(&auth.0.user.info.user).await?))
 }
 async fn create_channel(State(app): S, auth: Auth, Input(r): Input<CreateChannel>) -> Answer<Json<ChannelInfo>> {
-    let c = app.store.create_channel(&r, &auth.actor()).await?;
+    let a = auth.actor();
+    hold(&app, format!("create {}", a.addr), 1.0, app.cfg.limits.create).await?;
+    let more = r.members.iter().filter(|m| **m != a.addr).count();
+    if more > 1 && a.role != ServerRole::Admin { hold(&app, format!("add {}", a.addr), more as f64, app.cfg.limits.add).await?; }
+    let c = app.store.create_channel(&r, &a).await?;
+    if c.invited.iter().any(|i| i.user.server() != app.cfg.server) { federation::ask_all(&app, c.id).await?; }
     futures_util::future::join_all(c.members.iter().map(|m| federation::learn_name(&app, &m.user))).await;
-    Ok(Json(c))
+    Ok(Json(app.store.channel_for(c.id, &a).await?))
 }
 async fn discover(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Json<Vec<ChannelInfo>>> {
+    search_limit(&app, &auth.0).await?;
     Ok(Json(app.store.discover(&auth.actor(), &q.q).await?))
 }
 /// Public channels of connected servers, apart from our own because it can take longer.
@@ -582,9 +706,10 @@ async fn discover_elsewhere(State(app): S, auth: Auth, Query(q): Query<Search>) 
     if auth.actor().role.is_limited() {
         return Ok(Json(FoundElsewhere::default()));
     }
-    if q.q.len() > 200 || !app.limits.allow(format!("find {}", auth.actor().addr), 60.0, 30.0) {
-        return Err(fail(ErrorCode::RateLimited, "too many requests"));
+    if q.q.len() > 200 {
+        return Err(fail(ErrorCode::BadRequest, "please enter less"));
     }
+    search_limit(&app, &auth.0).await?;
     federation::find(&app, &q.q).await.map(Json)
 }
 async fn join_channel(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(j): Input<JoinChannel>) -> Answer<Json<Value>> {
@@ -662,9 +787,11 @@ async fn typing(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Done {
     if app.store.access(c, &a).await?.role_of(&a.addr).is_none() {
         return Err(StoreError::NotFound.into());
     }
-    let new = app.typing.lock().unwrap_or_else(|e| e.into_inner()).insert((c, a.addr), std::time::Instant::now()).is_none();
+    // Apps do not send it then. The server makes sure.
+    if !app.store.privacy(auth.0.user.id).await?.typing { return DONE; }
+    let new = app.typing.lock().unwrap_or_else(|e| e.into_inner()).insert((c, a.addr.clone()), std::time::Instant::now()).is_none();
     if new {
-        let _ = app.changes.send(crate::Change::News(c));
+        let _ = app.changes.send(crate::Change::Typing(c, a.addr));
     }
     DONE
 }
@@ -672,12 +799,47 @@ async fn search(State(app): S, auth: Auth, Query(q): Query<Search>) -> Answer<Js
     if q.q.trim().is_empty() || q.q.len() > 500 {
         return Err(fail(ErrorCode::BadRequest, "please enter what to search for"));
     }
+    search_limit(&app, &auth.0).await?;
     Ok(Json(app.store.search(&auth.0.user.info.user, &q.q, q.channel, 100).await?))
 }
 async fn report(State(app): S, auth: Auth, Input(r): Input<Report>) -> Done {
-    app.store.access(r.channel, &auth.actor()).await?;
-    app.store.add_report(&auth.0.user.info.user, &r).await?;
+    if r.evidence.len() + r.events.len() > MAX_EVIDENCE || r.evidence.iter().any(|e| e.content.len() > 64 * 1024) {
+        return Err(fail(ErrorCode::BadRequest, "too much for one report"));
+    }
+    if !app.limits.allow(format!("report {}", auth.0.user.id), 0.5, 10.0) {
+        return Err(fail(ErrorCode::RateLimited, "too many reports; please wait a few minutes"));
+    }
+    let ch = match r.channel { Some(c) => Some(app.store.access(c, &auth.actor()).await?), None if r.accused.is_some() => None, None => return Err(fail(ErrorCode::BadRequest, "what is the report about?")) };
+    let mut messages = vec![];
+    for e in &r.evidence {
+        let Some(ch) = &ch else { return Err(fail(ErrorCode::BadRequest, "the channel of the messages is missing")) };
+        messages.push(look_at(&app, ch, e).await?);
+    }
+    for e in &r.events {
+        let Some(ch) = ch.as_ref().filter(|c| !c.level.is_e2ee()) else { return Err(fail(ErrorCode::BadRequest, "encrypted messages need their signature")) };
+        let sent = app.store.event(ch.id, *e).await?;
+        messages.push(Reported { event: *e, text: serde_json::from_value(sent.payload).map(said).unwrap_or_default(), proven: true });
+    }
+    app.store.add_report(&auth.0.user.info.user, &r, &messages).await?;
+    app.store.audit(&auth.0.user.info.user.to_string(), "report.created", &r.accused.as_ref().map(|a| a.to_string()).unwrap_or_default(), json!({})).await?;
     DONE
+}
+fn said(c: Content) -> String {
+    match c {
+        Content::Text { body, .. } | Content::Edit { body, .. } => body,
+        _ => String::new(),
+    }
+}
+/// Finds out whether a reported message was really sent like this.
+async fn look_at(app: &Shared, ch: &ChannelInfo, e: &Evidence) -> Answer<Reported> {
+    let sent = app.store.event(ch.id, e.event).await?;
+    let suite = relay_crypto::suite::Suite(app.cfg.profile);
+    let content = relay_crypto::message::check_evidence(suite, ch.id, e);
+    let owner = app.store.identity_keys(std::slice::from_ref(&sent.sender)).await?;
+    // The signature alone shows only that somebody has signed it. It has to be whoever sent it.
+    let proven = content.is_ok() && e.certificate.user == sent.sender && owner.first().is_some_and(|(_, k)| *k == e.certificate.identity_key);
+    let text = content.ok().or_else(|| serde_json::from_str(&e.content).ok()).map(said).unwrap_or_default();
+    Ok(Reported { event: e.event, text: text.chars().take(4000).collect(), proven })
 }
 
 async fn webhooks(State(app): S, auth: Auth, Path(c): Path<ChannelId>) -> Answer<Json<Vec<Value>>> {

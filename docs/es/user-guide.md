@@ -45,6 +45,8 @@ El botón con la persona y el signo más, encima de una conversación, añade pe
 * **Empezar una conversación nueva con todos:** no ven nada de lo escrito hasta ahora.
 * **Añadirlas a esta conversación:** pueden leer todo lo escrito antes. Funciona con hasta 10 personas.
 
+A las personas con las que no tienes ningún equipo ni canal en común se les pregunta primero. Hasta que aceptan, aparecen en los detalles con la nota *solicitud enviada*.
+
 ### Formato, emojis, menciones y comandos
 
 Los botones debajo del campo de mensaje hacen todo esto por ti. O escribe tú los signos:
@@ -100,7 +102,7 @@ Las imágenes, los vídeos y los PDF aparecen en pequeño en el mensaje. **Haz c
 * **Desplázate**, o usa las flechas, para ir a la imagen, el vídeo o la página siguiente. Recorre todo lo que está cargado en la conversación.
 * **Escape** la cierra.
 
-Los archivos grandes solo se cargan cuando los abres.
+Los archivos grandes solo se cargan cuando los abres, y también todos los de personas que no conoces bien. Antes de enviar, Relay quita el lugar, la hora y el dispositivo de fotos, vídeos y archivos PDF. Debajo del archivo puedes elegir enviar el original. Ambas cosas se cambian en *Ajustes → Protección de datos*.
 
 ## Tu lista
 
@@ -120,7 +122,7 @@ Solo tú ves cómo está ordenada tu lista, y es igual en todos tus dispositivos
 
 ## Tu imagen
 
-Sin imagen, Relay muestra tus iniciales. En *Ajustes → Perfil* puedes usar una foto o elegir una de las caras dibujadas. La ven todas las personas con las que hablas. No está cifrada de extremo a extremo.
+Sin imagen, Relay muestra tus iniciales. En *Ajustes → Perfil* puedes usar una foto o elegir una de las caras dibujadas. Los demás solo la ven si tenéis un equipo o canal en común; puedes cambiarlo en *Ajustes → Protección de datos*. No está cifrada de extremo a extremo.
 
 ## Tu tarjeta
 
@@ -165,7 +167,7 @@ En teléfonos y tabletas la aplicación todavía no puede avisarte. Usa allí el
 
 ## Buscar
 
-La búsqueda recorre todas tus conversaciones. Los mensajes cifrados se buscan en tu dispositivo, así que la primera vez puede tardar un poco. *Buscar también en el archivo* incluye lo que tú u otros habéis archivado.
+La búsqueda recorre todas tus conversaciones. Los mensajes cifrados se buscan en tu dispositivo, así que la primera vez puede tardar un poco. *Buscar también en el archivo* incluye lo que tú u otros habéis archivado. En las *postales* busca también el servidor, que así conoce las palabras. Puedes desactivarlo en *Ajustes → Protección de datos*.
 
 ## Otro dispositivo
 
@@ -192,10 +194,35 @@ En *Ajustes → Inicio de sesión y seguridad*:
 
 * **Llave de acceso (passkey):** inicia sesión con la huella, la cara o una llave de seguridad. Algunos navegadores y dispositivos no la admiten para cuentas cifradas, y las aplicaciones instaladas todavía no.
 * **Segundo factor:** un código de una aplicación de tu teléfono, además de la contraseña.
+* **Bloqueo de la aplicación:** un código corto para este dispositivo, en *Ajustes → Protección de datos*. Mantiene fuera a otros si dejas el dispositivo abierto. Si lo olvidas, cierra la sesión y vuelve a iniciarla.
+
+Si alguien cambia tu contraseña o inicia sesión en un dispositivo nuevo, te lo dicen todos tus dispositivos, y recibes un correo si has indicado una dirección. Si no has sido tú, elige *No he sido yo*.
 
 **¿Es de verdad la persona?** Abre una persona y comparad el número de seguridad por teléfono. Si los números son iguales, nadie escucha en medio. Si Relay avisa de que una clave ha cambiado, pregunta a la persona por teléfono antes de seguir.
 
 La página web viene de tu servidor. Si debes protegerte de quien gestiona el servidor, usa la aplicación instalada.
+
+## Personas desconocidas
+
+**Solicitudes:** quien no tiene ningún equipo ni canal en común contigo no puede escribirte sin más. Aparece en *Solicitudes*, arriba en tu lista, con su nombre, su servidor y una breve presentación. No sabe si la has visto. Acepta, rechaza, bloquea o denuncia. Cuando escribes a alguien por primera vez, puedes presentarte del mismo modo. Quienes gestionan los servidores pueden leer esta presentación.
+
+**Bloquear:** en el menú *•••* de una conversación privada y en cada persona. Quien está bloqueado no puede escribirte ni añadirte a ningún sitio, y no se entera. En los canales comunes sus mensajes quedan ocultos. También puedes bloquear un servidor entero. La lista está en *Ajustes → Protección de datos*.
+
+**Denunciar:** informa sobre una persona a la administración de tu servidor. Tú eliges qué mensajes puede ver.
+
+### Reconocer estafas
+
+Los estafadores suelen hacer lo mismo:
+
+* Te meten prisa o te piden que lo mantengas en secreto.
+* Piden dinero, tarjetas regalo o criptomonedas, a menudo con una historia triste o emocionante.
+* Piden un código o una contraseña. Nadie honrado los necesita.
+* Escriben con el nombre de alguien que conoces, desde una cuenta nueva u otro servidor.
+* Pronto quieren seguir en otra aplicación.
+
+**Qué ayuda:** Llama a la persona a un número que ya tengas. Bloquea y denuncia a quien mienta. Si ya has pagado, llama enseguida a tu banco y a la policía.
+
+Si un mensaje de alguien nuevo se parece a esto, Relay te avisa. Lo nota tu propio dispositivo y no se envía nada.
 
 ## Accesibilidad
 
@@ -203,7 +230,7 @@ Relay funciona con teclado y lectores de pantalla, en colores claros y oscuros y
 
 ## Ajustes
 
-*Ajustes*, al final de la lista, tiene siete secciones. En los ordenadores sus nombres están a la izquierda; en los teléfonos, detrás del botón ☰ de arriba.
+*Ajustes*, al final de la lista, tiene ocho secciones. En los ordenadores sus nombres están a la izquierda; en los teléfonos, detrás del botón ☰ de arriba.
 
 | Sección | Qué haces allí |
 |---|---|
@@ -211,6 +238,7 @@ Relay funciona con teclado y lectores de pantalla, en colores claros y oscuros y
 | Mi tarjeta | Presentarte a los demás |
 | Apariencia | Idioma y colores |
 | Notificaciones | En tus dispositivos y por correo, tu dirección de correo |
+| Protección de datos | Quién puede escribirte, qué saben los demás y el servidor, bloqueo de la aplicación, qué se guarda |
 | Inicio de sesión y seguridad | Contraseña, segundo factor, llave de acceso, código de recuperación, archivo de clave |
 | Tus dispositivos | Ver dónde tienes la sesión abierta y cerrar la de un dispositivo |
 | Tus datos | Descargarlo todo, borrar tu cuenta |

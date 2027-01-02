@@ -5,6 +5,7 @@
 
 use crate::{Shared, texts::text};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message::{Mailbox, Message, header}};
+use relay_proto::NoteKind;
 use relay_store::{CODE_MINUTES, Config, DueNotice, Letter};
 use std::time::Duration;
 
@@ -57,6 +58,13 @@ impl Mailer {
         let t = |k: &str| text(&to.language, &format!("mail.{kind}{k}"), &[("server", &self.server), ("code", code), ("minutes", &CODE_MINUTES.to_string())]);
         self.send(name, to, t("_subject"), t("")).await
     }
+    /// Tells the owner of an account that something about it has changed.
+    pub async fn note(&self, name: &str, to: &Letter, kind: NoteKind, detail: &str) -> Result<(), String> {
+        let l = &to.language;
+        let what = text(l, &format!("note.{}", kind.as_str()), &[("detail", detail)]);
+        let v = [("server", self.server.as_str()), ("what", &what)];
+        self.send(name, to, text(l, "mail.note_subject", &v), text(l, "mail.note", &v)).await
+    }
     pub async fn test(&self, name: &str, to: &Letter) -> Result<(), String> {
         let t = |k: &str| text(&to.language, k, &[("server", &self.server)]);
         self.send(name, to, t("mail.test_subject"), t("mail.test")).await
@@ -88,6 +96,18 @@ pub async fn send_notices(app: &Shared) {
             }
         }
     }
+}
+
+/// Writes down a change for the owner of the account, on all devices and by e-mail.
+/// `to`: the address, if it is no longer the one in the account.
+pub async fn tell_owner(app: &Shared, user: uuid::Uuid, kind: NoteKind, detail: &str, device: Option<relay_proto::DeviceId>, to: Option<Letter>) {
+    if let Err(e) = app.store.note(user, kind, detail, device).await { return tracing::error!(error = %e, "note lost"); }
+    let (app, detail) = (app.clone(), detail.to_owned());
+    tokio::spawn(async move {
+        let Some(mail) = app.mail.as_ref() else { return };
+        let to = match to { Some(t) => Some(t), None => app.store.letter_to(user).await.unwrap_or_default() };
+        if let Some(t) = to && let Err(e) = mail.note(&app.name(), &t, kind, &detail).await { tracing::warn!(error = %e, "note not sent") }
+    });
 }
 
 #[cfg(test)]

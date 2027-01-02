@@ -383,7 +383,11 @@ async fn run(cli: Cli) -> Res {
         Cmd::Plugin(p) => plugin(&c, p).await,
         Cmd::Report(ReportCmd::List) => {
             let v = c.s.open_reports().await?;
-            c.out.show(&v, || table(&["ID", "WHEN", "BY", "REASON", "TEXT"], v.iter().map(|r| vec![r.id.to_string(), r.created_at.format("%Y-%m-%d %H:%M").to_string(), r.reporter.clone(), r.reason.clone(), r.excerpt.clone().unwrap_or("(not shared)".into())]).collect()))
+            c.out.show(&v, || table(&["ID", "WHEN", "BY", "ABOUT", "REASON", "TEXT"], v.iter().map(|r| {
+                let quoted: Vec<String> = r.messages.iter().map(|m| format!("{}{}", m.text, if m.proven { " (checked)" } else { " (not proven)" })).collect();
+                let text = if quoted.is_empty() { r.excerpt.clone().unwrap_or("(not shared)".into()) } else { quoted.join(" / ") };
+                vec![r.id.to_string(), r.created_at.format("%Y-%m-%d %H:%M").to_string(), r.reporter.clone(), r.accused.clone(), r.reason.clone(), text]
+            }).collect()))
         }
         Cmd::Report(ReportCmd::Resolve { id }) => {
             c.s.resolve_report(id).await?;

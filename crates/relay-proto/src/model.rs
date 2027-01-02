@@ -56,6 +56,40 @@ text_enum! {
         /// Everybody, with all rights of a member.
         Member = "member",
     }
+    /// From whom somebody accepts something without being asked.
+    Reach {
+        /// Everybody on the same server. People of other servers always have to ask.
+        Everybody = "everybody",
+        /// People with a common team, or a common channel that is not open to everybody.
+        Shared = "shared",
+        Nobody = "nobody",
+    }
+    /// Who sees something.
+    Audience {
+        Everybody = "everybody",
+        /// People with a common channel or team.
+        Shared = "shared",
+    }
+    /// Something about an account that its owner should know.
+    NoteKind {
+        Password = "password",
+        RecoveryCode = "recovery_code",
+        PasskeyAdded = "passkey_added",
+        PasskeyRemoved = "passkey_removed",
+        KeyFile = "key_file",
+        TotpOn = "totp_on",
+        TotpOff = "totp_off",
+        Email = "email",
+        EmailRemoved = "email_removed",
+        OrgRecoveryOn = "org_recovery_on",
+        OrgRecoveryOff = "org_recovery_off",
+        DeviceAdded = "device_added",
+        DeviceRemoved = "device_removed",
+        /// Somebody asked for a code to set a new password.
+        CodeSent = "code_sent",
+        /// Many wrong passwords.
+        Attempts = "attempts",
+    }
     /// Role within a team or channel. Ordered from least to most powerful.
     Role { Reader = "reader", Member = "member", Admin = "admin" }
     ChannelKind { Channel = "channel", Direct = "direct" }
@@ -275,6 +309,16 @@ pub struct ChannelInfo {
     pub members: Vec<Member>,
     #[serde(default)]
     pub member_count: i64,
+    /// People who were asked to join and have not answered. Nobody learns whether somebody declined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invited: Vec<Invited>,
+}
+/// Somebody who was asked to join a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invited {
+    pub user: UserAddr,
+    pub display_name: String,
+    pub at: DateTime<Utc>,
 }
 
 impl ChannelInfo {

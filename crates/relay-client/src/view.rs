@@ -1,6 +1,8 @@
 //! What user interfaces show. Plain data without keys.
 
+pub use crate::people::{Hint, RequestView};
 use crate::prefs::Prefs;
+use crate::scam::{self, Warning};
 use crate::state::{Chan, Item, Pin, Problem, State};
 use crate::transcript::{self, DoubtKind, Gone};
 use chrono::{DateTime, Utc};
@@ -17,6 +19,13 @@ pub struct Snapshot {
     pub prefs: Prefs,
     /// Conversations with unread messages for the top of the list, latest first.
     pub newest: Vec<ChannelId>,
+    pub privacy: Privacy,
+    /// People who want to write to this person or add them to a channel.
+    pub requests: Vec<RequestView>,
+    /// Addresses of people and names of servers.
+    pub blocked: Vec<String>,
+    /// Changes to the account, apart from those made on this device.
+    pub notes: Vec<SecurityNote>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChannelView {
@@ -64,6 +73,10 @@ pub struct ChannelView {
     pub community: bool,
     /// Servers other than our own that receive this channel.
     pub other_servers: Vec<String>,
+    /// In a private conversation: what to know about the other person.
+    pub hints: Vec<Hint>,
+    /// A conversation with nobody but blocked people.
+    pub blocked: bool,
 }
 impl ChannelView {
     /// A conversation with people or with the welcome bot. Everything else is a channel.
@@ -133,6 +146,12 @@ pub struct MessageView {
     /// What the clock of the sender said, if the server says something else.
     pub written: Option<DateTime<Utc>>,
     pub system: Option<System>,
+    /// From somebody this person has blocked. Shown only if they want to.
+    pub hidden: bool,
+    /// From a contact: pictures and videos may load by themselves.
+    pub trusted: bool,
+    /// What deserves a second look.
+    pub warnings: Vec<Warning>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -204,14 +223,15 @@ pub(crate) fn title(info: &ChannelInfo, me: &UserAddr) -> String {
     if info.kind == ChannelKind::Channel {
         return info.name.clone();
     }
-    let v: Vec<_> = info.members.iter().filter(|m| &m.user != me).map(|m| m.display_name.as_str()).collect();
+    // Also those who have not answered yet.
+    let v: Vec<_> = info.members.iter().filter(|m| &m.user != me).map(|m| m.display_name.as_str()).chain(info.invited.iter().map(|i| i.display_name.as_str())).collect();
     if v.is_empty() { me.to_string() } else { v.join(", ") }
 }
 
 /// Like [`title`]. If everybody else has left, those who wrote give the conversation its name.
 fn full_title(st: &State, ch: &Chan, info: &ChannelInfo) -> String {
     let me = st.me();
-    if info.kind == ChannelKind::Channel || info.members.iter().any(|m| &m.user != me) { return title(info, me); }
+    if info.kind == ChannelKind::Channel || info.members.iter().any(|m| &m.user != me) || !info.invited.is_empty() { return title(info, me); }
     let mut v: Vec<String> = vec![];
     for i in ch.items.values().filter(|i| &i.event.sender != me) {
         let n = name(Some(ch), &i.event.sender);
@@ -225,7 +245,7 @@ pub(crate) fn news(st: &State, ch: &Chan) -> Vec<MessageView> {
     if ch.items.keys().next_back().is_none_or(|s| *s <= ch.read_seq) {
         return vec![];
     }
-    timeline(st, ch).messages.into_iter().filter(|m| m.seq > ch.read_seq && !m.mine && m.system.is_none() && m.state != MessageState::Deleted).collect()
+    timeline(st, ch).messages.into_iter().filter(|m| m.seq > ch.read_seq && !m.mine && !m.hidden && m.system.is_none() && m.state != MessageState::Deleted).collect()
 }
 
 /// People who announced new keys that the encryption group does not contain yet.
@@ -253,7 +273,10 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     other.sort();
     other.dedup();
     let may = |a| policy::allowed(&info, st.user.role, info.role_of(me), a);
-    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember), renew: info.level.is_e2ee() && crate::channel::may_renew(&info, st.user.role, me) };
+    let others: Vec<(&UserAddr, &str)> = if info.kind == ChannelKind::Direct { info.members.iter().filter(|m| m.user != *me).map(|m| (&m.user, m.display_name.as_str())).collect() } else { vec![] };
+    let blocked = !others.is_empty() && others.iter().all(|(u, _)| st.blocks(u));
+    let hints = others.iter().filter_map(|(u, n)| st.double(u, n)).collect();
+    let can = Can { post: may(Action::Post) && !blocked, add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember), renew: info.level.is_e2ee() && crate::channel::may_renew(&info, st.user.role, me) };
     let (can_read, strangers) = if info.level.is_e2ee() {
         (st.device.people(id).unwrap_or_default(), st.known.get(&id).map(|k| k.strangers.keys().cloned().collect()).unwrap_or_default())
     } else {
@@ -266,7 +289,7 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     }
     let unlisted = if info.level.is_e2ee() { can_read.iter().filter(|u| info.role_of(u).is_none()).cloned().collect() } else { vec![] };
     Some(ChannelView {
-        can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
+        hints, blocked, can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
         id, title: full_title(st, ch, &info), my_role: info.role_of(me), unread: news.len(), mentions,
         archived: info.archived || (st.prefs.now.archived.contains(&id) && !calls),
         has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, bot: info.is_welcome(me.server()), community: info.is_community(me.server()), other_servers: other,
@@ -284,11 +307,17 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
     let mut at: HashMap<EventId, usize> = HashMap::new();
     let mut reactions: HashMap<EventId, BTreeMap<String, Vec<UserAddr>>> = HashMap::new();
     let mut edits: Vec<(EventId, UserAddr, String)> = vec![];
+    // The same few people write most of it.
+    let contacts = std::cell::RefCell::new(HashMap::<UserAddr, bool>::new());
+    let contact = |u: &UserAddr| { if let Some(c) = contacts.borrow().get(u) { return *c; } let c = st.is_contact(u); contacts.borrow_mut().insert(u.clone(), c); c };
+    let new = std::cell::RefCell::new(HashMap::<UserAddr, bool>::new());
+    let is_new = |u: &UserAddr| { if let Some(c) = new.borrow().get(u) { return *c; } let c = st.is_new(u); new.borrow_mut().insert(u.clone(), c); c };
     let blank = |i: &Item| MessageView {
         id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender), sender_avatar: member(ch, &i.event.sender).and_then(|m| m.avatar.clone()),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
         bot: member(ch, &i.event.sender).is_some_and(|m| m.bot), mine: &i.event.sender == me,
         body: String::new(), blocks: vec![], edited: false, reply_to: None, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, gone: None, written: transcript::other_time(i), system: None,
+        hidden: st.blocks(&i.event.sender), trusted: contact(&i.event.sender), warnings: vec![],
     };
     let id = ch.info.as_ref().map(|i| i.id);
     let mut gone = id.map(|id| transcript::gone(st, id, ch)).unwrap_or_default();
@@ -326,6 +355,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
                         continue;
                     }
                     Content::Reaction { target, emoji, remove } => {
+                        if st.blocks(&i.event.sender) { continue }
                         let u = reactions.entry(*target).or_default().entry(emoji.clone()).or_default();
                         u.retain(|x| x != &i.event.sender);
                         if !remove {
@@ -385,12 +415,14 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
             seq += 1;
             out.push(MessageView {
                 id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), sender_avatar: st.user.avatar.clone(), via: None, bot: false, mine: true, body: body.clone(), blocks: vec![], edited: false,
-                reply_to: *reply_to, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, gone: None, written: None, system: None,
+                reply_to: *reply_to, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, gone: None, written: None, system: None, hidden: false, trusted: true, warnings: vec![],
             });
         }
     }
     threads(&mut out);
     for m in &mut out {
+        m.mentions_me &= !m.hidden;
+        if m.system.is_none() && !m.hidden && !m.mine && !(m.body.is_empty() && m.attachments.is_empty()) && is_new(&m.sender) { m.warnings = scam::warnings(&m.body, &m.attachments); }
         m.blocks = crate::format::blocks(&m.body);
     }
     Timeline { messages: out, has_older: ch.from > 1 }

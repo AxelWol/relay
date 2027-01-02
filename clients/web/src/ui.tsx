@@ -18,6 +18,8 @@ export function Field(p: {
   label: string; hint?: string; value: string; onChange: (v: string) => void; type?: string; autoComplete?: string; required?: boolean; optional?: boolean;
   /** Move the focus here when the field appears: only in dialogs and after a step the person took. */
   focus?: boolean; max?: number; min?: number; inputMode?: 'numeric' | 'url'; minLength?: number; pattern?: string; mono?: boolean; name?: string;
+  /** What the box says that makes a secret readable. */
+  reveal?: string;
 }) {
   const id = useId();
   const [show, setShow] = useState(false);
@@ -32,7 +34,7 @@ export function Field(p: {
       <input ref={ref} id={id} name={p.name} className={p.mono ? 'mono' : undefined} type={secret && show ? 'text' : p.type ?? 'text'} value={p.value} onChange={(e) => p.onChange(e.target.value)}
         aria-describedby={p.hint ? `${id}h` : undefined} autoComplete={p.autoComplete ?? 'off'} required={p.required} inputMode={p.inputMode} minLength={p.minLength} pattern={p.pattern} min={p.min} max={p.max}
         autoCapitalize="none" spellCheck={false} />
-      {secret && <Check label={t('auth.show_password')} checked={show} onChange={setShow} />}
+      {secret && <Check label={p.reveal ?? t('auth.show_password')} checked={show} onChange={setShow} />}
     </div>
   );
 }
@@ -207,6 +209,7 @@ export function Form(p: {
 export function Dialog(p: { title: string; onClose: () => void; children: ReactNode; look?: string | undefined; lead?: ReactNode; onEscape?: (() => void) | undefined }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  // React also passes on what happens in a dialog inside this one: that is not meant here.
   // Layout effects: open before fields inside ask for the focus, close while still in the page so
   // that the browser can give the focus back.
   useLayoutEffect(() => {
@@ -215,7 +218,7 @@ export function Dialog(p: { title: string; onClose: () => void; children: ReactN
     return () => d?.close();
   }, []);
   return (
-    <dialog ref={ref} className={p.look} aria-labelledby={id} onClose={p.onClose} onCancel={(e) => { e.preventDefault(); (p.onEscape ?? p.onClose)(); }}>
+    <dialog ref={ref} className={p.look} aria-labelledby={id} onClose={(e) => { if (e.target === ref.current) p.onClose(); }} onCancel={(e) => { if (e.target !== ref.current) return; e.preventDefault(); (p.onEscape ?? p.onClose)(); }}>
       <header>
         {p.lead}
         <h2 id={id} className="grow">{p.title}</h2>

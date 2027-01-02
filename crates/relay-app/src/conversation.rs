@@ -1,8 +1,8 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{cards::{Community, FaceButton}, details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{date_time, day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
+use crate::{cards::{Community, FaceButton}, details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather, loads}, people::*, platform, requests::{Warnings, hint_text, unblock}, store::*, texts::{date_time, day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
 use dioxus::{html::FileData, prelude::*};
-use relay_client::{transcript::{DoubtKind, Gone}, Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, DoubtView, MessageState, MessageView, System}};
+use relay_client::{scrub::{Done, clean}, transcript::{DoubtKind, Gone}, Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, DoubtView, MessageState, MessageView, System}};
 use relay_proto::*;
 
 const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
@@ -48,7 +48,7 @@ pub fn Text(blocks: Vec<Block>) -> Element {
 }
 
 #[component]
-fn File(channel: ChannelId, a: Attachment, onopen: EventHandler<()>) -> Element {
+fn File(channel: ChannelId, a: Attachment, trusted: bool, onopen: EventHandler<()>) -> Element {
     let kind = Kind::of(&a);
     let audio = kind.is_none() && INLINE.contains(&a.mime.as_str());
     let mut url = use_signal(|| None::<String>);
@@ -71,7 +71,7 @@ fn File(channel: ChannelId, a: Attachment, onopen: EventHandler<()>) -> Element 
     let alt = a.alt.clone().unwrap_or_else(|| a.name.clone());
     rsx! {
         figure { class: "file",
-            if let Some(kind) = kind { Thumb { channel, a: a.clone(), kind, onopen } }
+            if let Some(kind) = kind { Thumb { channel, auto: loads(&a, trusted), a: a.clone(), kind, onopen } }
             if let Some(u) = url() { audio { src: "{u}", controls: true, aria_label: "{alt}" } }
             if let (true, Some(x)) = (kind != Some(Kind::Image), &a.alt) { figcaption { "{x}" } }
             div { class: "buttons",
@@ -106,6 +106,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
     let mut open = use_signal(|| false);
     let mut report = use_signal(|| false);
     let mut more = use_signal(|| false);
+    let mut shown = use_signal(|| false);
     let task = use_task();
     let (id, channel) = (m.id, c.id);
     let by = m.sender_name.clone();
@@ -127,6 +128,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
         let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
         return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
     }
+    if m.hidden && !shown() { return rsx! { li { id: "{pre}-{id}", class: "system", tabindex: "-1", {t("block.hidden")} " " button { class: "link", onclick: move |_| shown.set(true), {t("block.show")} } } } }
     let mut react = move |emoji: String, remove: bool| { open.set(false); task.run(async move {
         client()?.send(channel, Content::Reaction { target: id, emoji, remove }).await?;
         refresh().await;
@@ -168,8 +170,9 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
             }
             if let Some(s) = status { p { class: "quiet", em { "{s}" } } }
             else if !m.body.is_empty() { div { class: "body", Text { blocks: m.blocks.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
+            if readable { Warnings { list: m.warnings.clone() } }
             if readable && !m.attachments.is_empty() {
-                div { class: "file-row", for (i, a) in m.attachments.iter().cloned().enumerate() { File { key: "{a.blob}", channel, a, onopen: move |()| on.media.call(format!("{id}/{i}")) } } }
+                div { class: "file-row", for (i, a) in m.attachments.iter().cloned().enumerate() { File { key: "{a.blob}", channel, a, trusted: m.trusted, onopen: move |()| on.media.call(format!("{id}/{i}")) } } }
             }
             if !m.reactions.is_empty() {
                 ul { class: "reactions",
@@ -387,6 +390,19 @@ pub fn Conversation() -> Element {
                     if c.can.renew { button { aria_disabled: "{access.busy}", onclick: move |_| access.run(async move { client()?.renew_encryption(ch).await?; refresh().await; Ok(()) }), {t("chat.renew")} } }
                 }
             }
+            for (i, h) in c.hints.iter().enumerate() { p { key: "{i}", class: "note warning", {hint_text(h)} } }
+            if c.blocked {
+                div { class: "note",
+                    p { {tv("block.now", &[("name", &c.title)])} }
+                    button { aria_disabled: "{access.busy}", onclick: { let users: Vec<_> = c.info.members.iter().map(|m| m.user.clone()).collect(); move |_| { let users = users.clone(); access.run(async move {
+                        // Also lifts the block of a whole server, if that is what stops the conversation.
+                        let list = SNAPSHOT.peek().as_ref().map(|s| s.blocked.clone()).unwrap_or_default();
+                        for b in list.iter().filter(|b| users.iter().any(|u| **b == u.to_string() || *b == u.server())) { unblock(b).await?; }
+                        Ok(())
+                    }) } }, {t("block.undo")} }
+                }
+            }
+            if !c.info.invited.is_empty() { p { class: "note", {tv("req.invited", &[("names", &c.info.invited.iter().map(|i| i.display_name.as_str()).collect::<Vec<_>>().join(", "))])} } }
             Problem { text: (access.error)() }
             if c.waiting { p { class: "note", {t("chat.waiting")} } }
             else if !locked.is_empty() {
@@ -445,7 +461,7 @@ fn Pending(p: Outgoing) -> Element {
     let id = p.id;
     rsx! {
         li { class: "message head",
-            div { class: "body", "{p.text}" for (f, _) in p.files.iter() { div { {f.name()} } } }
+            div { class: "body", "{p.text}" for a in p.files.iter() { div { {a.file.name()} } } }
             match &p.error {
                 None => rsx! { span { class: "quiet small", {p.uploading.as_ref().map_or_else(|| t("msg.sending"), |n| tv("write.uploading", &[("name", n)]))} } },
                 Some(e) => rsx! {
@@ -493,7 +509,19 @@ fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Optio
     let draft = use_hook(|| CopyValue::new(thread.map_or_else(|| ch.to_string(), |t| t.to_string())));
     let mut text = use_signal(|| DRAFTS.peek().get(&*draft.peek()).cloned().unwrap_or_default());
     let cursor = use_signal(String::new);
-    let mut files = use_signal(Vec::<(FileData, String)>::new);
+    let mut files = use_signal(Vec::<Added>::new);
+    // Tells before sending what stays in the file.
+    let mut add = move |new: Vec<FileData>| {
+        for f in new {
+            files.write().push(Added { file: f.clone(), alt: String::new(), original: false, found: None });
+            if SNAPSHOT.peek().as_ref().is_some_and(|s| s.prefs.strip == Some(false)) { continue }
+            go(async move {
+                let Ok(data) = f.read_bytes().await else { return };
+                let found = clean(&mut data.to_vec());
+                if let Ok(mut all) = files.try_write() { for x in all.iter_mut().filter(|x| x.file == f) { x.found = Some(found); } }
+            });
+        }
+    };
     let mut task = use_task();
     let mut emoji = use_signal(|| false);
     let mut help = use_signal(|| false);
@@ -579,12 +607,14 @@ fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Optio
             Problem { text: (task.error)() }
             if !files.read().is_empty() {
                 ul { class: "plain-list files",
-                    for (i, (f, _)) in files().into_iter().enumerate() {
-                        li { key: "{i}{f.name()}",
-                            if ["image/", "video/", "audio/"].iter().any(|k| platform::mime(&f).starts_with(k)) { Alt { label: tv("write.alt", &[("name", &f.name())]), onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.1 = v } } }
+                    for (i, a) in files().into_iter().enumerate() {
+                        for f in [a.file.clone()] { li { key: "{i}{f.name()}",
+                            if ["image/", "video/", "audio/"].iter().any(|k| platform::mime(&f).starts_with(k)) { Alt { label: tv("write.alt", &[("name", &f.name())]), onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.alt = v } } }
                             else { span { {f.name()} } }
+                            if a.found == Some(Done::Kept) { p { class: "hint", {t("write.kept")} } }
+                            if a.found == Some(Done::Clean) { div { class: "full", Check { label: tv("write.original", &[("name", &f.name())]), hint: t("write.cleaned"), checked: a.original, onchange: move |v| if let Some(x) = files.write().get_mut(i) { x.original = v } } } }
                             button { r#type: "button", class: "plain", onclick: move |_| { files.write().remove(i); }, {tv("write.remove_file", &[("name", &f.name())])} }
-                        }
+                        } }
                     }
                 }
             }
@@ -615,7 +645,7 @@ fn Composer(c: ChannelView, field: &'static str, #[props(default)] thread: Optio
                 span { class: "quiet small level-note {level}", {t(&format!("level.{level}"))} ": " {t(&format!("level.{level}_short"))} }
                 if edit.is_none() {
                     label { class: "button", {t("write.attach")}
-                        input { class: "sr", r#type: "file", name: "files", multiple: true, onchange: move |e| files.write().extend(e.files().into_iter().map(|f| (f, String::new()))) }
+                        input { class: "sr", r#type: "file", name: "files", multiple: true, onchange: move |e| add(e.files()) }
                     }
                 }
                 button { class: "primary", if edit.is_some() { {t("common.save")} } else { {t("write.send")} } }

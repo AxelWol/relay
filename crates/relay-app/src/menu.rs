@@ -1,7 +1,7 @@
 //! The menu "•••" at each conversation in the list. Its place, its keys and the focus are in
 //! `menu.js`, which both clients share.
 
-use crate::{cards::CardOf, dom, face::Face, people::AddPeople, settings::often, store::*, texts::{t, tn, tv}, ui::*};
+use crate::{cards::CardOf, dom, face::Face, people::AddPeople, requests::block, settings::often, store::*, texts::{t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{prefs::Change, view::ChannelView};
 use relay_proto::{CategoryId, ChannelId, ChannelNotify, TeamInfo};
@@ -101,6 +101,9 @@ fn OpenMenu(c: ChannelView, button: String, task: Task, onclose: EventHandler<()
         Ok(())
     }));
     let app = notify.app.map(|n| n.to_string()).unwrap_or_default();
+    let own = me();
+    let others: Vec<_> = c.info.members.iter().filter(|m| c.info.kind == relay_proto::ChannelKind::Direct && !c.blocked && !m.bot && own.as_ref() != Some(&m.user)).cloned().collect();
+    let one = if others.len() == 1 { others.into_iter().next() } else { None };
     let back = rsx! { Entry { back: true, onclick: move |()| page.set(Page::Main), {t("common.back")} } };
     rsx! {
         div { id: "{id}", class: "menu", popover: "manual", role: "menu", aria_label: tv("menu.title", &[("name", &c.title)]),
@@ -124,6 +127,7 @@ fn OpenMenu(c: ChannelView, button: String, task: Task, onclose: EventHandler<()
                     Entry { more: true, onclick: move |()| page.set(Page::Notify), {t("set.notices")} }
                     if c.can.add && !c.info.archived { Entry { onclick: move |()| ondialog.call(What::Add), {t("add.title")} " …" } }
                     Entry { onclick: move |()| run(Box::pin(prefer(Change::Archive { channel: ch, on: true }))), {t("archive.put")} }
+                    if let Some(m) = one { Entry { onclick: move |()| { block(m.user.to_string(), &m.display_name, task, dom::relay_menu_back); onclose.call(()) }, {t("block.do")} " …" } }
                     if !c.is_chat() { Entry { onclick: move |()| onleave.call(()), {t("details.leave")} " …" } }
                 },
             }

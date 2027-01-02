@@ -61,6 +61,14 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
           </li>
         ))}
       </ul>
+      {!!c.info.invited?.length && (
+        <ul className="plain-list">{c.info.invited.map((i) => (
+          <li key={i.user} className="row">
+            <span className="grow">{i.display_name}<br /><span className="quiet small">{short(i.user)}</span></span><span className="tag">{t('req.asked')}</span>
+            {c.can.remove && <IconButton icon="close" label={t('details.remove', { name: i.display_name })} onClick={() => void change(() => core.remove_member(c.id, i.user))} />}
+          </li>
+        ))}</ul>
+      )}
       {c.info.member_count > 20 && <More list={list} />}
       {c.can.add && !channel && <button onClick={() => setAdding(true)}>{t('add.title')} …</button>}
       {adding && <AddPeople c={c} onClose={() => setAdding(false)} />}

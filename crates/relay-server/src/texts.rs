@@ -48,6 +48,7 @@ mod tests {
         let made = ["mail.address", "mail.address_subject", "mail.password", "mail.password_subject"];
         for l in languages.iter().map(String::as_str) {
             for k in used.iter().chain(&made) { assert!(TEXTS[l].contains_key(*k), "{l}: {k}"); }
+            for k in relay_proto::NoteKind::ALL { assert!(TEXTS[l].contains_key(&format!("note.{}", k.as_str())), "{l}: {}", k.as_str()); }
         }
         assert_eq!(text("fr-CA", "mail.hello", &[("name", "Zoé")]), "Bonjour Zoé,");
         assert_eq!(text("ja", "mail.hello", &[("name", "Zoé")]), text("en", "mail.hello", &[("name", "Zoé")]));

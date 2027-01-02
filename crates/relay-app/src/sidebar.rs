@@ -1,6 +1,6 @@
 //! List of conversations, new channels, teams, search.
 
-use crate::{ui::Group as Boxed, admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, menu::{ListMenu, Menu, MenuButton}, platform, people::*, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
+use crate::{ui::Group as Boxed, admin::Admin, arrange::{ArchiveDialog, ArrangeDialog}, face::{Face, Logo}, lists::*, menu::{ListMenu, Menu, MenuButton}, platform, people::*, requests::{Notes, RequestsDialog}, settings::Settings, store::*, texts::{date_time, t, tn, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{prefs::Change, view::{ChannelView, SearchResult}};
 use relay_proto::*;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Open { Me, Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Security, Admin }
+enum Open { Me, Requests, Archive, Arrange, Message, Channel, Discover, Teams, Search, Settings, Security, Admin }
 
 /// Above 99 the number would only get wider.
 fn capped(n: usize) -> String { if n > 99 { "99+".into() } else { n.to_string() } }
@@ -123,6 +123,8 @@ pub fn Sidebar() -> Element {
             if may { button { class: "primary new", onclick: move |_| dialog.set(Some(Open::Message)), {t("side.new_message")} } }
             div { class: "lists",
                 ListMenu { menu, teams: list.clone() }
+                Notes { onsecurity: move |()| dialog.set(Some(Open::Security)) }
+                if !s.requests.is_empty() { button { class: "entry news requests", aria_haspopup: "dialog", onclick: move |_| dialog.set(Some(Open::Requests)), Icon { name: "add", size: "22" } span { class: "grow", {t("req.title")} } span { class: "badge", "{s.requests.len()}" } } }
                 if newcomer { p { class: "hint", {t("side.newcomer")} } }
                 else if s.channels.is_empty() { p { {t("side.empty")} } }
                 for (folded, id, name, list) in groups {
@@ -149,6 +151,7 @@ pub fn Sidebar() -> Element {
             }
             match dialog() {
                 Some(Open::Me) => rsx! { PersonDialog { who: Someone { user: s.me.user.clone(), name: s.me.display_name.clone() }, onclose: close } },
+                Some(Open::Requests) => rsx! { RequestsDialog { onclose: close } },
                 Some(Open::Archive) => rsx! { ArchiveDialog { onclose: close } },
                 Some(Open::Arrange) => rsx! { ArrangeDialog { onclose: close } },
                 Some(Open::Message) => rsx! { NewMessage { onclose: close } },
@@ -182,7 +185,7 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let go = move |()| task.run(async move {
         let r = CreateChannel {
             kind: ChannelKind::Channel, team: team.peek().parse().ok(), name: val(name), topic: val(topic), visibility, level: *level.peek(),
-            federated: *fed.peek() && can_fed, members: vec![], newcomers: *fresh.peek() && visibility == Visibility::Public, keys_stay: *stay.peek() && *level.peek() == SecurityLevel::Confidential,
+            federated: *fed.peek() && can_fed, members: vec![], intro: String::new(), newcomers: *fresh.peek() && visibility == Visibility::Public, keys_stay: *stay.peek() && *level.peek() == SecurityLevel::Confidential,
         };
         let id = client()?.create_channel(r).await?;
         onclose.call(());

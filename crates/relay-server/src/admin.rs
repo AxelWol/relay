@@ -2,9 +2,9 @@
 //! here gives access to messages.
 
 use crate::{App, Shared, auth::{Auth, Input}, error::{Answer, fail}, routes::{Confirm, DONE, Done, confirm}};
-use axum::{Json, Router, extract::{DefaultBodyLimit, Path, Query, State}, routing::{get, patch, post, put}};
+use axum::{Json, Router, extract::{DefaultBodyLimit, Path, Query, State}, routing::{delete, get, patch, post, put}};
 use relay_proto::*;
-use relay_store::{AuditEntry, ChannelRow, Effective, Letter, ManageChannel, TeamRow, User};
+use relay_store::{AuditEntry, ReportRow, ChannelRow, Effective, Letter, ManageChannel, TeamRow, User};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +23,8 @@ pub fn router() -> Router<Shared> {
         .route("/v1/admin/channels/{id}", patch(manage_channel))
         .route("/v1/admin/channels/{id}/delete", post(delete_channel))
         .route("/v1/admin/audit", get(audit))
+        .route("/v1/admin/reports", get(reports))
+        .route("/v1/admin/reports/{id}", delete(resolve_report))
         .route("/v1/admin/logo", put(set_logo).layer(DefaultBodyLimit::max(1024 * 1024)))
         .route("/v1/admin/mail-test", post(mail_test))
 }
@@ -87,9 +89,18 @@ impl List {
 async fn overview(State(app): S, _: Admin) -> Answer<Json<Value>> {
     let newcomers = app.store.accounts(&Filter { role: Some(ServerRole::Newcomer), blocked: Some(false), limit: Some(1), ..Default::default() }).await?.total;
     Ok(Json(json!({
-        "version": env!("CARGO_PKG_VERSION"), "stats": app.store.stats().await?, "newcomers": newcomers, "crypto_profile": app.cfg.profile,
+        "version": env!("CARGO_PKG_VERSION"), "reports": app.store.open_reports().await?.len(), "stats": app.store.stats().await?, "newcomers": newcomers, "crypto_profile": app.cfg.profile,
         "mail": app.cfg.mail.as_ref().map(|m| &m.from), "last_backup": app.store.setting::<Value>("last_backup").await?, "org_recovery": app.store.setting::<Value>("org_recovery").await?.is_some(),
     })))
+}
+async fn reports(State(app): S, _: Admin) -> Answer<Json<Vec<ReportRow>>> {
+    Ok(Json(app.store.open_reports().await?))
+}
+/// Done with it. What it quotes is deleted.
+async fn resolve_report(State(app): S, a: Admin, Path(id): Path<uuid::Uuid>) -> Done {
+    app.store.resolve_report(id).await?;
+    a.log(&app, "report.resolved", id, json!({})).await?;
+    DONE
 }
 async fn settings(State(app): S, _: Admin) -> Json<Value> {
     Json(json!({ "settings": *app.store.settings(), "effective": app.effective() }))

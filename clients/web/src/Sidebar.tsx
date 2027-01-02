@@ -10,10 +10,11 @@ import { NewMessage, PersonDialog, PersonPicker, short } from './People';
 import { Admin } from './Admin';
 import { ListMenu, type MenuAt, MenuButton } from './ListMenu';
 import { GroupAccess, More, usePages } from './Lists';
+import { Notes, RequestsDialog } from './Requests';
 import { SearchDialog } from './Search';
 import { Settings } from './Settings';
 
-type Open = 'me' | 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings' | 'security';
+type Open = 'me' | 'requests' | 'admin' | 'archive' | 'arrange' | 'message' | 'channel' | 'discover' | 'teams' | 'search' | 'settings' | 'security';
 
 export function useTeams() {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
@@ -133,6 +134,8 @@ export function Sidebar() {
       {may && <button className="primary new" onClick={() => setDialog('message')}>{t('side.new_message')}</button>}
       <div className="lists">
         <ListMenu at={menu} teams={teams} onClose={() => setMenu(undefined)} />
+        <Notes list={snapshot.notes} onSecurity={() => setDialog('security')} />
+        {snapshot.requests.length > 0 && <button className="entry news requests" aria-haspopup="dialog" onClick={() => setDialog('requests')}><Icon name="add" size={22} /><span className="grow">{t('req.title')}</span><span className="badge">{snapshot.requests.length}</span></button>}
         {newcomer && <p className="hint">{t('side.newcomer')}</p>}
         {!newcomer && !snapshot.channels.length && <p>{t('side.empty')}</p>}
         {groups.filter((g) => g[2].length).map(([id, name, list]) => (
@@ -158,6 +161,7 @@ export function Sidebar() {
         {me?.org_recovery && <button className="link small full" onClick={() => setDialog('security')}>{t('side.recoverable')}</button>}
       </footer>
       {dialog === 'me' && <PersonDialog user={snapshot.me.user} name={snapshot.me.display_name} onClose={close} />}
+      {dialog === 'requests' && <RequestsDialog onClose={close} />}
       {dialog === 'message' && <NewMessage onClose={close} />}
       {dialog === 'channel' && <NewChannelDialog teams={teams} onClose={close} />}
       {dialog === 'discover' && <Discover onClose={close} />}

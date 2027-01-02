@@ -38,10 +38,13 @@ pub struct PluginRow {
 pub struct ReportRow {
     pub id: Uuid,
     pub reporter: String,
-    pub channel: ChannelId,
-    pub event: EventId,
+    pub channel: Option<ChannelId>,
+    pub event: Option<EventId>,
+    /// Address of the person the report is about; empty if nobody was named.
+    pub accused: String,
     pub reason: String,
     pub excerpt: Option<String>,
+    pub messages: Vec<Reported>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -194,20 +197,32 @@ impl Store {
         Ok((ChannelId(r.try_get("channel_id")?), r.try_get("name")?))
     }
 
-    pub async fn add_report(&self, by: &UserAddr, r: &Report) -> Result<()> {
+    /// `messages`: what the server has found out about the messages in the report.
+    pub async fn add_report(&self, by: &UserAddr, r: &Report, messages: &[Reported]) -> Result<()> {
         if r.reason.trim().is_empty() || r.reason.len() > 2000 || r.excerpt.as_ref().is_some_and(|e| e.len() > MAX_BODY_BYTES) {
             return Err(StoreError::invalid("a report needs a short reason"));
         }
-        sqlx::query("INSERT INTO reports (id,channel_id,event_id,reporter,reason,excerpt) VALUES ($1,$2,$3,$4,$5,$6)").bind(Uuid::now_v7()).bind(r.channel.0).bind(r.event.0).bind(by.to_string()).bind(&r.reason).bind(&r.excerpt).execute(&self.pool).await?;
+        // For messages, the server knows who wrote them, whatever the report says.
+        let writer: Option<String> = match (r.channel, r.event) {
+            (Some(c), Some(e)) => sqlx::query_scalar("SELECT sender FROM events WHERE channel_id = $1 AND id = $2").bind(c.0).bind(e.0).fetch_optional(&self.pool).await?,
+            _ => None,
+        };
+        let accused = writer.or_else(|| r.accused.as_ref().map(UserAddr::to_string)).unwrap_or_default();
+        sqlx::query("INSERT INTO reports (id,channel_id,event_id,reporter,reason,excerpt,accused,messages) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)").bind(Uuid::now_v7()).bind(r.channel.map(|c| c.0)).bind(r.event.map(|e| e.0)).bind(by.to_string()).bind(&r.reason).bind(&r.excerpt).bind(accused).bind(Json(messages)).execute(&self.pool).await?;
         Ok(())
+    }
+    /// One event, for checking a report.
+    pub async fn event(&self, channel: ChannelId, id: EventId) -> Result<Event> {
+        crate::channels::event_row(&sqlx::query("SELECT * FROM events WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(id.0).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?)
     }
     pub async fn open_reports(&self) -> Result<Vec<ReportRow>> {
         sqlx::query("SELECT * FROM reports WHERE resolved_at IS NULL ORDER BY created_at").fetch_all(&self.pool).await?.iter().map(|r| Ok(ReportRow {
-            id: r.try_get("id")?, reporter: r.try_get("reporter")?, channel: ChannelId(r.try_get("channel_id")?), event: EventId(r.try_get("event_id")?), reason: r.try_get("reason")?, excerpt: r.try_get("excerpt")?, created_at: r.try_get("created_at")?,
+            id: r.try_get("id")?, reporter: r.try_get("reporter")?, channel: r.try_get::<Option<Uuid>, _>("channel_id")?.map(ChannelId), event: r.try_get::<Option<Uuid>, _>("event_id")?.map(EventId), accused: r.try_get("accused")?,
+            reason: r.try_get("reason")?, excerpt: r.try_get("excerpt")?, messages: r.try_get::<Json<Vec<Reported>>, _>("messages")?.0, created_at: r.try_get("created_at")?,
         })).collect()
     }
     pub async fn resolve_report(&self, id: Uuid) -> Result<()> {
-        let n = sqlx::query("UPDATE reports SET resolved_at = now(), excerpt = NULL WHERE id = $1 AND resolved_at IS NULL").bind(id).execute(&self.pool).await?.rows_affected();
+        let n = sqlx::query("UPDATE reports SET resolved_at = now(), excerpt = NULL, messages = '[]' WHERE id = $1 AND resolved_at IS NULL").bind(id).execute(&self.pool).await?.rows_affected();
         if n == 0 { Err(StoreError::NotFound) } else { Ok(()) }
     }
 }

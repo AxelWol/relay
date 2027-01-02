@@ -34,9 +34,9 @@ async fn accounts_sign_in_and_lockout() {
     let (real, fake) = (s.prelogin("anna").await.unwrap(), s.prelogin("nobody").await.unwrap());
     assert_eq!(real.credentials.iter().map(|c| c.kind).collect::<Vec<_>>(), fake.credentials.iter().map(|c| c.kind).collect::<Vec<_>>());
     assert_eq!(fake.credentials, s.prelogin("nobody").await.unwrap().credentials);
-    assert!(matches!(s.login(&login("nobody", 1, None)).await.unwrap(), LoginOutcome::Denied));
+    assert!(matches!(s.login(&login("nobody", 1, None), "net").await.unwrap(), LoginOutcome::Denied { .. }));
 
-    match s.login(&login("anna", 1, None)).await.unwrap() {
+    match s.login(&login("anna", 1, None), "net").await.unwrap() {
         LoginOutcome::Ok { sealed_account_key, .. } => assert_eq!(sealed_account_key, B64(vec![1; 96])),
         o => panic!("{o:?}"),
     }
@@ -44,15 +44,20 @@ async fn accounts_sign_in_and_lockout() {
     let now = chrono::Utc::now().timestamp() as u64;
     assert!(s.enable_totp(anna.id, &secret, "000000x").await.is_err());
     s.enable_totp(anna.id, &secret, &relay_crypto::totp::code_at(&secret, now - 30)).await.unwrap();
-    assert!(matches!(s.login(&login("anna", 1, None)).await.unwrap(), LoginOutcome::TotpNeeded));
+    assert!(matches!(s.login(&login("anna", 1, None), "net").await.unwrap(), LoginOutcome::TotpNeeded));
     let code = relay_crypto::totp::code_at(&secret, chrono::Utc::now().timestamp() as u64);
-    assert!(matches!(s.login(&login("anna", 1, Some(code.clone()))).await.unwrap(), LoginOutcome::Ok { .. }));
-    assert!(matches!(s.login(&login("anna", 1, Some(code))).await.unwrap(), LoginOutcome::Denied), "a code works only once");
+    assert!(matches!(s.login(&login("anna", 1, Some(code.clone())), "net").await.unwrap(), LoginOutcome::Ok { .. }));
+    assert!(matches!(s.login(&login("anna", 1, Some(code)), "net").await.unwrap(), LoginOutcome::Denied { .. }), "a code works only once");
 
     for _ in 0..5 {
-        s.login(&login("ben", 9, None)).await.unwrap();
+        s.login(&login("ben", 9, None), "net").await.unwrap();
     }
-    assert!(matches!(s.login(&login("ben", 1, None)).await.unwrap(), LoginOutcome::Locked), "guessing pauses the account");
+    assert!(matches!(s.login(&login("ben", 1, None), "net").await.unwrap(), LoginOutcome::Locked), "guessing pauses the account");
+    assert!(matches!(s.login(&login("ben", 1, None), "elsewhere").await.unwrap(), LoginOutcome::Ok { .. }), "but not for its owner in another network");
+    for _ in 0..5 {
+        s.login(&login("nobody", 9, None), "net").await.unwrap();
+    }
+    assert!(matches!(s.login(&login("nobody", 1, None), "net").await.unwrap(), LoginOutcome::Locked), "unknown names pause in the same way");
 
     let token = s.create_session(anna.id, None, "Laptop").await.unwrap();
     assert_eq!(s.session(&token).await.unwrap().user.info.user, anna.info.user);
@@ -222,7 +227,7 @@ async fn keys_are_single_use_and_vault_is_stable() {
     let device = DeviceId(sqlx::query_scalar("SELECT id FROM devices").fetch_one(&s.pool).await.unwrap());
     s.add_key_packages(device, &KeyPackageUpload { packages: vec![B64(vec![1]), B64(vec![2])], last_resort: Some(B64(vec![9])), replace: false }).await.unwrap();
     let mut got = vec![];
-    for r in futures(4, |_| { let s = s.clone(); async move { s.claim_keys("anna").await } }).await {
+    for r in futures(4, |_| { let s = s.clone(); async move { s.claim_keys("anna", true).await } }).await {
         got.push(r.unwrap().devices[0].key_package.0[0]);
     }
     got.sort();
@@ -247,11 +252,11 @@ async fn old_keys_are_renewed_and_never_handed_out() {
     // A quiet device: nobody used its keys.
     age(61, "true").await;
     assert_eq!(s.key_package_count(device).await.unwrap(), 0, "time for new ones");
-    assert_eq!(s.claim_keys("anna").await.unwrap().devices[0].key_package.0, [1], "but still good");
+    assert_eq!(s.claim_keys("anna", true).await.unwrap().devices[0].key_package.0, [1], "but still good");
     age(84, "NOT last_resort").await;
-    assert_eq!(s.claim_keys("anna").await.unwrap().devices[0].key_package.0, [99]);
+    assert_eq!(s.claim_keys("anna", true).await.unwrap().devices[0].key_package.0, [99]);
     age(84, "true").await;
-    assert!(s.claim_keys("anna").await.unwrap().devices.is_empty());
+    assert!(s.claim_keys("anna", true).await.unwrap().devices.is_empty());
     assert_eq!(s.add_key_packages(device, &upload()).await.unwrap(), 40);
     // The reusable one counts as well.
     age(61, "last_resort").await;
@@ -315,7 +320,7 @@ async fn no_change_of_a_profile_gets_lost() {
     let face = SetAvatar::Drawn { seed: "k7".into() };
     let (picture, done, ()) = tokio::join!(
         b.store.set_avatar(&ben, &face),
-        async { pause().await; b.store.profile_told("a.test", &told).await },
+        async { pause().await; b.store.profile_told("a.test", &told, true).await },
         async { pause().await; pause().await; hold.commit().await.unwrap() },
     );
     picture.unwrap();
@@ -323,7 +328,7 @@ async fn no_change_of_a_profile_gets_lost() {
     let news = b.store.profile_news("a.test").await.unwrap();
     assert_eq!(news.len(), 1, "the picture still has to be delivered");
     assert_eq!(news[0].info.avatar, Some(Avatar::Drawn("k7".into())));
-    b.store.profile_told("a.test", &news[0]).await.unwrap();
+    b.store.profile_told("a.test", &news[0], true).await.unwrap();
     assert!(b.store.profile_news("a.test").await.unwrap().is_empty());
     a.close().await;
     b.close().await;

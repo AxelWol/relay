@@ -75,7 +75,9 @@ impl Store {
         let mut out = vec![];
         for r in rows {
             let id = ChannelId(r.try_get("id")?);
-            let channel = self.channel(id).await?;
+            let mut channel = self.channel(id).await?;
+            let hidden = self.hides_picture(&channel.members.iter().filter(|m| m.avatar.is_some()).map(|m| m.user.clone()).collect::<Vec<_>>()).await?;
+            for m in channel.members.iter_mut().filter(|m| m.user.server() == self.server && hidden.iter().any(|h| h == m.user.name())) { m.avatar = None; }
             let present = channel.members.iter().any(|m| m.user.server() == server);
             // Somebody who left gets the new member list, but no further messages.
             let events = if present { self.events(id, r.try_get("seq")?, None, 200).await? } else { vec![] };
@@ -145,7 +147,9 @@ impl Store {
             .bind(ch.id.0).bind(clean_name(&ch.name).unwrap_or_default()).bind(ch.topic.chars().take(500).collect::<String>()).bind(ch.archived)
             .bind(ch.retention_days.map(|d| d as i32)).bind(ch.epoch.map(|e| e as i64)).execute(&mut *tx).await?.rows_affected() > 0;
 
-        let ours: Vec<&str> = ch.members.iter().filter_map(|m| self.local(&m.user)).collect();
+        // Only those of our people who have agreed to be in the channel.
+        let agreed = self.welcome_in(&mut tx, ch, &p.events).await?;
+        let ours: Vec<&str> = agreed.iter().map(|u| u.name()).collect();
         // How our own people are called and look is decided here, not at the other server.
         let ours: HashMap<String, (String, Option<String>)> = sqlx::query_as::<_, (String, String, Option<String>)>("SELECT username, display_name, avatar FROM users WHERE username = ANY($1) AND NOT erased").bind(&ours).fetch_all(&mut *tx).await?
             .into_iter().map(|(u, n, a)| (u, (n, a))).collect();
@@ -165,6 +169,14 @@ impl Store {
             .bind(ch.id.0).bind(&keep).bind(column(|m| m.user.server().into())).bind(&names)
             .bind(column(|m| m.role.as_str().into())).bind(flag(|m| m.bot)).bind(flag(|m| m.guest)).bind(&avatars).execute(&mut *tx).await?.rows_affected() > 0;
         changed |= sqlx::query("DELETE FROM channel_members WHERE channel_id = $1 AND NOT member = ANY($2)").bind(ch.id.0).bind(&keep).execute(&mut *tx).await?.rows_affected() > 0;
+        let asked = crate::Store::invited(&mut tx, ch.id).await?;
+        if asked.iter().map(|i| (&i.user, &i.display_name)).ne(ch.invited.iter().map(|i| (&i.user, &i.display_name))) {
+            changed = true;
+            sqlx::query("DELETE FROM invited WHERE channel_id = $1").bind(ch.id.0).execute(&mut *tx).await?;
+            for i in ch.invited.iter().take(1000) {
+                sqlx::query("INSERT INTO invited (channel_id,member,display_name,role,by_addr,at) VALUES ($1,$2,$3,'member','',$4) ON CONFLICT DO NOTHING").bind(ch.id.0).bind(i.user.to_string()).bind(clean_name(&i.display_name).unwrap_or_else(|| i.user.name().into())).bind(i.at).execute(&mut *tx).await?;
+            }
+        }
         if changed { bump(&mut tx, ch.id).await? } else { notify(&mut tx, ch.id).await? }
         tx.commit().await?;
         Ok(PushAnswer { have_seq: have })

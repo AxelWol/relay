@@ -16,6 +16,11 @@ pub mod state;
 pub mod storage;
 pub mod transcript;
 pub mod view;
+pub mod people;
+pub mod lock;
+pub mod measure;
+pub mod scam;
+pub mod scrub;
 mod zip;
 #[cfg(target_arch = "wasm32")]
 pub mod web;

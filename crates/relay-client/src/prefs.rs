@@ -5,6 +5,7 @@
 //! was offline adds its steps to whatever the others did meanwhile, and nothing gets lost.
 
 use crate::{Client, Error, Result, state::{Pin, State}};
+use chrono::{DateTime, Utc};
 use relay_crypto::{Key, primitives};
 use relay_proto::*;
 use reqwest::Method;
@@ -17,6 +18,7 @@ const MAX_CATEGORIES: usize = 50;
 const MAX_FOLDED: usize = 200;
 /// The server takes settings of 512 KiB.
 const MAX_CHANNELS: usize = 1500;
+const MAX_CONTACTS: usize = 2000;
 /// Each try that fails means that another device got through.
 const TRIES: usize = 20;
 
@@ -41,6 +43,14 @@ pub struct Prefs {
     /// What encrypted conversations were like when a device of this person first saw them. So a
     /// server cannot tell something else to the next device.
     pub channels: BTreeMap<ChannelId, Promise>,
+    /// Take place, time and device out of files before they are sent. On unless it is `false`.
+    pub strip: Option<bool>,
+    /// When pictures and videos load by themselves: `always`, `wifi`, `tap` or `contacts`.
+    pub media: Option<String>,
+    /// The server may search open channels. Otherwise this device does it. On unless it is `false`.
+    pub server_search: Option<bool>,
+    /// People whose request was accepted or to whom this person has written first, and when.
+    pub contacts: BTreeMap<UserAddr, DateTime<Utc>>,
     /// Whatever a newer version of Relay keeps here stays untouched.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -81,6 +91,11 @@ pub enum Change {
     Fold { group: String, on: bool },
     Verified { user: UserAddr, key: B64, on: bool },
     Channel { channel: ChannelId, is: Promise },
+    Strip { on: bool },
+    Media { when: String },
+    ServerSearch { on: bool },
+    /// `None`: no longer.
+    Contact { user: UserAddr, at: Option<DateTime<Utc>> },
     /// After the server lost newer settings with an old backup.
     Everything { prefs: Box<Prefs> },
 }
@@ -130,6 +145,16 @@ impl Prefs {
             Change::Channel { channel, is } => if let Some(p) = self.channels.get_mut(channel) {
                 (p.level, p.keys_stay) = (p.level.max(is.level), p.keys_stay || is.keys_stay);
             } else if self.channels.len() < MAX_CHANNELS { self.channels.insert(*channel, is.clone()); },
+            Change::Strip { on } => self.strip = Some(*on),
+            Change::Media { when } => self.media = Some(when.clone()),
+            Change::ServerSearch { on } => self.server_search = Some(*on),
+            Change::Contact { user, at: None } => { self.contacts.remove(user); }
+            Change::Contact { user, at: Some(at) } => {
+                let first = self.contacts.get(user).copied().unwrap_or(*at).min(*at);
+                self.contacts.insert(user.clone(), first);
+                // The oldest have been known for so long that they will be met again.
+                while self.contacts.len() > MAX_CONTACTS && let Some(u) = self.contacts.iter().min_by_key(|(_, at)| **at).map(|(u, _)| u.clone()) { self.contacts.remove(&u); }
+            }
             Change::Everything { prefs } => *self = (**prefs).clone(),
         }
     }
@@ -261,6 +286,7 @@ fn checked(c: Change) -> Result<Change> {
             Change::Category { id, name }
         }
         Change::Theme { theme } if !["auto", "light", "dark"].contains(&theme.as_str()) => return Err(Error::Invalid("theme", "unknown theme")),
+        Change::Media { when } if !["always", "wifi", "tap", "contacts"].contains(&when.as_str()) => return Err(Error::Invalid("media", "unknown choice")),
         Change::Fold { group, .. } if group.is_empty() || group.len() > 64 => return Err(Error::Invalid("group", "unknown group")),
         c => c,
     })

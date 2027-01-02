@@ -1,6 +1,6 @@
 //! Profile, display, security, devices, data.
 
-use crate::{auth::{RecoveryCode, apply_look, set_language}, cards::MyCardForm, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
+use crate::{auth::{RecoveryCode, apply_look, set_language}, cards::MyCardForm, confirm::confirmed, dom, face::FaceSettings, lists::GroupChoice, platform::{self, Saved}, privacy::PrivacyArea, secret::*, store::*, texts::{LANG, Lang, date_time, t, tv}, ui::*};
 use dioxus::prelude::*;
 use relay_client::{EarlierKeys, Secret, prefs::Change};
 use relay_proto::{CredentialKind, DefaultNotify, DeviceInfo, GroupId, Notify, OrgRecoveryInfo};
@@ -14,13 +14,14 @@ pub fn Settings(#[props(default = "profile")] at: &'static str, onclose: EventHa
     use_hook(|| go(async move { let _ = load_me().await; if let Ok(m) = mail_settings().await { mail.set(m) } }));
     if SNAPSHOT.read().is_none() { return rsx! {} }
     let cards = SNAPSHOT.read().as_ref().is_some_and(|s| s.server.cards);
-    let areas: Vec<_> = ["profile", "card", "look", "notices", "security", "devices", "data"].into_iter().filter(|id| cards || *id != "card").map(|id| Area { id, label: t(&format!("set.{id}")), apart: id == "security" }).collect();
+    let areas: Vec<_> = ["profile", "card", "look", "notices", "privacy", "security", "devices", "data"].into_iter().filter(|id| cards || *id != "card").map(|id| Area { id, label: t(&format!("set.{id}")), apart: id == "privacy" }).collect();
     rsx! {
         Panes { title: t("set.title"), areas, area, onclose,
             match area() {
                 "card" => rsx! { MyCardForm {} },
                 "look" => rsx! { Look {} },
                 "notices" => rsx! { Notices { mail } MailAddress { mail } },
+                "privacy" => rsx! { PrivacyArea { area } },
                 "security" => rsx! { Security { mail, onmail: move |()| area.set("notices") } Earlier {} },
                 "devices" => rsx! { Devices {} },
                 "data" => rsx! { Data {} },
@@ -256,7 +257,7 @@ fn EarlierEntry(k: EarlierKeys, reload: Later) -> Element {
             p { {tv("set.earlier_text", &[("date", &at)])} }
             p { role: "status", if done() { {t("set.earlier_done")} } }
             Form { task, submit: t("set.earlier_open"), working: t("auth.deriving"),
-                extra: rsx! { button { r#type: "button", class: "final", onclick: move |_| { let id = id.clone(); ask(t("set.earlier_forget_ask"), t("set.earlier_forget"), move |()| { let id = id.clone(); task.run(async move { api("DELETE", &format!("/v1/me/retired/{}", relay_client::http::escape(&id)), Value::Null).await?; reload.call(()); Ok(()) }) }) }, {t("set.earlier_forget")} } },
+                extra: rsx! { button { r#type: "button", class: "final", onclick: move |_| { let id = id.clone(); ask(t("set.earlier_forget_ask"), t("set.earlier_forget"), move |()| { let id = id.clone(); task.run(async move { let path = format!("/v1/me/retired/{}", relay_client::http::escape(&id)); confirmed(|| api("DELETE", &path, Value::Null)).await?; reload.call(()); Ok(()) }) }) }, {t("set.earlier_forget")} } },
                 onsubmit: move |()| task.run(async move {
                     client()?.open_earlier_keys(&val(keys), &input.read().await?.0).await?;
                     refresh().await;
@@ -281,7 +282,7 @@ fn Org(o: OrgRecoveryInfo) -> Element {
     let text = if yes { tv("set.org_yes", &[("threshold", &o.threshold)]) } else { format!("{} {}", t("set.org_no"), tv("auth.org_recovery_hint", &[("threshold", &o.threshold)])) };
     rsx! {
         Line { title: t("set.org"), text, open: error.is_some(),
-            action: rsx! { button { aria_disabled: "{task.busy}", onclick: move |_| task.run(async move { client()?.allow_org_recovery(!yes).await?; load_me().await }), {t(if yes { "set.org_end" } else { "set.org_allow" })} } },
+            action: rsx! { button { aria_disabled: "{task.busy}", onclick: move |_| task.run(async move { let c = client()?; confirmed(|| c.allow_org_recovery(!yes)).await?; load_me().await }), {t(if yes { "set.org_end" } else { "set.org_allow" })} } },
             Problem { text: error }
         }
     }
@@ -345,7 +346,7 @@ fn Security(mail: Signal<Option<MailSettings>>, onmail: EventHandler<()>) -> Ele
                         Form { task, submit: t("set.totp_enable"),
                             onsubmit: { let secret = x["secret"].clone(); move |()| { let secret = secret.clone(); task.run(async move {
                                 let code: String = digits.peek().chars().filter(|c| !c.is_whitespace()).collect();
-                                api("POST", "/v1/me/totp", json!({ "secret": secret, "code": code })).await?;
+                                confirmed(|| api("POST", "/v1/me/totp", json!({ "secret": secret, "code": code }))).await?;
                                 finish.call(String::new());
                                 Ok(())
                             }) } },
@@ -428,7 +429,7 @@ fn OtherDevice(d: DeviceInfo, list: Signal<Vec<DeviceInfo>>) -> Element {
     let (busy, error, mut list) = ((task.busy)(), (task.error)(), list);
     let remove = move |()| task.run(async move {
         let c = client()?;
-        c.remove_device(d.id).await?;
+        confirmed(|| c.remove_device(d.id)).await?;
         refresh().await;
         // The settings may be closed by now.
         if let (Ok(new), Ok(mut l)) = (c.devices().await, list.try_write()) { *l = new; }

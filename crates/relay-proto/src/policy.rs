@@ -104,7 +104,7 @@ mod tests {
         ChannelInfo {
             id: ChannelId::new(), hub: "a.org".into(), team: None, kind: ChannelKind::Channel, name: "x".into(),
             topic: String::new(), visibility: vis, level, federated: false, created_by: owner,
-            created_at: chrono::Utc::now(), retention_days: None, archived: false, newcomers: false, keys_stay: false, last_seq: 0, epoch: None,
+            created_at: chrono::Utc::now(), retention_days: None, archived: false, invited: vec![], newcomers: false, keys_stay: false, last_seq: 0, epoch: None,
             members: vec![], member_count: 0,
         }
     }

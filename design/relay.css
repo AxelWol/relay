@@ -266,6 +266,8 @@ form.composer.confidential:focus-within { border-color: var(--seal); }
 .emojis button { padding: 0; border-color: transparent; background: none; font-size: 1.5rem; line-height: 1; content-visibility: auto; contain-intrinsic-size: 2.75rem; }
 .emojis button:hover { background: var(--mist); }
 .files li { padding: 0 0.6rem 0.5rem; }
+/* However many files there are, the button for sending stays in view. */
+.composer .files { max-height: 30vh; overflow-y: auto; }
 
 .details { position: relative; width: 22rem; background: var(--paper); border-inline-start: 1px solid var(--fold); overflow-y: auto; padding: 0 1.2rem 1.5rem; }
 .thread { display: flex; flex-direction: column; padding-bottom: 0; width: 26rem; }
@@ -445,3 +447,23 @@ dialog > header { display: flex; align-items: center; justify-content: space-bet
   .no-print { display: none; }
 }
 ::placeholder { color: var(--quiet); opacity: 1; }
+
+/* The app in the background, if the person wants that: nothing to see, but everything stays open. */
+/* Browsers make dialogs visible again by themselves, so every part has to be named. */
+:root[data-cover] body * { visibility: hidden !important; }
+
+/* People somebody does not know yet. */
+.requests { display: grid; gap: 0.8rem; }
+.requests .with-face p { margin: 0; }
+.hints { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; margin: 0.6rem 0; padding: 0; list-style: none; }
+.hints li { border: 1px solid var(--line); border-radius: 4px; padding: 0.1rem 0.5rem; font-size: 0.95rem; }
+.hints li.warning { border-color: var(--alarm); }
+.intro { margin: 0.6rem 0; border-inline-start: 3px solid var(--line); padding-inline-start: 0.7rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.entry.requests { display: flex; width: 100%; margin-bottom: 0.6rem; }
+.notes { display: grid; gap: 0.6rem; }
+.notes p { margin: 0 0 0.4rem; }
+.stored { margin: 0; }
+.stored > div + div { margin-top: 0.7rem; }
+.stored dt { font-weight: 600; }
+.stored dd { margin: 0; color: var(--quiet); }
+.files .full { flex-basis: 100%; }

@@ -22,7 +22,7 @@ async fn login(s: &TestServer, name: &str) -> Client {
     Client::login(&s.url, disk(), Login { username: name.into(), secret: Secret::Password(PW.into()), totp: None, device_name: "Phone".into(), cookie: false }).await.unwrap()
 }
 fn channel(level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Vorstand".into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Vorstand".into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, intro: String::new(), keys_stay: false, members: vec![] }
 }
 async fn sync(c: &Client) { for _ in 0..6 { if !matches!(c.poll(0).await, Ok(true)) { break } } }
 async fn all(c: &Client, ch: ChannelId) -> Vec<MessageView> { sync(c).await; c.timeline(ch).await.messages }
@@ -286,7 +286,7 @@ async fn an_older_edit_does_not_come_back() {
 async fn a_swapped_file_does_not_open() {
     let s = TestServer::start("a.test").await;
     let (anna, ben, carl, ch) = three(&s, SecurityLevel::Confidential).await;
-    let f = anna.upload(ch, "Rechnung.pdf", "application/pdf", None, b"Konto DE-ALT".to_vec()).await.unwrap();
+    let f = anna.upload(ch, "Rechnung.pdf", "application/pdf", None, b"Konto DE-ALT".to_vec(), false).await.unwrap();
     anna.send(ch, Content::Text { body: "Rechnung".into(), reply_to: None, mentions: vec![], attachments: vec![f] }).await.unwrap();
     let file = |m: Vec<MessageView>| m.into_iter().find(|m| m.body == "Rechnung").unwrap().attachments.remove(0);
     let seen = file(all(&ben, ch).await);

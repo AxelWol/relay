@@ -47,12 +47,13 @@ export async function person(browser: Browser, name: string, invite?: string) {
 /** The folder of the throw-away server. Missing when the tests run against another server. */
 export const DEV = process.env['RELAY_DEV_DIR'];
 export const administrator = (browser: Browser) => person(browser, 'Ada', readFileSync(`${DEV}/invite`, 'utf8'));
-/** The code in the newest e-mail to this address, after `before` earlier ones. */
+/** The code in the newest e-mail with one to this address, after `before` earlier ones. */
 export async function mailCode(address: string, before = 0): Promise<string> {
+  const code = /^\s*(\w{5}-\w{5})\s*$/m;
   const letters = () => readdirSync(DEV ?? '').filter((f) => f.endsWith('.txt')).toSorted((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
-    .map((f) => readFileSync(`${DEV}/${f}`, 'utf8')).filter((l) => l.includes(`<${address}>`));
+    .map((f) => readFileSync(`${DEV}/${f}`, 'utf8')).filter((l) => l.includes(`<${address}>`) && code.test(l));
   await expect.poll(() => letters().length).toBeGreaterThan(before);
-  return /^\s*(\w{5}-\w{5})\s*$/m.exec(letters().at(-1) ?? '')?.[1] ?? '';
+  return code.exec(letters().at(-1) ?? '')?.[1] ?? '';
 }
 /** Goes to one area of a dialog. On phones, the names of the areas are behind a button. */
 export async function area(d: Locator, name: string) {

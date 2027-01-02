@@ -11,7 +11,14 @@ pub struct Blob {
 }
 
 impl Store {
+    /// Bytes that somebody has uploaded and not deleted.
+    pub async fn space_used(&self, by: &UserAddr) -> Result<i64> {
+        Ok(sqlx::query_scalar("SELECT coalesce(sum(size), 0)::bigint FROM blobs WHERE uploader = $1").bind(by.to_string()).fetch_one(&self.pool).await?)
+    }
     pub async fn add_blob(&self, id: BlobId, channel: ChannelId, by: &UserAddr, size: i64) -> Result<()> {
+        if self.space_used(by).await? + size > self.rules.space {
+            return Err(StoreError::NoSpace(format!("your files would need more than {} MB; please delete some first", self.rules.space / 1024 / 1024)));
+        }
         sqlx::query("INSERT INTO blobs (id,channel_id,uploader,size) VALUES ($1,$2,$3,$4)").bind(id.0).bind(channel.0).bind(by.to_string()).bind(size).execute(&self.pool).await?;
         Ok(())
     }

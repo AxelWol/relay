@@ -43,7 +43,11 @@ impl Store {
             return Err(StoreError::invalid("the device certificate does not match the account"));
         }
         let mut tx = self.pool.begin().await?;
-        let Some(u) = sqlx::query("SELECT * FROM users WHERE username = $1 AND NOT deactivated AND NOT erased FOR UPDATE").bind(addr.name()).fetch_optional(&mut *tx).await? else { return Ok(ResetOutcome::Denied) };
+        let Some(u) = sqlx::query("SELECT * FROM users WHERE username = $1 AND NOT deactivated AND NOT erased FOR UPDATE").bind(addr.name()).fetch_optional(&mut *tx).await? else {
+            // The same work as for an account with a wrong code.
+            self.try_code(&mut tx, Uuid::nil(), CodeFor::Password, &r.code).await?;
+            return Ok(ResetOutcome::Denied);
+        };
         let id: Uuid = u.try_get("id")?;
         if self.try_code(&mut tx, id, CodeFor::Password, &r.code).await?.is_none() {
             tx.commit().await?;
@@ -69,8 +73,9 @@ impl Store {
         for q in ["DELETE FROM credentials WHERE user_id = $1", "DELETE FROM vault WHERE user_id = $1", "DELETE FROM sessions WHERE user_id = $1", "DELETE FROM devices WHERE user_id = $1", "DELETE FROM email_codes WHERE user_id = $1"] {
             sqlx::query(q).bind(id).execute(&mut *tx).await?;
         }
-        sqlx::query("UPDATE users SET identity_key = $2, sealed_identity = $3, org_recovery = $4, preferences = NULL, preferences_version = 0, failed_logins = 0, locked_until = NULL, totp_last_step = $5 WHERE id = $1")
+        sqlx::query("UPDATE users SET identity_key = $2, sealed_identity = $3, org_recovery = $4, preferences = NULL, preferences_version = 0, totp_last_step = $5 WHERE id = $1")
             .bind(id).bind(&r.identity_key.0).bind(&r.sealed_identity.0).bind(r.org_recovery.as_ref().map(|b| &b.0)).bind(step).execute(&mut *tx).await?;
+        self.forget_tries(&mut tx, &[addr.name().to_owned()]).await?;
         for c in &r.credentials {
             self.insert_credential(&mut tx, id, c).await?;
         }

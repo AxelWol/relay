@@ -26,7 +26,22 @@ export interface ChannelInfo {
   keys_stay: boolean;
   /** In large open channels only a part; `member_count` tells how many there are. */
   members: Member[]; member_count: number;
+  /** Asked, but without an answer so far. Missing if there is nobody. */
+  invited?: { user: string; display_name: string; at: string }[];
 }
+export type Reach = 'everybody' | 'shared' | 'nobody';
+/** What others and the server may do. The server enforces it. */
+export interface Privacy { write_first: Reach; add_me: Reach; found_elsewhere: boolean; profile: 'everybody' | 'shared'; picture_elsewhere: boolean; typing: boolean; mail_names: boolean }
+/** Something to know about a person before trusting them. */
+export type Hint = { kind: 'first_contact' } | { kind: 'young'; days: number } | { kind: 'elsewhere'; server: string } | { kind: 'same_name'; name: string; user: string };
+export type Warning = 'money' | 'code' | 'link' | 'bank' | 'program';
+export interface ContactRequest {
+  request: { channel: string; hub: string; by: UserInfo; since: string | null; kind: 'channel' | 'direct'; name: string; level: Level; intro: string; at: string };
+  hints: Hint[]; common: string[];
+}
+export interface SecurityNote { id: string; kind: string; detail: string; device: string | null; at: string }
+export interface Profile { user: UserInfo; since: string | null }
+export interface StorageFacts { connected: string[]; audit_days: number; session_days: number; used_bytes: number; max_bytes: number }
 export interface Can { post: boolean; add: boolean; remove: boolean; settings: boolean; moderate: boolean; readmit: boolean; renew: boolean }
 export interface ChannelView {
   id: string; title: string; info: ChannelInfo; my_role: Role | null; unread: number; mentions: number; typing: string[];
@@ -51,19 +66,28 @@ export interface ChannelView {
   doubts: { kind: Doubt; user: string | null }[];
   /** The encryption has to be set up anew. */
   broken: boolean;
+  /** In a private conversation: what to know about the other person. */
+  hints: Hint[];
+  /** A conversation with nobody but blocked people. */
+  blocked: boolean;
 }
 export type Doubt = 'missing' | 'order' | 'differs' | 'changed';
 /** A conversation with people or with the welcome bot. Everything else is a channel. */
 export const isChat = (c: ChannelView) => c.info.kind === 'direct' || c.bot;
-export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[] }
+export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[]; privacy: Privacy; requests: ContactRequest[]; blocked: string[]; notes: SecurityNote[] }
 export interface Category { id: string; name: string; channels: string[] }
 /** Personal settings, the same on all devices of a person. */
-export interface Prefs { favourites: string[]; categories: Category[]; archived: string[]; theme: string | null; language: string | null; newest: number | null; folded: string[] }
+export interface Prefs { favourites: string[]; categories: Category[]; archived: string[]; theme: string | null; language: string | null; newest: number | null; folded: string[];
+  /** Remove place, time and device from files; on until somebody switches it off. */
+  strip: boolean | null;
+  /** What loads by itself. Nothing chosen: `contacts`. */
+  media: Media | null; server_search: boolean | null }
+export type Media = 'always' | 'wifi' | 'contacts' | 'tap';
 export type Change =
   | { kind: 'favourite' | 'archive'; channel: string; on: boolean } | { kind: 'category'; id: string; name: string } | { kind: 'remove_category'; id: string }
   | { kind: 'move_category'; id: string; to: number } | { kind: 'sort'; channel: string; category: string | null } | { kind: 'theme'; theme: string }
   | { kind: 'language'; language: string } | { kind: 'newest'; count: number }
-  | { kind: 'fold'; group: string; on: boolean };
+  | { kind: 'fold'; group: string; on: boolean } | { kind: 'strip' | 'server_search'; on: boolean } | { kind: 'media'; when: Media };
 export interface Backup { name: string; messages: number; files: number; missing: number; data: Uint8Array }
 export interface DefaultNotify { app: Notify; mail: Notify }
 export interface Notice { channel: string; title: string; count: number }
@@ -85,6 +109,11 @@ export interface Message {
   gone: { kind: 'deleted' | 'expired' | 'unsigned' } | { kind: 'by'; user: string } | null;
   /** What the clock of the sender said, if the server says something else. */
   written: string | null;
+  /** From somebody this person has blocked. */
+  hidden: boolean;
+  /** From a contact: pictures and films may load by themselves. */
+  trusted: boolean;
+  warnings: Warning[];
 }
 export interface Timeline { messages: Message[]; has_older: boolean }
 export interface SearchResult { channel: string; channel_title: string; archived: boolean; id: string; at: string; sender_name: string; body: string }
@@ -99,6 +128,8 @@ export type Content =
   | { type: 'edit'; target: string; body: string } | { type: 'reaction'; target: string; emoji: string; remove: boolean };
 export interface NewChannel {
   kind: 'channel' | 'direct'; team: string | null; name: string; topic: string; visibility: Visibility; level: Level; federated: boolean; members: string[]; newcomers?: boolean; keys_stay?: boolean;
+  /** For people who do not know this person yet. The servers can read it. */
+  intro?: string;
 }
 
 // ---- Administration ----
@@ -109,6 +140,11 @@ export interface Settings {
   welcome_bot: boolean | null; welcome_message: string | null;
   /** On until somebody switches it off. */
   cards: boolean | null;
+  /** Stricter defaults for everybody. */
+  privacy: Partial<Privacy>;
+}
+export interface ReportRow {
+  id: string; reporter: string; channel: string | null; event: string | null; accused: string; reason: string; excerpt: string | null; messages: { event: string; text: string; proven: boolean }[]; created_at: string;
 }
 export interface Account extends UserInfo { created_at: string; last_seen: string | null; totp: boolean; groups: string[] }
 export interface TeamRow { id: string; name: string; description: string; members: number; channels: number }
@@ -117,7 +153,7 @@ export interface ChannelRow {
 }
 export interface AuditEntry { id: number; at: string; actor: string; action: string; target: string; detail: unknown }
 export interface Overview {
-  version: string; newcomers: number; crypto_profile: string; mail: string | null; last_backup: { at: string; bytes: number } | null;
+  version: string; newcomers: number; reports: number; crypto_profile: string; mail: string | null; last_backup: { at: string; bytes: number } | null;
   stats: { users: number; teams: number; channels: number; encrypted_channels: number; files: number; file_bytes: number; peers: number };
 }
 export type SecretKind = Method['kind'];

@@ -265,6 +265,9 @@ test('favourites, categories and the newest at the top, the same on all devices'
   await other.page.unroute('**/v1/me/preferences');
   await a11y(other.page, 'details with my list');
 
+  // Whoever signs in on a second device hears about it on the first one.
+  await page.getByRole('button', { name: 'That was me' }).click();
+  await expect(page.getByRole('region', { name: 'Change to your account' })).toHaveCount(0);
   // News come first, and leave again once they are read on any device.
   await entry(other.page, /Garten/).click();
   await entry(ben.page, /Anna/).click();

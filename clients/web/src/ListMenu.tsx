@@ -6,6 +6,7 @@ import { Avatar } from './Avatar';
 import { CardOf } from './Cards';
 import { t } from './i18n';
 import { AddPeople } from './People';
+import { useBlock } from './Requests';
 import { act, core, get, open, prefer, useRelay } from './relay';
 import { often } from './Settings';
 import { type ChannelView, isChat, type Notify, type TeamInfo } from './types';
@@ -62,6 +63,7 @@ function Menu({ c, button, task, onClose, onDialog }: { c: ChannelView; button: 
   useEffect(() => { close.current = onClose; });
   const ask = useAsk();
   const archive = useArchive(c, task);
+  const block = useBlock();
   useLayoutEffect(() => {
     const m = ref.current;
     const cancel = () => close.current();
@@ -88,6 +90,8 @@ function Menu({ c, button, task, onClose, onDialog }: { c: ChannelView; button: 
       await act(Promise.resolve());
     }));
   };
+  const others = c.info.kind === 'direct' ? c.info.members.filter((m) => m.user !== snapshot.me.user && !m.bot) : [];
+  const one = others.length === 1 && !c.blocked ? others[0] : undefined;
   const back = <Item back onClick={() => turn(undefined)}>{t('common.back')}</Item>;
   return (
     <div ref={ref} id={id} className="menu" popover="manual" role="menu" aria-label={t('menu.title', { name: c.title })}>
@@ -116,6 +120,7 @@ function Menu({ c, button, task, onClose, onDialog }: { c: ChannelView; button: 
           <Item more onClick={() => turn('notify')}>{t('set.notices')}</Item>
           {c.can.add && !c.info.archived && <Item onClick={() => onDialog('add')}>{t('add.title')} …</Item>}
           <Item onClick={() => { onClose(); void done(archive.put()); }}>{t('archive.put')}</Item>
+          {one && <Item onClick={() => { onClose(); void done(task.run(() => block(one.user, one.display_name))); }}>{t('block.do')} …</Item>}
           {!isChat(c) && <Item onClick={() => void leave()}>{t('details.leave')} …</Item>}
         </>
       )}
