@@ -87,6 +87,8 @@ export function Conversation() {
 
   if (!c) return <main id="main" className="chat none" tabIndex={-1}><h1>{t('chat.pick')}</h1></main>;
   const locked = c.info.members.filter((m) => !c.can_read.includes(m.user));
+  const named = (users: string[]) => users.map((u) => { const m = c.info.members.find((m) => m.user === u); return m ? `${m.display_name} (${u})` : u; }).join(', ');
+  const unlisted = c.unlisted.filter((u) => !c.strangers.includes(u));
   const more = () => void older.run(async () => {
     const l = list.current;
     const before = l ? l.scrollHeight - l.scrollTop : 0;
@@ -144,6 +146,14 @@ export function Conversation() {
           const name = c.info.members.find((m) => m.user === u)?.display_name ?? u;
           return <div key={u} className="note warning"><p>{t('chat.new_keys', { name })}</p>{c.can.readmit && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.readmit(c.id, u))); }}>{t('chat.readmit', { name })}</button>}</div>;
         })}
+        {c.level_changed && <p className="note warning">{t('error.level_changed')}</p>}
+        {c.strangers.length > 0 && <div className="note warning"><p>{t('chat.strangers', { names: named(c.strangers) })}</p><button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.accept_readers(c.id, c.strangers))); }}>{t('chat.strangers_accept')}</button></div>}
+        {unlisted.length > 0 && <p className="note warning">{t('chat.unlisted', { names: named(unlisted) })}</p>}
+        {c.changed.map((u) => {
+          const name = c.info.members.find((m) => m.user === u)?.display_name ?? u;
+          return <div key={u} className="note warning"><p>{t('msg.identity', { name })}</p><button onClick={() => onPerson(u, name)}>{t('msg.check')}</button></div>;
+        })}
+        {c.broken && <div className="note warning"><p>{t('chat.broken')}</p>{c.can.renew && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.renew_encryption(c.id))); }}>{t('chat.renew')}</button>}</div>}
         <Problem text={access.error} />
         {c.waiting && <p className="note">{t('chat.waiting')}</p>}
         {!c.waiting && locked.length > 0 && (

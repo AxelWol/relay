@@ -9,7 +9,7 @@ fn sealed(epoch: u64) -> SendEvent {
     SendEvent::Encrypted { id: EventId::new(), payload: EncryptedPayload { epoch, ciphertext: B64(vec![1, 2, 3]) }, blobs: vec![] }
 }
 fn commit(base: Option<u64>, members: Vec<MemberChange>) -> PostCommit {
-    PostCommit { base_epoch: base, payload: CommitPayload { epoch: base.map_or(0, |b| b + 1), commit: B64(vec![5]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members }
+    PostCommit { renew: false, base_epoch: base, payload: CommitPayload { epoch: base.map_or(0, |b| b + 1), commit: B64(vec![5]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members }
 }
 fn add(u: &User, role: Role) -> MemberChange {
     MemberChange { user: u.info.user.clone(), role: Some(role) }

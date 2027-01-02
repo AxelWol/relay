@@ -10,7 +10,8 @@ repository.workspace = true
 
 [features]
 default = ["mls"]
-# The server builds without this: it never needs to parse MLS messages.
+# The server uses only the public part: it checks changes of a group without knowing any key. Crates
+# that never see a group build without this.
 mls = ["dep:openmls", "dep:openmls_rust_crypto", "dep:openmls_basic_credential", "dep:openmls_traits", "dep:tls_codec"]
 
 [lib]

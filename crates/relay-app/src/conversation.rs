@@ -109,7 +109,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
         let (kind, user, role) = match s {
             System::Added { user } => ("added", user.clone(), String::new()), System::Joined => ("joined", String::new(), String::new()),
             System::Removed { user } => ("removed", user.clone(), String::new()), System::Left => ("left", String::new(), String::new()),
-            System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::NewKeys { user } => ("new_keys", user.clone(), String::new()), System::Settings { .. } | System::Several { .. } => ("settings", String::new(), String::new()),
+            System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::NewKeys { user } => ("new_keys", user.clone(), String::new()), System::Renewed => ("renewed", String::new(), String::new()), System::Settings { .. } | System::Several { .. } => ("settings", String::new(), String::new()),
         };
         let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
         return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
@@ -287,6 +287,8 @@ pub fn Conversation() -> Element {
     let named = |u: &UserAddr| c.info.members.iter().find(|m| m.user == *u).map_or_else(|| u.to_string(), |m| m.display_name.clone());
     let locked: Vec<_> = c.info.members.iter().filter(|m| !c.can_read.contains(&m.user)).map(|m| m.display_name.as_str()).collect();
     let names = locked.join(", ");
+    let listed = |users: &[UserAddr]| users.iter().map(|u| c.info.members.iter().find(|m| m.user == *u).map_or_else(|| u.to_string(), |m| format!("{} ({u})", m.display_name))).collect::<Vec<_>>().join(", ");
+    let unlisted: Vec<UserAddr> = c.unlisted.iter().filter(|u| !c.strangers.contains(u)).cloned().collect();
     let mark = MARK().filter(|m| m.channel == ch);
     let is_new = |m: &MessageView| mark.is_some_and(|k| k.has(m.seq)) && !m.mine && m.system.is_none() && m.state != MessageState::Deleted;
     let first_new = messages.iter().find(|m| is_new(m)).map(|m| m.id);
@@ -340,6 +342,26 @@ pub fn Conversation() -> Element {
                     if c.can.readmit {
                         button { aria_disabled: "{access.busy}", onclick: { let u = u.clone(); move |_| { let u = u.clone(); access.run(async move { client()?.readmit(ch, &u).await?; refresh().await; Ok(()) }) } }, {tv("chat.readmit", &[("name", &named(&u))])} }
                     }
+                }
+            }
+            if c.level_changed { p { class: "note warning", {t("error.level_changed")} } }
+            if !c.strangers.is_empty() {
+                div { class: "note warning",
+                    p { {tv("chat.strangers", &[("names", &listed(&c.strangers))])} }
+                    button { aria_disabled: "{access.busy}", onclick: { let users = c.strangers.clone(); move |_| { let users = users.clone(); access.run(async move { client()?.accept_readers(ch, &users).await?; refresh().await; Ok(()) }) } }, {t("chat.strangers_accept")} }
+                }
+            }
+            if !unlisted.is_empty() { p { class: "note warning", {tv("chat.unlisted", &[("names", &listed(&unlisted))])} } }
+            for u in c.changed.clone() {
+                div { key: "{u}", class: "note warning",
+                    p { {tv("msg.identity", &[("name", &named(&u))])} }
+                    button { onclick: { let p = Someone { user: u.clone(), name: named(&u) }; move |_| on.person.call(p.clone()) }, {t("msg.check")} }
+                }
+            }
+            if c.broken {
+                div { class: "note warning",
+                    p { {t("chat.broken")} }
+                    if c.can.renew { button { aria_disabled: "{access.busy}", onclick: move |_| access.run(async move { client()?.renew_encryption(ch).await?; refresh().await; Ok(()) }), {t("chat.renew")} } }
                 }
             }
             Problem { text: (access.error)() }

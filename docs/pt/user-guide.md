@@ -82,6 +82,8 @@ O sinal ao lado do título diz-lhe:
 
 As mensagens entre pessoas são sempre cartas. O nível de um canal nunca pode ser alterado.
 
+**Se o Relay o avisar** por cima do campo de texto de que pode ler alguém que não foi adicionado por ninguém que conheça, nada é enviado até verificar. Pergunte por telefone. Se a pessoa deve estar aqui, escolha *Devem estar aqui*. Caso contrário, avise o seu administrador. Se a cifragem de um canal estiver danificada, um administrador do canal pode configurá-la de novo. As mensagens anteriores continuam legíveis.
+
 ## Imagens, vídeos e ficheiros PDF
 
 *Adicionar ficheiro*, ou cole uma imagem. Descreva as imagens, por favor, para as pessoas que não as podem ver.

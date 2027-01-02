@@ -5,7 +5,7 @@ use relay_proto::*;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::{Arc, Mutex as Now}};
+use std::{collections::{BTreeSet, HashMap, HashSet}, sync::{Arc, Mutex as Now}};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -290,10 +290,10 @@ impl Client {
         self.http.call::<_, Value>(Method::POST, "/v1/keys", &KeyPackageUpload { packages, last_resort: Some(last), replace }).await.map(|_| ())
     }
     pub(crate) async fn fetch_vault(&self, st: &mut State) -> Result<()> {
+        let mut doubts: HashMap<ChannelId, BTreeSet<u64>> = HashMap::new();
         for e in self.http.get::<Vec<VaultEntry>>("/v1/vault").await? {
-            if st.key(e.channel, e.epoch).is_none() && let Ok(k) = vault::open_epoch_key(&st.account.key, &e) {
-                st.keys.entry(e.channel).or_default().insert(e.epoch, k);
-            }
+            let needed = st.key(e.channel, e.epoch).is_none() || doubts.entry(e.channel).or_insert_with(|| st.doubts(e.channel)).contains(&e.epoch);
+            if needed && let Ok(k) = vault::open_epoch_key(&st.account.key, &e) { st.recall(e.channel, e.epoch, k); }
         }
         Ok(())
     }
@@ -496,7 +496,7 @@ impl Client {
         let old = Account::restore(me.clone(), st.account.suite, key, &r.identity_key, &r.sealed_identity)?;
         for e in &r.vault {
             if let Ok(k) = vault::open_epoch_key(&old.key, e) {
-                st.learn(e.channel, e.epoch, k);
+                st.learn(e.channel, e.epoch, k, false);
             }
         }
         if let Some(p) = st.pins.get_mut(&me) && !p.old.contains(&r.identity_key) {

@@ -464,6 +464,10 @@ pub struct PostCommit {
     pub link: Option<B64>,
     #[serde(default)]
     pub members: Vec<MemberChange>,
+    /// Sets up the encryption anew, because nobody can use the old group any more. The commit is
+    /// empty then, and the epoch may be any later one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renew: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

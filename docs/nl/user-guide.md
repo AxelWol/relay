@@ -82,6 +82,8 @@ Het teken naast de titel zegt het je:
 
 Berichten tussen mensen zijn altijd brieven. Het niveau van een kanaal kan nooit worden gewijzigd.
 
+**Als Relay je waarschuwt** boven het tekstveld dat iemand kan meelezen die door niemand die je kent is toegevoegd, wordt er niets verzonden tot je het hebt gecontroleerd. Vraag het telefonisch. Hoort de persoon hier thuis, kies dan *Ze horen hier thuis*. Zo niet, waarschuw dan je beheerder. Is de versleuteling van een kanaal beschadigd, dan kan een beheerder van het kanaal haar opnieuw instellen. Eerdere berichten blijven leesbaar.
+
 ## Afbeeldingen, video's en pdf-bestanden
 
 *Bestand toevoegen*, of plak een afbeelding. Beschrijf afbeeldingen alsjeblieft voor mensen die ze niet kunnen zien.

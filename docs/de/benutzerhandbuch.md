@@ -82,6 +82,8 @@ Das Zeichen neben dem Titel zeigt es:
 
 Nachrichten zwischen Personen sind immer Briefe. Die Stufe eines Kanals lässt sich nie ändern.
 
+**Wenn Relay Sie** über dem Textfeld **warnt**, dass jemand mitlesen kann, den niemand hinzugefügt hat, den Sie kennen, wird nichts gesendet, bis Sie es geprüft haben. Fragen Sie am Telefon nach. Gehört die Person hierher, wählen Sie *Sie gehören hierher*. Wenn nicht, informieren Sie Ihre Administration. Ist die Verschlüsselung eines Kanals beschädigt, kann sie neu einrichten, wer den Kanal verwaltet. Frühere Nachrichten bleiben lesbar.
+
 ## Bilder, Videos und PDF-Dateien
 
 Fügen Sie eine Datei hinzu oder setzen Sie ein Bild aus der Zwischenablage ein. Bitte beschreiben Sie Bilder für Menschen, die sie nicht sehen können.

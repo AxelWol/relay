@@ -165,6 +165,7 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
             Ok(Value::Null)
         }
         What::Commit(c) => {
+            crate::groups::check(app, a, channel, &c).await?;
             let epoch = app.store.commit(channel, &c, a).await?;
             for m in c.members.iter().filter(|m| m.role.is_some()) {
                 learn_name(app, &m.user).await;

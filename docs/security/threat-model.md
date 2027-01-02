@@ -67,7 +67,7 @@ chained with hashes and protected against changes.
 | Attack | Measure |
 |---|---|
 | Forged or repeated request | Signature with receiver, time, random number, body; memory of seen requests |
-| Dishonest hub | In *Postcard* channels it can forge, change and hold back messages, also in the name of people from other servers. In encrypted channels only hold back. Create important shared channels as *Letter* |
+| Dishonest hub | In *Postcard* channels it can forge, change and hold back messages, also in the name of people from other servers. In encrypted channels it can hold back messages, show them in another order or with another time, and delete them, but neither read, change nor invent any. Create important shared channels as *Letter* |
 | Unknown server | Refused; administrators connect servers with a fingerprint |
 | Server speaks for people of others | The address must belong to the signing server |
 | Server asks for foreign channels | It gets only channels in which its people are members |
@@ -101,17 +101,34 @@ read open channels, and change the server or the web client.
 | Attempt | Result |
 |---|---|
 | Read the database | Encrypted channels stay closed. Open channels, names and times are readable. |
-| Add a silent listener | Clients refuse devices without certificate and people nobody asked for. |
-| Turn a protected channel into an open one | Clients remember the level and stop with a warning. |
+| Write readable messages into an encrypted channel | Clients mark them as not genuine and do not show them. |
+| Add a silent listener | Clients add only people whom a member with the right to do so added or invited in an encrypted message. They compare everybody in the group with what they remember. If there is somebody whom nobody they know has added, they name that person and send nothing until somebody confirms. |
+| Replace the whole group by another one | The same: the people in it are compared. Keys and messages from before stay. |
+| Say that the server was restored from a backup | Clients join again, but forget neither levels, people nor keys. |
+| Turn a protected channel into an open one | Clients remember the level, also after a restart, and stop with a warning. A device that just signed in knows it from the keys in the archive, if there are any. |
+| Show a wrong list of members, or a wrong line about who was added | Clients show who can really read, if that is more than the list says. |
+| Trick a device that just signed in | **Partly works.** It remembers nothing yet, so it takes the people in the group as they are. It does show who can read. |
 | Present a false key for somebody new | **Works** until safety numbers are compared. |
 | Guess passwords | **Works for weak passwords**, slowly. |
 | Deliver a changed web client | **Works.** Use installed apps if that is a risk for you. |
-| Hold back messages | **Works**, and clients do not warn. They cannot be altered. |
+| Hold back or delete messages, change their order or time | **Works**, and clients do not warn. What is written in them cannot be altered. |
+| Lock people out | **Works.** No encryption can force a server to deliver. |
+
+## A member as an attacker
+
+| Attempt | Result |
+|---|---|
+| Send a broken change of the group, so that nobody can read any more | The server checks each change without knowing a key, and refuses what others could not follow. |
+| Add or remove people without the right to do so | The server compares the change of the group with the rights and the list of members. |
+| Send a wrong link to earlier keys | Clients try all links they have, and believe only keys that open genuine messages. The right link is added again. One link per person and change, five in all. |
+| Pass on what they can read | **Works.** No program can prevent that. |
+
+If a group gets damaged all the same, an administrator of the channel can set up its encryption anew. Earlier messages stay readable.
 
 ## Backups
 
 A backup is one file, encrypted with a key derived from the master key. It is useless without that key, and changed, missing or swapped parts are noticed. **Keep the master key elsewhere.** After a restore, clients
-discard keys that belong to the lost time, so an old state cannot be mixed with a newer one unnoticed.
+join the groups again. They keep their keys, and for each message only the one that opens it counts, so an old state cannot be mixed with a newer one unnoticed.
 
 ## Remembered passwords
 

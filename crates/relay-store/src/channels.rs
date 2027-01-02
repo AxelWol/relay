@@ -292,6 +292,12 @@ impl Store {
                 if ch.epoch.is_none_or(|e| payload.epoch > e) || payload.epoch == 0 || payload.sealed.0.len() > 256 {
                     return Err(StoreError::invalid("invalid history link"));
                 }
+                // One is enough, a few more repair a wrong one. Everybody's devices fetch them all.
+                let (own, all): (i64, i64) = sqlx::query_as("SELECT count(*) FILTER (WHERE sender = $3), count(*) FROM events WHERE channel_id = $1 AND kind = 'epoch_link' AND (payload->>'epoch')::bigint = $2")
+                    .bind(channel.0).bind(payload.epoch as i64).bind(a.addr.to_string()).fetch_one(&mut *tx).await?;
+                if own > 0 || all >= 5 {
+                    return Err(StoreError::Conflict("there is such a history link already".into()));
+                }
                 self.append(&mut tx, channel, a, *id, EventKind::EpochLink, serde_json::to_value(payload)?, None).await?
             }
         };
@@ -307,10 +313,21 @@ impl Store {
         if ch.epoch != p.base_epoch {
             return Err(StoreError::StaleEpoch(ch.epoch));
         }
-        if p.group_info.0.len() > 8 * 1024 * 1024 || p.payload.commit.0.len() > 4 * 1024 * 1024 {
+        if p.group_info.0.len() > 8 * 1024 * 1024 || p.payload.commit.0.len() > 4 * 1024 * 1024 || p.link.as_ref().is_some_and(|l| l.0.len() > 256) {
             return Err(StoreError::invalid("group change is too large"));
         }
         match p.base_epoch {
+            Some(b) if p.renew => {
+                if ch.kind != ChannelKind::Direct && !allowed(&ch, a.role, ch.role_of(&a.addr), Action::ChangeSettings) {
+                    return Err(StoreError::Forbidden("only channel administrators can set up the encryption anew"));
+                }
+                // A little ahead is fine: after a backup was restored, devices know later epochs than
+                // the server. Far ahead would make the next time impossible.
+                if p.payload.epoch <= b || p.payload.epoch > b.saturating_add(1000) || !p.members.is_empty() {
+                    return Err(StoreError::invalid("new encryption goes on counting and changes no members"));
+                }
+            }
+            None if p.renew => return Err(StoreError::invalid("there is no encryption yet")),
             None if ch.created_by != a.addr => return Err(StoreError::Forbidden("the creator sets up encryption")),
             None => {}
             Some(b) if p.payload.epoch != b + 1 => return Err(StoreError::invalid("epochs advance one by one")),
@@ -329,6 +346,9 @@ impl Store {
             let added = p.members.iter().filter(|m| m.role.is_some()).count() as u32;
             let v = MembershipPayload::Several { added, removed: p.members.len() as u32 - added, group: None };
             self.append(&mut tx, channel, a, EventId::new(), EventKind::Membership, serde_json::to_value(v)?, None).await?;
+        }
+        if p.renew {
+            self.append(&mut tx, channel, a, EventId::new(), EventKind::Membership, serde_json::to_value(MembershipPayload::Renewed)?, None).await?;
         }
         if p.base_epoch.is_some() {
             self.append(&mut tx, channel, a, EventId::new(), EventKind::Commit, serde_json::to_value(&p.payload)?, None).await?;
@@ -530,6 +550,18 @@ impl Store {
         Ok(v.into_iter().map(|j| j.0).collect())
     }
 
+    /// Those of these devices that are signed in here.
+    pub async fn signed_in(&self, devices: &[DeviceId]) -> Result<Vec<DeviceId>> {
+        let ids: Vec<Uuid> = devices.iter().map(|d| d.0).collect();
+        let v: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM devices WHERE id = ANY($1)").bind(&ids).fetch_all(&self.pool).await?;
+        Ok(v.into_iter().map(DeviceId).collect())
+    }
+    /// The identity keys of people with an account here.
+    pub async fn identity_keys(&self, users: &[UserAddr]) -> Result<Vec<(UserAddr, B64)>> {
+        let names: Vec<&str> = users.iter().filter(|u| u.server() == self.server).map(|u| u.name()).collect();
+        let v: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT username, identity_key FROM users WHERE username = ANY($1)").bind(&names).fetch_all(&self.pool).await?;
+        Ok(v.into_iter().filter_map(|(n, k)| Some((UserAddr::new(&n, &self.server).ok()?, k.into()))).collect())
+    }
     pub async fn group_info(&self, channel: ChannelId) -> Result<GroupInfoResponse> {
         let r = sqlx::query("SELECT epoch, group_info FROM channels WHERE id = $1 AND group_info IS NOT NULL").bind(channel.0).fetch_optional(&self.pool).await?.ok_or(StoreError::NotFound)?;
         Ok(GroupInfoResponse { epoch: r.try_get::<i64, _>("epoch")? as u64, group_info: r.try_get::<Vec<u8>, _>("group_info")?.into() })

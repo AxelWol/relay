@@ -5,15 +5,19 @@
 //!
 //! * every leaf must carry a device certificate signed by the account's identity key;
 //! * joining without being added is only possible for further devices of somebody who already is in
-//!   the group, so the server cannot slip in a listener.
+//!   the group, so the server cannot slip in a listener;
+//! * whoever joins learns which member vouches for the group, and compares that with what they know.
+//!
+//! The server checks changes with the public part of MLS only, see [`check_change`].
 
 use crate::{CryptoError, Key, Result, identity::{Account, verify_certificate}, suite::{SigningKey, Suite}};
-use openmls::prelude::{tls_codec::{Deserialize as _, Serialize as _}, *};
+use openmls::{messages::group_info::VerifiableGroupInfo, prelude::{tls_codec::{Deserialize as _, Serialize as _}, *}};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::OpenMlsProvider;
 use relay_proto::{B64, ChannelId, ClaimedKeys, DeviceCertificate, DeviceId, UserAddr};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 const EPOCH_LABEL: &str = "relay epoch key v1";
@@ -59,11 +63,16 @@ pub struct Applied {
     pub epoch: u64,
     pub added: Vec<DeviceCertificate>,
     pub removed: Vec<DeviceCertificate>,
+    /// Who made the change. `None` for a change that gave no new keys.
+    pub by: Option<DeviceCertificate>,
     /// A member connected another of their own devices.
     pub joined_by_itself: bool,
     /// This device is no longer in the group.
     pub evicted: bool,
 }
+
+/// The encryption state as it was before something was tried, see [`Device::keep`].
+pub struct Kept(HashMap<Vec<u8>, Vec<u8>>);
 
 impl Device {
     pub fn create(account: &Account, id: DeviceId) -> Result<Self> {
@@ -108,6 +117,22 @@ impl Device {
         Ok(Self { certificate: s.certificate, suite, signer: Self::pair(suite, &key), key, provider })
     }
 
+    /// Remembers the state of all groups, to return to it if something fails.
+    pub fn keep(&self) -> Result<Kept> {
+        Ok(Kept(self.provider.storage().values.read().map_err(err)?.clone()))
+    }
+    pub fn back(&self, k: Kept) -> Result<()> {
+        *self.provider.storage().values.write().map_err(err)? = k.0;
+        Ok(())
+    }
+    /// Either everything works, or the group stays as it was.
+    fn or_back<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let old = self.keep()?;
+        let r = f();
+        if r.is_err() { self.back(old)?; }
+        r
+    }
+
     fn credential(&self) -> Result<CredentialWithKey> {
         let id = serde_json::to_vec(&self.certificate).map_err(err)?;
         Ok(CredentialWithKey { credential: BasicCredential::new(id).into(), signature_key: self.signer.public().into() })
@@ -132,9 +157,13 @@ impl Device {
 
     /// Single-use keys for being added to channels, or one reusable fallback.
     pub fn key_package(&self, last_resort: bool) -> Result<B64> {
+        self.key_package_for(last_resort, LIFETIME_SECS)
+    }
+    #[doc(hidden)]
+    pub fn key_package_for(&self, last_resort: bool, seconds: u64) -> Result<B64> {
         let mut b = KeyPackage::builder()
             .leaf_node_capabilities(self.capabilities())
-            .key_package_lifetime(Lifetime::new(LIFETIME_SECS));
+            .key_package_lifetime(Lifetime::new(seconds));
         if last_resort {
             b = b.mark_as_last_resort();
         }
@@ -193,16 +222,34 @@ impl Device {
         Ok(m.tls_serialize_detached().map_err(err)?.into())
     }
 
+    /// Starts the encryption of a channel anew if the old group cannot be used any more. Nobody is in
+    /// the new one but this device and those in `add`. Its numbers go on after `past`, so that no
+    /// device takes it for something old. Like [`Device::change`], it waits for [`Device::confirm`].
+    pub fn renew_group(&self, channel: ChannelId, past: u64, add: &[ClaimedKeys]) -> Result<Change> {
+        if past > 20_000 {
+            return Err(CryptoError::Malformed("number of the group"));
+        }
+        self.or_back(|| {
+            self.create_group(channel)?;
+            for _ in 0..past {
+                self.change(channel, &[], |_| false)?;
+                self.confirm(channel)?;
+            }
+            // There is nobody yet who could follow this change, so nobody gets it.
+            self.change(channel, add, |_| false).map(|c| Change { commit: B64::default(), ..c })
+        })
+    }
+
     /// Adds devices and removes others in one step. Call [`Device::confirm`] once the server
     /// accepted the change, or [`Device::abandon`] if it did not.
     pub fn change(&self, channel: ChannelId, add: &[ClaimedKeys], remove: impl Fn(&DeviceCertificate) -> bool) -> Result<Change> {
         let packages = self.check_packages(add)?;
         let mut g = self.load(channel)?;
         g.clear_pending_commit(self.provider.storage()).map_err(err)?;
-        let present: Vec<DeviceId> = members(self.suite, &g)?.iter().map(|(_, c)| c.device).collect();
+        let present: Vec<DeviceId> = listed(&g)?.iter().map(|(_, c)| c.device).collect();
         let (ids, kps): (Vec<_>, Vec<_>) = packages.into_iter().filter(|(id, _)| !present.contains(id)).unzip();
         let own = g.own_leaf_index();
-        let gone: Vec<LeafNodeIndex> = members(self.suite, &g)?.into_iter()
+        let gone: Vec<LeafNodeIndex> = listed(&g)?.into_iter()
             .filter(|(i, c)| *i != own && remove(c)).map(|(i, _)| i).collect();
         let bundle = g.commit_builder()
             .force_self_update(true)
@@ -236,36 +283,48 @@ impl Device {
         self.load(channel)?.clear_pending_commit(self.provider.storage()).map_err(err)
     }
 
-    /// Joins with the welcome message somebody sent when adding this device.
-    pub fn join(&self, channel: ChannelId, welcome: &B64) -> Result<()> {
+    /// Joins with the welcome message somebody sent when adding this device. Returns who sent it:
+    /// that device vouches for everybody in the group. A group from before stays if this fails.
+    pub fn join(&self, channel: ChannelId, welcome: &B64) -> Result<DeviceCertificate> {
         let MlsMessageBodyIn::Welcome(w) = parse(&welcome.0)?.extract() else {
             return Err(CryptoError::Malformed("welcome"));
         };
-        self.forget(channel)?;
-        let staged = StagedWelcome::new_from_welcome(&self.provider, &Self::join_config(), w, None).map_err(err)?;
-        if staged.group_context().group_id() != &Self::group_id(channel) {
-            return Err(CryptoError::Malformed("welcome is for another channel"));
-        }
-        let g = staged.into_group(&self.provider).map_err(err)?;
-        if let Err(e) = members(self.suite, &g) {
+        self.or_back(|| {
             self.forget(channel)?;
-            return Err(e);
-        }
-        Ok(())
+            // The keys somebody was added with may have expired long ago; that says nothing about
+            // the member. Otherwise nobody could join a group older than these keys.
+            let staged = StagedWelcome::build_from_welcome(&self.provider, &Self::join_config(), w).map_err(err)?
+                .skip_lifetime_validation().build().map_err(err)?;
+            if staged.group_context().group_id() != &Self::group_id(channel) {
+                return Err(CryptoError::Malformed("welcome is for another channel"));
+            }
+            let by = staged.welcome_sender().map_err(err)?;
+            let by = check_leaf(self.suite, by.credential(), by.signature_key().as_slice())?;
+            let g = staged.into_group(&self.provider).map_err(err)?;
+            members(self.suite, &g)?;
+            Ok(by)
+        })
     }
 
     /// Connects this device to a channel that the same person already takes part in with another
-    /// device. Needs nobody else to be online.
-    pub fn join_by_itself(&self, channel: ChannelId, group_info: &B64) -> Result<Change> {
+    /// device. Needs nobody else to be online. Also returns whose device described the group and so
+    /// vouches for everybody in it. A group from before stays if this fails; if the server refuses
+    /// the change, use [`Device::keep`] and [`Device::back`].
+    pub fn join_by_itself(&self, channel: ChannelId, group_info: &B64) -> Result<(Change, DeviceCertificate)> {
+        self.or_back(|| self.enter(channel, group_info))
+    }
+    fn enter(&self, channel: ChannelId, group_info: &B64) -> Result<(Change, DeviceCertificate)> {
         let MlsMessageBodyIn::GroupInfo(info) = parse(&group_info.0)?.extract() else {
             return Err(CryptoError::Malformed("group info"));
         };
         if info.group_id() != &Self::group_id(channel) {
             return Err(CryptoError::Malformed("group info is for another channel"));
         }
+        let signer = info.signer();
         self.forget(channel)?;
         let builder = MlsGroup::external_commit_builder()
             .with_config(Self::join_config())
+            .skip_lifetime_validation()
             .build_group(&self.provider, info, self.credential()?)
             .map_err(err)?;
         let (g, bundle) = builder
@@ -283,51 +342,27 @@ impl Device {
         let returning = group_info.0.windows(own.len()).any(|w| w == own);
         if !returning && !all.iter().any(|(_, c)| mine(c) && c.device != self.id()) {
             // The others would reject the commit anyway.
-            self.forget(channel)?;
             return Err(CryptoError::NoGroup);
         }
+        // Only our own old entry can have vanished. Then it was this device that described the group.
+        let by = all.into_iter().find(|(i, _)| *i == signer).map_or_else(|| self.certificate.clone(), |(_, c)| c);
         let epoch = g.epoch().as_u64();
-        self.bundle(bundle, epoch, vec![])
+        Ok((self.bundle(bundle, epoch, vec![])?, by))
     }
 
     /// Applies a change made by somebody else, after checking it.
     pub fn apply(&self, channel: ChannelId, commit: &B64) -> Result<Applied> {
         let mut g = self.load(channel)?;
-        let before = members(self.suite, &g)?;
+        let before = listed(&g)?;
         let msg = parse(&commit.0)?.try_into_protocol_message().map_err(err)?;
-        let processed = g.process_message(&self.provider, msg).map_err(err)?;
+        // A device that was away for months still follows; whoever made the change checked the keys.
+        let processed = g.process_message_with_lifetime_policy(&self.provider, msg, LeafNodeLifetimePolicy::Skip).map_err(err)?;
         let sender = processed.sender().clone();
         let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
             return Err(CryptoError::Malformed("expected a commit"));
         };
-        let mut out = Applied { evicted: staged.self_removed(), ..Default::default() };
-
-        for a in staged.add_proposals() {
-            let l = a.add_proposal().key_package().leaf_node();
-            out.added.push(check_leaf(self.suite, l.credential(), l.signature_key().as_slice())?);
-        }
-        for r in staged.remove_proposals() {
-            let i = r.remove_proposal().removed();
-            out.removed.extend(before.iter().find(|(m, _)| *m == i).map(|(_, c)| c.clone()));
-        }
-        if let Some(leaf) = staged.update_path_leaf_node() {
-            let c = check_leaf(self.suite, leaf.credential(), leaf.signature_key().as_slice())?;
-            match sender {
-                Sender::Member(i) => {
-                    // A member may refresh keys, not become somebody else.
-                    if !before.iter().any(|(m, b)| *m == i && *b == c) {
-                        return Err(CryptoError::UntrustedMember(c.user.to_string()));
-                    }
-                }
-                _ => {
-                    if !before.iter().any(|(_, b)| b.user == c.user && b.identity_key == c.identity_key) {
-                        return Err(CryptoError::UntrustedMember(c.user.to_string()));
-                    }
-                    out.joined_by_itself = true;
-                    out.added.push(c);
-                }
-            }
-        }
+        let mut out = look_into(self.suite, &before, &sender, &staged)?;
+        out.evicted = staged.self_removed();
         g.merge_staged_commit(&self.provider, *staged).map_err(err)?;
         out.epoch = g.epoch().as_u64();
         Ok(out)
@@ -348,8 +383,9 @@ impl Device {
         let s = c.export_secret(self.provider.crypto(), EPOCH_LABEL, channel.0.as_bytes(), 32).map_err(err)?;
         Key::from_slice(s.as_slice())
     }
+    /// The devices in the group. Each was checked when it or this device came in.
     pub fn members(&self, channel: ChannelId) -> Result<Vec<DeviceCertificate>> {
-        Ok(members(self.suite, &self.load(channel)?)?.into_iter().map(|(_, c)| c).collect())
+        Ok(listed(&self.load(channel)?)?.into_iter().map(|(_, c)| c).collect())
     }
     /// People (not devices) in the group.
     pub fn people(&self, channel: ChannelId) -> Result<Vec<UserAddr>> {
@@ -366,13 +402,118 @@ impl Device {
     }
 }
 
+/// What a change does, after checking that it follows the rules. `before`: who was in the group.
+fn look_into(suite: Suite, before: &[(LeafNodeIndex, DeviceCertificate)], sender: &Sender, staged: &StagedCommit) -> Result<Applied> {
+    let mut out = Applied::default();
+    for a in staged.add_proposals() {
+        let l = a.add_proposal().key_package().leaf_node();
+        out.added.push(check_leaf(suite, l.credential(), l.signature_key().as_slice())?);
+    }
+    for r in staged.remove_proposals() {
+        let i = r.remove_proposal().removed();
+        out.removed.extend(before.iter().find(|(m, _)| *m == i).map(|(_, c)| c.clone()));
+    }
+    if let Sender::Member(i) = sender {
+        out.by = before.iter().find(|(m, _)| m == i).map(|(_, c)| c.clone());
+    }
+    if let Some(leaf) = staged.update_path_leaf_node() {
+        let c = check_leaf(suite, leaf.credential(), leaf.signature_key().as_slice())?;
+        match sender {
+            // A member may refresh keys, not become somebody else.
+            Sender::Member(_) => if out.by.as_ref() != Some(&c) {
+                return Err(CryptoError::UntrustedMember(c.user.to_string()));
+            },
+            _ => {
+                if !before.iter().any(|(_, b)| b.user == c.user && b.identity_key == c.identity_key) {
+                    return Err(CryptoError::UntrustedMember(c.user.to_string()));
+                }
+                out.joined_by_itself = true;
+                out.by = Some(c.clone());
+                out.added.push(c);
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---- What the server can check ----
+
+/// The algorithms of a group, as far as Relay knows them.
+fn suite_of(c: Ciphersuite) -> Result<Suite> {
+    [relay_proto::CryptoProfile::HybridPq, relay_proto::CryptoProfile::BsiC1].map(Suite).into_iter().find(|s| s.mls() == c).ok_or(CryptoError::Malformed("group with other algorithms"))
+}
+fn read_info(channel: ChannelId, b: &B64) -> Result<VerifiableGroupInfo> {
+    match parse(&b.0)?.extract() {
+        MlsMessageBodyIn::GroupInfo(i) if i.group_id() == &Device::group_id(channel) => Ok(i),
+        _ => Err(CryptoError::Malformed("group info")),
+    }
+}
+fn public_group(p: &OpenMlsRustCrypto, info: VerifiableGroupInfo) -> Result<PublicGroup> {
+    let tree = info.extensions().ratchet_tree().ok_or(CryptoError::Malformed("group info without its members"))?.ratchet_tree().clone();
+    PublicGroup::from_external_with_lifetime_policy(p.crypto(), p.storage(), tree, info, ProposalStore::new(), LeafNodeLifetimePolicy::Skip).map(|(g, _)| g).map_err(err)
+}
+
+/// Checks the description of a new group without knowing any secret. Returns the device that made
+/// it, and everybody in it.
+pub fn check_group(channel: ChannelId, epoch: u64, group_info: &B64) -> Result<(DeviceCertificate, Vec<DeviceCertificate>)> {
+    let p = OpenMlsRustCrypto::default();
+    let info = read_info(channel, group_info)?;
+    let (suite, signer) = (suite_of(info.ciphersuite())?, info.signer());
+    let g = public_group(&p, info)?;
+    if g.group_context().epoch().as_u64() != epoch {
+        return Err(CryptoError::Malformed("number of the group"));
+    }
+    let all: Vec<_> = g.members().map(|m| Ok((m.index, check_leaf(suite, &m.credential, &m.signature_key)?))).collect::<Result<_>>()?;
+    let by = all.iter().find(|(i, _)| *i == signer).map(|(_, c)| c.clone()).ok_or(CryptoError::Malformed("group info"))?;
+    Ok((by, all.into_iter().map(|(_, c)| c).collect()))
+}
+
+/// Checks a change of a group without knowing any secret: whether every member can follow it, and
+/// whether `new` describes exactly what comes out of it. Returns what it does, and everybody who is
+/// in the group afterwards.
+pub fn check_change(channel: ChannelId, old: &B64, commit: &B64, new: &B64) -> Result<(Applied, Vec<DeviceCertificate>)> {
+    let p = OpenMlsRustCrypto::default();
+    let info = read_info(channel, old)?;
+    let suite = suite_of(info.ciphersuite())?;
+    let mut g = public_group(&p, info)?;
+    let list = |g: &PublicGroup| -> Result<Vec<(LeafNodeIndex, DeviceCertificate)>> {
+        g.members().map(|m| Ok((m.index, read_leaf(&m.credential)?))).collect()
+    };
+    let before = list(&g)?;
+    let msg = parse(&commit.0)?.try_into_protocol_message().map_err(err)?;
+    let processed = g.process_message(p.crypto(), msg).map_err(err)?;
+    let sender = processed.sender().clone();
+    let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+        return Err(CryptoError::Malformed("expected a commit"));
+    };
+    let mut out = look_into(suite, &before, &sender, &staged)?;
+    g.merge_commit(p.storage(), *staged).map_err(err)?;
+    out.epoch = g.group_context().epoch().as_u64();
+
+    // Whoever joins on their own starts from this description. A wrong one would lock them out.
+    let info = read_info(channel, new)?;
+    let same = info.group_context() == g.group_context()
+        && info.extensions().ratchet_tree().is_some_and(|t| *t.ratchet_tree() == RatchetTreeIn::from(g.export_ratchet_tree()))
+        && info.extensions().external_pub().is_some();
+    let after = list(&g)?;
+    let by = after.iter().find(|(i, _)| *i == info.signer()).map(|(_, c)| c);
+    if !same || by.is_none() || by != out.by.as_ref() {
+        return Err(CryptoError::Malformed("group info does not fit the change"));
+    }
+    let key = OpenMlsSignaturePublicKey::from_signature_key(g.leaf(info.signer()).ok_or(CryptoError::Malformed("group info"))?.signature_key().clone(), suite.signature_scheme());
+    info.verify(p.crypto(), &key).map_err(|_| CryptoError::Signature)?;
+    Ok((out, after.into_iter().map(|(_, c)| c).collect()))
+}
+
 fn parse(b: &[u8]) -> Result<MlsMessageIn> {
     MlsMessageIn::tls_deserialize_exact(b).map_err(|_| CryptoError::Malformed("MLS message"))
 }
 
+fn read_leaf(credential: &Credential) -> Result<DeviceCertificate> {
+    serde_json::from_slice(credential.serialized_content()).map_err(|_| CryptoError::Malformed("device certificate"))
+}
 fn check_leaf(suite: Suite, credential: &Credential, key: &[u8]) -> Result<DeviceCertificate> {
-    let c: DeviceCertificate = serde_json::from_slice(credential.serialized_content())
-        .map_err(|_| CryptoError::Malformed("device certificate"))?;
+    let c = read_leaf(credential)?;
     if c.device_key.0 != key {
         return Err(CryptoError::UntrustedMember(c.user.to_string()));
     }
@@ -380,6 +521,10 @@ fn check_leaf(suite: Suite, credential: &Credential, key: &[u8]) -> Result<Devic
     Ok(c)
 }
 
+/// Everybody in a group that was checked before.
+fn listed(g: &MlsGroup) -> Result<Vec<(LeafNodeIndex, DeviceCertificate)>> {
+    g.members().map(|m| Ok((m.index, read_leaf(&m.credential)?))).collect()
+}
 fn members(suite: Suite, g: &MlsGroup) -> Result<Vec<(LeafNodeIndex, DeviceCertificate)>> {
     g.members().map(|m| Ok((m.index, check_leaf(suite, &m.credential, &m.signature_key)?))).collect()
 }

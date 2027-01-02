@@ -40,6 +40,18 @@ pub struct ChannelView {
     pub waiting: bool,
     /// Addresses in the encryption group. Everybody else on the member list cannot read yet.
     pub can_read: Vec<UserAddr>,
+    /// In the encryption group, although nobody this device knows has added them. Nothing is sent
+    /// until somebody checks them.
+    pub strangers: Vec<UserAddr>,
+    /// In the encryption group, but not on the member list. They are removed before anything is sent.
+    pub unlisted: Vec<UserAddr>,
+    /// Their security key in the encryption group is not the one this device knows. Nothing is sent
+    /// until somebody checks them.
+    pub changed: Vec<UserAddr>,
+    /// The server says that the channel is less protected than this device remembers. Nothing is sent.
+    pub level_changed: bool,
+    /// The encryption group on the server is damaged. New messages need new encryption.
+    pub broken: bool,
     pub can: Can,
     /// Belongs in the archive: closed for everybody, or put away by this person.
     pub archived: bool,
@@ -64,6 +76,8 @@ pub struct Can {
     pub moderate: bool,
     /// Let somebody read again who started with new keys.
     pub readmit: bool,
+    /// Set up damaged encryption anew.
+    pub renew: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Timeline {
@@ -126,6 +140,7 @@ pub enum System {
     Settings { name: String },
     Several { added: u32, removed: u32, group: Option<String> },
     NewKeys { user: String },
+    Renewed,
 }
 /// Something to tell a person who is not looking at the conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -212,14 +227,20 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     other.sort();
     other.dedup();
     let may = |a| policy::allowed(&info, st.user.role, info.role_of(me), a);
-    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember) };
+    let can = Can { post: may(Action::Post), add: may(Action::AddMember), remove: may(Action::RemoveMember), settings: may(Action::ChangeSettings), moderate: may(Action::Moderate), readmit: info.kind == ChannelKind::Direct || may(Action::AddMember), renew: info.level.is_e2ee() && crate::channel::may_renew(&info, st.user.role, me) };
+    let (can_read, strangers) = if info.level.is_e2ee() {
+        (st.device.people(id).unwrap_or_default(), st.known.get(&id).map(|k| k.strangers.keys().cloned().collect()).unwrap_or_default())
+    } else {
+        (info.members.iter().map(|m| m.user.clone()).collect(), vec![])
+    };
+    let unlisted = if info.level.is_e2ee() { can_read.iter().filter(|u| info.role_of(u).is_none()).cloned().collect() } else { vec![] };
     Some(ChannelView {
         can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
         id, title: full_title(st, ch, &info), my_role: info.role_of(me), unread: news.len(), mentions,
         archived: info.archived || (st.prefs.now.archived.contains(&id) && !calls),
         has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, bot: info.is_welcome(me.server()), community: info.is_community(me.server()), other_servers: other,
         typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(ch), &t.user)).collect(),
-        can_read: if info.level.is_e2ee() { st.device.people(id).unwrap_or_default() } else { info.members.iter().map(|m| m.user.clone()).collect() },
+        can_read, strangers, unlisted, changed: if info.level.is_e2ee() { st.changed(id) } else { vec![] }, level_changed: ch.tampered, broken: ch.broken,
         info,
     })
 }
@@ -284,6 +305,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
                     MembershipPayload::Removed { user } => System::Removed { user: name(info, &user) },
                     MembershipPayload::Several { added, removed, group } => System::Several { added, removed, group },
                     MembershipPayload::NewKeys { user } => System::NewKeys { user: name(info, &user) },
+                    MembershipPayload::Renewed => System::Renewed,
                     MembershipPayload::Role { user, role } => System::Role { user: name(info, &user), role },
                 });
             }

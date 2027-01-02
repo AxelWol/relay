@@ -150,7 +150,7 @@ pub fn PersonDialog(who: Someone, onclose: Later) -> Element {
     let bot = who.user.name() == WELCOME_BOT && SNAPSHOT.peek().as_ref().is_some_and(|s| s.server.server == who.user.server());
     use_hook(move || if !bot { task.run(async move {
         let v = client()?.person(&val(user)).await?;
-        changed.set(TIMELINE.peek().as_ref().is_some_and(|t| t.messages.iter().any(|m| m.sender == *user.peek() && m.state == MessageState::IdentityChanged)));
+        changed.set(TIMELINE.peek().as_ref().is_some_and(|t| t.messages.iter().any(|m| m.sender == *user.peek() && m.state == MessageState::IdentityChanged)) || SNAPSHOT.peek().as_ref().is_some_and(|s| s.channels.iter().any(|c| c.changed.contains(&*user.peek()))));
         p.set(Some(v));
         Ok(())
     }) });

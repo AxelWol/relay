@@ -10,6 +10,7 @@ pub mod federation;
 pub mod jobs;
 pub mod limit;
 pub mod mail;
+mod groups;
 mod manual;
 pub mod plugins;
 pub mod routes;

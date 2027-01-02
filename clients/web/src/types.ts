@@ -25,7 +25,7 @@ export interface ChannelInfo {
   /** In large open channels only a part; `member_count` tells how many there are. */
   members: Member[]; member_count: number;
 }
-export interface Can { post: boolean; add: boolean; remove: boolean; settings: boolean; moderate: boolean; readmit: boolean }
+export interface Can { post: boolean; add: boolean; remove: boolean; settings: boolean; moderate: boolean; readmit: boolean; renew: boolean }
 export interface ChannelView {
   id: string; title: string; info: ChannelInfo; my_role: Role | null; unread: number; mentions: number; typing: string[];
   waiting: boolean; can_read: string[]; can: Can; other_servers: string[];
@@ -37,6 +37,16 @@ export interface ChannelView {
   community: boolean;
   /** Everything after this position is new. It moves on when somebody reads. */
   read_seq: number; notify: { app: Notify | null; mail: Notify | null }; new_keys: string[];
+  /** Can read, although nobody this device knows has added them. Nothing is sent until somebody checks them. */
+  strangers: string[];
+  /** Can read, but are not on the member list. */
+  unlisted: string[];
+  /** Have another security key than the one this device knows. */
+  changed: string[];
+  /** The server says that the channel is less protected than this device remembers. */
+  level_changed: boolean;
+  /** The encryption has to be set up anew. */
+  broken: boolean;
 }
 /** A conversation with people or with the welcome bot. Everything else is a channel. */
 export const isChat = (c: ChannelView) => c.info.kind === 'direct' || c.bot;
@@ -58,7 +68,7 @@ export interface Span { style: 'text' | 'code' | 'link' | 'mention'; bold: boole
 export type Block = { kind: 'text'; spans: Span[] } | { kind: 'heading'; size: number; depth: number; spans: Span[] } | { kind: 'list'; start: number | null; items: Span[][] } | { kind: 'code'; text: string };
 export type System =
   | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string }
-  | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string };
+  | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string } | { kind: 'renewed' };
 export interface Message {
   id: string; seq: number; at: string; sender: string; sender_name: string; sender_avatar: string | null; via: string | null; bot: boolean; mine: boolean; body: string; blocks: Block[];
   edited: boolean; reply_to: string | null;

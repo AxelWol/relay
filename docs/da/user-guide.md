@@ -82,6 +82,8 @@ Tegnet ved siden af titlen fortæller dig det:
 
 Beskeder mellem mennesker er altid breve. En kanals niveau kan aldrig ændres.
 
+**Hvis Relay advarer dig** over tekstfeltet om, at nogen kan læse med, som ingen, du kender, har tilføjet, bliver intet sendt, før du har undersøgt det. Spørg i telefonen. Hører personen til her, så vælg *De hører til her*. Hvis ikke, så sig det til din administrator. Er krypteringen af en kanal beskadiget, kan en administrator af kanalen sætte den op på ny. Tidligere beskeder kan stadig læses.
+
 ## Billeder, videoer og PDF-filer
 
 *Tilføj fil*, eller indsæt et billede. Beskriv gerne billeder for dem, der ikke kan se dem.

@@ -343,4 +343,6 @@ pub enum MembershipPayload {
     Several { added: u32, removed: u32, #[serde(default, skip_serializing_if = "Option::is_none")] group: Option<String> },
     /// Somebody lost their keys and started with new ones. Members should check who that is.
     NewKeys { user: UserAddr },
+    /// Somebody set up the encryption of the channel anew.
+    Renewed,
 }

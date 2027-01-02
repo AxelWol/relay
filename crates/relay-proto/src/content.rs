@@ -16,8 +16,9 @@ pub enum Content {
     },
     Edit { target: EventId, body: String },
     Reaction { target: EventId, emoji: String, #[serde(default)] remove: bool },
-    /// Asks members to add someone who has no device yet. Sent inside the encryption, so a
-    /// malicious server cannot forge it to smuggle a listener into the group.
+    /// Asks members to add someone who has no device yet. Counts only if it came encrypted, from
+    /// somebody who may add people, and is newer than the last time that person came or went.
+    /// Otherwise a malicious server could smuggle a listener into the group with it.
     Invite { user: UserAddr },
 }
 

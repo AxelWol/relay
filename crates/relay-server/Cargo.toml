@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 relay-proto.workspace = true
-relay-crypto = { path = "../relay-crypto", default-features = false }
+relay-crypto.workspace = true
 relay-store.workspace = true
 relay-federation.workspace = true
 relay-plugin-host.workspace = true

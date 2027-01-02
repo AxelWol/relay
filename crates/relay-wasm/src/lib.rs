@@ -142,6 +142,13 @@ impl RelayClient {
     pub async fn readmit(&self, channel: String, user: String) -> Js<()> {
         self.0.readmit(id(&channel)?, &id(&user)?).await.map_err(err)
     }
+    pub async fn accept_readers(&self, channel: String, users: Vec<String>) -> Js<()> {
+        let users = users.iter().map(|u| id(u)).collect::<Js<Vec<_>>>()?;
+        self.0.accept_readers(id(&channel)?, &users).await.map_err(err)
+    }
+    pub async fn renew_encryption(&self, channel: String) -> Js<()> {
+        self.0.renew_encryption(id(&channel)?).await.map_err(err)
+    }
     pub async fn remove_member(&self, channel: String, user: String) -> Js<()> {
         self.0.remove_member(id(&channel)?, &id(&user)?).await.map_err(err)
     }

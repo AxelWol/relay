@@ -20,7 +20,7 @@ impl Client {
         ch.read_seq = s.read_seq;
         ch.notify = s.notify;
         let newest = ch.items.keys().next_back().copied().unwrap_or(0);
-        if ch.info.is_some() && ch.version == s.version && newest >= s.last_seq && !ch.waiting {
+        if ch.info.is_some() && ch.version == s.version && newest >= s.last_seq && !ch.waiting && !ch.broken {
             return Ok(());
         }
         self.load_news(st, id).await?;
@@ -31,12 +31,15 @@ impl Client {
     }
 
     pub(crate) async fn info(&self, st: &mut State, id: ChannelId) -> Result<ChannelInfo> {
-        let info: ChannelInfo = self.http.get(&format!("/v1/channels/{id}")).await?;
-        let ch = st.chans.entry(id).or_default();
-        // The level decides whether messages get encrypted. A server must not lower it.
-        if ch.info.as_ref().is_some_and(|i| i.level != info.level || i.hub != info.hub) {
-            return Err(Error::Invalid("level_changed", "the server tried to change the security level of a channel"));
+        let mut info: ChannelInfo = self.http.get(&format!("/v1/channels/{id}")).await?;
+        if info.id != id {
+            return Err(Error::Offline("unexpected answer".into()));
         }
+        // The level decides whether messages get encrypted. A server must not lower it, not even
+        // after a restart or for a new device.
+        let tampered = st.compare(&mut info);
+        let ch = st.chans.entry(id).or_default();
+        ch.tampered = tampered;
         // Who leaves keeps the name and the picture next to what they wrote.
         for m in ch.info.replace(info.clone()).into_iter().flat_map(|old| old.members) {
             if info.role_of(&m.user).is_none() { ch.people.insert(m.user.clone(), Some(m)); }
@@ -54,6 +57,7 @@ impl Client {
     async fn load_news(&self, st: &mut State, id: ChannelId) -> Result<()> {
         let info = self.info(st, id).await?;
         let e2ee = info.level.is_e2ee();
+        st.take_stock(id);
         let ch = st.chans.entry(id).or_default();
         let seen = ch.items.keys().next_back().copied();
         let applied = st.crypto_seq.get(&id).copied().unwrap_or(0);
@@ -70,8 +74,8 @@ impl Client {
         }
         if info.level == SecurityLevel::Protected && !ch.links_loaded {
             let l: Vec<EpochLinkPayload> = self.http.get(&format!("/v1/channels/{id}/links")).await?;
-            ch.links.extend(l.into_iter().map(|l| (l.epoch, l.sealed)));
             ch.links_loaded = true;
+            for l in l { st.add_link(id, l); }
         }
 
         let mut broken = false;
@@ -101,7 +105,7 @@ impl Client {
                     broken |= !self.follow(st, id, &e);
                 }
                 if e.kind == EventKind::EpochLink && let Ok(l) = serde_json::from_value::<EpochLinkPayload>(e.payload.clone()) {
-                    st.chans.entry(id).or_default().links.insert(l.epoch, l.sealed);
+                    st.add_link(id, l);
                 }
                 fresh.push(e);
             }
@@ -111,20 +115,23 @@ impl Client {
         }
         if e2ee {
             let member = info.role_of(st.me()).is_some();
-            if member && (broken || st.device.epoch(id).is_none()) {
+            // Also if an earlier attempt to follow failed: then this device is behind.
+            let behind = |st: &State| info.epoch.is_some_and(|e| st.device.epoch(id).is_none_or(|have| have < e));
+            if member && (broken || behind(st) || (info.epoch.is_none() && st.device.epoch(id).is_none())) {
                 if info.epoch.is_none() && &info.created_by == st.me() {
                     self.set_up(st, id).await?;
                 } else if info.epoch.is_some() {
                     self.join_alone(st, id).await?;
                 }
             }
-            if st.device.epoch(id).is_some() {
+            if st.device.epoch(id).is_some() && !behind(st) {
                 // Also when somebody else let this device in.
-                st.chans.entry(id).or_default().waiting = false;
+                let ch = st.chans.entry(id).or_default();
+                (ch.waiting, ch.broken) = (false, false);
             }
             st.learn_current(id)?;
             st.unroll(id);
-            if info.level == SecurityLevel::Protected {
+            if info.level == SecurityLevel::Protected && st.sound(id) {
                 self.repair_links(st, id).await?;
             }
         }
@@ -142,8 +149,8 @@ impl Client {
             let ch = st.chans.entry(id).or_default();
             ch.locked = ch.items.values().filter(|i| i.problem == Some(crate::state::Problem::NoKey)).count();
         }
-        if e2ee && st.device.epoch(id).is_some() {
-            self.tidy(st, id).await?;
+        if e2ee && st.device.epoch(id).is_some() && let Err(e @ Error::Offline(_)) = self.tidy(st, id).await {
+            return Err(e); // Anything else is said when somebody writes.
         }
         Ok(())
     }
@@ -182,51 +189,58 @@ impl Client {
     /// Applies one change of the encryption group. `false` means this device lost track.
     fn follow(&self, st: &mut State, id: ChannelId, e: &Event) -> bool {
         let Ok(p) = serde_json::from_value::<CommitPayload>(e.payload.clone()) else { return false };
-        let me = st.device.id();
-        match st.device.epoch(id) {
-            Some(have) if p.epoch <= have => true,
-            Some(have) if p.epoch == have + 1 && !p.commit.0.is_empty() => {
+        let have = st.device.epoch(id);
+        if let Some(have) = have {
+            if p.epoch <= have { return true }
+            if p.epoch == have + 1 && !p.commit.0.is_empty() {
                 let _ = st.device.abandon(id);
-                match st.device.apply(id, &p.commit) {
-                    Ok(a) => {
-                        for c in &a.added {
-                            st.pin(&c.user, &c.identity_key);
-                        }
-                        // Without the group, this device knows that it is out and can be let in again.
-                        if a.evicted { st.device.forget(id).is_ok() } else { st.learn_current(id).is_ok() }
-                    }
-                    Err(_) => false,
+                let before = st.device.members(id).unwrap_or_default();
+                if let Ok(a) = st.device.apply(id, &p.commit) {
+                    // Without the group, this device knows that it is out and can be let in again.
+                    if a.evicted && st.device.forget(id).is_err() { return false }
+                    return st.settle(id, &before, a.by.as_ref()).is_ok() && st.learn_current(id).is_ok();
                 }
             }
-            _ => match p.welcome {
-                Some(w) if p.welcome_for.contains(&me) => st.device.join(id, &w).is_ok() && st.learn_current(id).is_ok(),
-                // Not in the group (yet); handled after all changes were seen.
-                _ => true,
-            },
         }
+        match p.welcome {
+            Some(w) if p.welcome_for.contains(&st.device.id()) => self.welcomed(st, id, &w, have.is_some()).unwrap_or(false),
+            // Not in the group (yet); handled after all changes were seen. Whoever was in it lost track.
+            _ => have.is_none(),
+        }
+    }
+    /// Joins with a welcome message. A group this device is in gives way only to one in which it
+    /// knows everybody: the server could have made up the new one.
+    fn welcomed(&self, st: &mut State, id: ChannelId, w: &B64, has: bool) -> Result<bool> {
+        let (old, known) = (st.device.keep()?, st.known.get(&id).cloned());
+        let by = st.device.join(id, w)?;
+        st.vet(id, &by)?;
+        if has && !st.sound(id) {
+            st.device.back(old)?;
+            st.known.extend(known.map(|k| (id, k)));
+            return Ok(false);
+        }
+        st.learn_current(id)?;
+        Ok(true)
     }
 
     /// A device that joined on its own could not always link to the epoch before. Whoever knows
     /// both keys adds the link, so that newcomers see the whole history.
     async fn repair_links(&self, st: &mut State, id: ChannelId) -> Result<()> {
-        let Some(keys) = st.keys.get(&id) else { return Ok(()) };
-        let links = &st.chans[&id].links;
-        let missing: Vec<(u64, B64)> = keys.iter().filter(|(e, _)| !links.contains_key(e))
-            .filter_map(|(e, k)| Some((*e, message::seal_link(id, *e, k, keys.get(&e.checked_sub(1)?)?)))).collect();
-        for (epoch, sealed) in missing {
+        for (epoch, sealed) in st.missing_links(id) {
             let ev = SendEvent::EpochLink { id: EventId::new(), payload: EpochLinkPayload { epoch, sealed: sealed.clone() } };
             match self.http.call::<_, Value>(Method::POST, &format!("/v1/channels/{id}/events"), &ev).await {
-                Ok(_) => { st.chans.entry(id).or_default().links.insert(epoch, sealed); }
+                Ok(_) => st.add_link(id, EpochLinkPayload { epoch, sealed }),
                 Err(Error::Offline(e)) => return Err(Error::Offline(e)),
-                Err(_) => break, // For example, not a member any more.
+                Err(_) => {} // For example, not a member any more. Once is enough.
             }
+            st.chans.entry(id).or_default().linked.insert(epoch);
         }
         Ok(())
     }
 
     fn post(change: &Change, base: Option<u64>, link: Option<B64>, members: Vec<MemberChange>) -> PostCommit {
         PostCommit {
-            base_epoch: base, link, members, group_info: change.group_info.clone(),
+            base_epoch: base, link, members, renew: false, group_info: change.group_info.clone(),
             payload: CommitPayload { epoch: change.epoch, commit: change.commit.clone(), welcome: change.welcome.clone(), welcome_for: change.welcome_for.clone() },
         }
     }
@@ -239,7 +253,11 @@ impl Client {
         let c = st.device.create_group(id)?;
         self.save(st).await?;
         match self.post_commit(id, &Self::post(&c, None, None, vec![])).await {
-            Ok(()) => st.learn_current(id),
+            Ok(()) => {
+                let own = st.device.certificate.clone();
+                st.vet(id, &own)?;
+                st.learn_current(id)
+            }
             // Another device of the same person was faster.
             Err(e) if e.is(ErrorCode::StaleEpoch) => {
                 st.device.forget(id)?;
@@ -249,31 +267,41 @@ impl Client {
         }
     }
 
-    /// Joins with the help of another device of the same person that is already in the group.
+    /// Joins with the help of another device of the same person that is already in the group. If
+    /// that fails, everything stays as it was.
     async fn join_alone(&self, st: &mut State, id: ChannelId) -> Result<()> {
         let level = st.chans[&id].info.as_ref().map(|i| i.level);
         for _ in 0..TRIES {
             let g: GroupInfoResponse = self.http.get(&format!("/v1/channels/{id}/group-info")).await?;
-            let c = match st.device.join_by_itself(id, &g.group_info) {
+            let (old, known) = (st.device.keep()?, st.known.get(&id).cloned());
+            let (c, by) = match st.device.join_by_itself(id, &g.group_info) {
                 Ok(c) => c,
                 Err(relay_crypto::CryptoError::NoGroup) => {
                     st.chans.entry(id).or_default().waiting = true;
                     return Ok(());
                 }
-                Err(e) => return Err(e.into()),
+                // What the server has is damaged. Earlier messages stay readable.
+                Err(_) => {
+                    st.chans.entry(id).or_default().broken = true;
+                    return Ok(());
+                }
             };
+            st.vet(id, &by)?;
+            // The key from before goes only to people who belong here.
             let link = match (level, st.key(id, g.epoch)) {
-                (Some(SecurityLevel::Protected), Some(prev)) => Some(message::seal_link(id, c.epoch, &st.device.epoch_key(id)?, prev)),
+                (Some(SecurityLevel::Protected), Some(prev)) if st.sound(id) => Some(message::seal_link(id, c.epoch, &st.device.epoch_key(id)?, prev)),
                 _ => None,
             };
             self.save(st).await?;
             match self.post_commit(id, &Self::post(&c, Some(g.epoch), link, vec![])).await {
                 Ok(()) => {
-                    st.chans.entry(id).or_default().waiting = false;
+                    let ch = st.chans.entry(id).or_default();
+                    (ch.waiting, ch.broken) = (false, false);
                     return st.learn_current(id);
                 }
                 Err(e) => {
-                    st.device.forget(id)?;
+                    st.device.back(old)?;
+                    st.known.extend(known.map(|k| (id, k)));
                     if !e.is(ErrorCode::StaleEpoch) {
                         return Err(e);
                     }
@@ -296,14 +324,16 @@ impl Client {
     /// `false` means that somebody else was faster.
     async fn try_change(&self, st: &mut State, id: ChannelId, add: &[ClaimedKeys], drop: &(dyn Fn(&State, &DeviceCertificate) -> bool + Sync), members: Vec<MemberChange>) -> Result<bool> {
         let base = st.device.epoch(id).ok_or(Error::Waiting)?;
+        let before = st.device.members(id)?;
         let c = st.device.change(id, add, |c| drop(st, c))?;
         let next = st.device.next_epoch_key(id)?;
         let protected = st.chans.get(&id).and_then(|c| c.info.as_ref()).is_some_and(|i| i.level == SecurityLevel::Protected);
-        let link = st.key(id, base).filter(|_| protected).map(|prev| message::seal_link(id, c.epoch, &next, prev));
+        let link = if protected { Some(message::seal_link(id, c.epoch, &next, &st.device.epoch_key(id)?)) } else { None };
         self.save(st).await?;
         match self.post_commit(id, &Self::post(&c, Some(base), link, members)).await {
             Ok(()) => {
                 st.device.confirm(id)?;
+                st.settle(id, &before, None)?;
                 st.learn_current(id)?;
                 self.save(st).await?;
                 Ok(true)
@@ -317,28 +347,33 @@ impl Client {
 
     /// Makes the encryption group match the member list, but only in the safe direction: whoever
     /// is no longer a member gets removed. Nobody is ever added because the server says so;
-    /// that takes an encrypted request by a member.
-    pub(crate) async fn tidy(&self, st: &mut State, id: ChannelId) -> Result<()> {
-        let Some(mut info) = st.chans.get(&id).and_then(|c| c.info.clone()).filter(|i| i.level.is_e2ee()) else { return Ok(()) };
-        let Some(epoch) = st.device.epoch(id) else { return Ok(()) };
+    /// that takes an encrypted request by a member. `true`: this device is up to date, and there
+    /// was nothing to do.
+    pub(crate) async fn tidy(&self, st: &mut State, id: ChannelId) -> Result<bool> {
+        let Some(mut info) = st.chans.get(&id).and_then(|c| c.info.clone()).filter(|i| i.level.is_e2ee()) else { return Ok(true) };
+        let Some(epoch) = st.device.epoch(id) else { return Ok(false) };
         // A member list from before the group's last change does not know who was just added.
         // Going by it would lock them out.
         if info.epoch.is_none_or(|e| e < epoch) {
             info = self.info(st, id).await?;
         }
         if info.epoch != Some(epoch) || info.role_of(st.me()).is_none() {
-            return Ok(());
+            return Ok(false);
         }
-        let Ok(group) = st.device.members(id) else { return Ok(()) };
+        let Ok(group) = st.device.members(id) else { return Ok(false) };
         // A device of ours that this one does not know may just as well be new as removed.
         if !st.my_devices.is_empty() && group.iter().any(|c| &c.user == st.me() && !st.my_devices.contains(&c.device)) {
             self.know_devices(st).await?;
         }
         let members: Vec<UserAddr> = info.members.iter().map(|m| m.user.clone()).collect();
-        let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
+        // A device that was removed once comes back only if somebody adds it, not with an old state
+        // of the group. Its owner stays in with the others.
+        let stays = |c: &DeviceCertificate| st.known.get(&id).is_some_and(|k| group.iter().any(|g| g.user == c.user && g.identity_key == c.identity_key && !k.gone.contains(&g.device)));
+        let gone: Vec<DeviceId> = if info.role_of(st.me()) > Some(Role::Reader) { group.iter().filter(|c| st.known.get(&id).is_some_and(|k| k.gone.contains(&c.device)) && stays(c)).map(|c| c.device).collect() } else { vec![] };
+        let stale = move |st: &State, c: &DeviceCertificate| !members.contains(&c.user) || gone.contains(&c.device) || (&c.user == st.me() && !st.my_devices.is_empty() && !st.my_devices.contains(&c.device));
         let mut add = vec![];
-        let invited: Vec<_> = st.chans[&id].invited.iter().filter(|u| info.role_of(u).is_some() && !group.iter().any(|c| &c.user == *u)).cloned().collect();
-        if allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) || info.kind == ChannelKind::Direct {
+        let invited: Vec<_> = st.invited(id).into_iter().filter(|u| info.role_of(u).is_some() && !group.iter().any(|c| c.user == *u)).collect();
+        if !invited.is_empty() && st.may_send(id).is_ok() && (allowed(&info, st.user.role, info.role_of(st.me()), Action::AddMember) || info.kind == ChannelKind::Direct) {
             for u in invited {
                 if let Ok(k) = self.claim(st, &u).await && !k.devices.is_empty() {
                     add.push(k);
@@ -346,13 +381,70 @@ impl Client {
             }
         }
         if add.is_empty() && !group.iter().any(|c| c.device != st.device.id() && stale(st, c)) {
-            return Ok(());
+            return Ok(true);
         }
         if !self.try_change(st, id, &add, &stale, vec![]).await? {
             // Look again who is a member now; this comes back here if there is still something to do.
             Box::pin(self.catch_up(st, id)).await?;
         }
-        Ok(())
+        Ok(false)
+    }
+
+    /// These people belong in the channel, although this device has not seen who added them. Call
+    /// this only after somebody checked, and with the people they were shown.
+    pub async fn accept_readers(&self, id: ChannelId, users: &[UserAddr]) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        let epoch = st.device.epoch(id);
+        let mut pins = vec![];
+        if let Some(k) = st.known.get_mut(&id) {
+            for u in users {
+                if let Some(key) = k.strangers.remove(u) {
+                    k.people.insert(u.clone(), key.clone());
+                    pins.push((u.clone(), key));
+                }
+            }
+            if k.strangers.is_empty() { k.epoch = epoch.unwrap_or(k.epoch); }
+        }
+        for (u, key) in pins { st.pin(&u, &key); }
+        st.learn_current(id)?;
+        self.catch_up(st, id).await
+    }
+    /// Sets up the encryption anew if the group on the server is damaged. Everybody on the member
+    /// list gets in with the keys that are known for them. Earlier messages stay readable for those
+    /// who can read them now.
+    pub async fn renew_encryption(&self, id: ChannelId) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        let info = self.info(st, id).await?;
+        if !info.level.is_e2ee() || !may_renew(&info, st.user.role, st.me()) {
+            return Err(Error::Invalid("not_allowed", "only channel administrators can set up the encryption anew"));
+        }
+        if st.chans[&id].tampered { st.may_send(id)?; }
+        let past = info.epoch.ok_or(Error::Waiting)?.max(st.device.epoch(id).unwrap_or(0));
+        let (mut now, mut later) = (vec![], vec![]);
+        for m in &info.members {
+            let mut k = self.claim(st, &m.user).await?;
+            k.devices.retain(|d| d.device != st.device.id());
+            if &m.user != st.me() && k.devices.is_empty() { later.push(m.user.clone()) } else if !k.devices.is_empty() { now.push(k) }
+        }
+        let (old, known) = (st.device.keep()?, st.known.get(&id).cloned());
+        let c = st.device.renew_group(id, past, &now)?;
+        let p = PostCommit { renew: true, ..Self::post(&c, info.epoch, None, vec![]) };
+        if let Err(e) = self.post_commit(id, &p).await {
+            st.device.back(old)?;
+            return Err(e);
+        }
+        st.device.confirm(id)?;
+        let own = st.device.certificate.clone();
+        if let Some(k) = st.known.get_mut(&id) { k.epoch = 0; }
+        st.vet(id, &own)?;
+        if let (Some(k), Some(was)) = (st.known.get_mut(&id), known) { k.since = was.since; }
+        st.chans.entry(id).or_default().broken = false;
+        st.learn_current(id)?;
+        self.catch_up(st, id).await?;
+        for user in later {
+            self.send_locked(st, id, EventId::new(), Content::Invite { user }).await?;
+        }
+        self.catch_up(st, id).await
     }
 
     // ---- Reading ----
@@ -421,7 +513,8 @@ impl Client {
         let st = &mut *self.st.lock().await;
         let away: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| channel(st, **id, c).is_some_and(|c| c.archived)).map(|(id, _)| *id).collect();
         let mut out: Vec<SearchResult> = vec![];
-        for h in hits.into_iter().filter(|h| archive || !away.contains(&h.event.channel)) {
+        // In encrypted channels the server finds nothing. If it says so, it made that up.
+        for h in hits.into_iter().filter(|h| (archive || !away.contains(&h.event.channel)) && st.encrypted(h.event.channel).is_none()) {
             let info = st.chans.get(&h.event.channel);
             if let Some(Content::Text { body, .. }) = st_content(&h.event) {
                 out.push(SearchResult { channel: h.event.channel, channel_title: h.channel_name, archived: away.contains(&h.event.channel), id: h.event.id, at: h.event.at, sender_name: name(info, &h.event.sender), body });
@@ -466,6 +559,7 @@ impl Client {
             None => self.info(st, id).await?,
         };
         if !info.level.is_e2ee() {
+            st.may_send(id)?;
             return self.http.call::<_, Value>(Method::POST, &path, &SendEvent::Message { id: event, content }).await.map(|_| ());
         }
         let blobs = match &content {
@@ -473,11 +567,22 @@ impl Client {
             _ => vec![],
         };
         for _ in 0..TRIES {
+            // First of all: with such a server there is no point in changing the group either.
+            st.same_level(id)?;
             if st.device.epoch(id).is_none() {
                 self.catch_up(st, id).await?;
             }
-            // People who left must not be able to read what is written from now on.
-            self.tidy(st, id).await?;
+            // People who left must not be able to read what is written from now on, and nobody may
+            // be in the group who does not belong there.
+            if !self.tidy(st, id).await? {
+                let on_server = st.chans.get(&id).and_then(|c| c.info.as_ref()).and_then(|i| i.epoch);
+                if on_server != st.device.epoch(id) { self.catch_up(st, id).await?; }
+                let ch = &st.chans[&id];
+                if ch.broken { return Err(Error::Invalid("broken", "the encryption group of this channel is damaged")) }
+                if ch.waiting { return Err(Error::Waiting) }
+                continue;
+            }
+            st.may_send(id)?;
             let epoch = st.device.epoch(id).ok_or(Error::Waiting)?;
             let key = st.key(id, epoch).cloned().ok_or(Error::Waiting)?;
             let payload = message::seal_content(&st.device, &key, id, epoch, event, &content)?;
@@ -502,6 +607,7 @@ impl Client {
     pub async fn upload(&self, id: ChannelId, name: &str, mime: &str, alt: Option<String>, data: Vec<u8>) -> Result<Attachment> {
         let (server, max, level) = {
             let st = self.st.lock().await;
+            st.may_send(id)?;
             (st.server.server.clone(), st.server.max_upload_bytes, st.chans.get(&id).and_then(|c| c.info.as_ref()).map(|i| i.level).ok_or(Error::Waiting)?)
         };
         let size = data.len() as u64;
@@ -541,8 +647,14 @@ impl Client {
                 return Ok(*id);
             }
         }
-        let info: ChannelInfo = self.http.call(Method::POST, "/v1/channels", &r).await?;
+        let mut info: ChannelInfo = self.http.call(Method::POST, "/v1/channels", &r).await?;
         let id = info.id;
+        // What was asked for counts, not what the server makes of it.
+        let same = (info.kind, info.level, info.visibility, info.federated) == (r.kind, r.level, r.visibility, r.federated)
+            && info.hub == st.server.server && &info.created_by == st.me() && st.encrypted(id).is_none() && !st.chans.contains_key(&id);
+        if !same || st.compare(&mut info) {
+            return Err(Error::Invalid("level_changed", "the server created another channel than the one asked for"));
+        }
         st.chans.entry(id).or_default().info = Some(info);
         if r.level.is_e2ee() {
             self.set_up(st, id).await?;
@@ -692,6 +804,12 @@ impl Client {
         };
         self.http.call(Method::POST, "/v1/reports", &Report { channel: id, event, reason: reason.into(), excerpt }).await
     }
+}
+
+/// Who may set up the encryption of a channel anew.
+pub(crate) fn may_renew(info: &ChannelInfo, role: ServerRole, me: &UserAddr) -> bool {
+    let mine = info.role_of(me);
+    mine.is_some() && (info.kind == ChannelKind::Direct || allowed(info, role, mine, Action::ChangeSettings))
 }
 
 fn st_content(e: &Event) -> Option<Content> {

@@ -237,7 +237,7 @@ async fn mail_codes_and_notices() {
     // For everything at once, with names only where the server can read along anyway.
     s.set_notify(&ben, &DefaultNotify { app: Notify::Off, mail: Notify::Direct }).await.unwrap();
     let dm = s.create_channel(&CreateChannel { kind: ChannelKind::Direct, name: String::new(), members: vec![ben.info.user.clone()], ..channel(SecurityLevel::Protected, Visibility::Private) }, &actor(&anna)).await.unwrap().id;
-    s.commit(dm, &PostCommit { base_epoch: None, payload: CommitPayload { epoch: 0, commit: B64(vec![]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members: vec![] }, &actor(&anna)).await.unwrap();
+    s.commit(dm, &PostCommit { renew: false, base_epoch: None, payload: CommitPayload { epoch: 0, commit: B64(vec![]), welcome: None, welcome_for: vec![] }, group_info: B64(vec![6]), link: None, members: vec![] }, &actor(&anna)).await.unwrap();
     s.send(dm, &SendEvent::Encrypted { id: EventId::new(), payload: EncryptedPayload { epoch: 0, ciphertext: B64(vec![1]) }, blobs: vec![] }, &actor(&anna)).await.unwrap();
     old().await;
     assert_eq!(s.due_notices().await.unwrap()[0].items, vec![(None, 1)]);

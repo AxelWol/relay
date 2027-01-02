@@ -124,7 +124,7 @@ export function PersonDialog({ user, name, onClose }: { user: string; name: stri
     if (!bot) void run(async () => {
       setP(await core.person(user));
       // Ask for the current key once, to notice when it is a different one.
-      setChanged(!!get().timeline?.messages.some((m) => m.sender === user && m.state === 'identity_changed'));
+      setChanged(!!get().timeline?.messages.some((m) => m.sender === user && m.state === 'identity_changed') || !!get().snapshot?.channels.some((c) => c.changed.includes(user)));
     });
   }, [user, run, bot]);
   const avatar = get().snapshot?.channels.flatMap((c) => c.info.members).find((m) => m.user === user)?.avatar ?? (user === get().snapshot?.me.user ? get().snapshot?.me.avatar : undefined);

@@ -82,6 +82,8 @@ Le signe à côté du titre vous le dit :
 
 Les messages entre personnes sont toujours des lettres. Le niveau d'un canal ne peut jamais être changé.
 
+**Si Relay vous avertit** au-dessus du champ de texte que quelqu'un peut lire ici alors que personne de votre connaissance ne l'a ajouté, rien n'est envoyé tant que vous n'avez pas vérifié. Demandez par téléphone. Si la personne a sa place ici, choisissez *Elles ont leur place ici*. Sinon, prévenez votre administrateur. Si le chiffrement d'un canal est endommagé, un administrateur du canal peut le rétablir. Les messages précédents restent lisibles.
+
 ## Images, vidéos et fichiers PDF
 
 *Ajouter un fichier*, ou collez une image. Décrivez les images, s'il vous plaît, pour les personnes qui ne peuvent pas les voir.

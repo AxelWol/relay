@@ -119,7 +119,7 @@ Convenient, and a risk on shared computers. **Decision:** off by default, stored
 ## What this review changed
 
 * Passwords: longer, checked, and sealed a second time by the server.
-* Levels cannot be changed, and clients refuse if the server tries it.
+* Levels cannot be changed. Clients remember them, also after a restart, and refuse if the server claims another one.
 * Encrypted channels are always private.
 * Clients no longer obey the server's member list when adding, only when removing.
 * PDF files are drawn by our own isolated renderer.

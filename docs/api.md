@@ -605,6 +605,7 @@ Use these rules to hide what will not work, but expect refusals: the server deci
 | `role` | `user`, `role` | |
 | `several` | `added`, `removed` (numbers), `group` | Many at once |
 | `new_keys` | `user` | The person started with new keys. Show this as a warning |
+| `renewed` | | The encryption was [set up anew](#setting-up-the-encryption-anew) |
 
 ### Read
 
@@ -1003,6 +1004,15 @@ The first one wins. If the answer is `stale_epoch`, another device of the same p
 
 5. **Only when the server answers `{"epoch": 4}`**, apply your own commit. With `stale_epoch`, throw it away, catch up and start again at 1.
 
+The server checks the commit with the public part of the group and answers `bad_request` or `forbidden` if
+
+* others could not follow it, `group_info` or `epoch` do not fit, or a device in it is not from the person who sends it,
+* somebody is added who is not in the list of members (after `members`), whose identity key is not that of the account, or whom the sender may not add,
+* somebody is removed who stays a member, and the sender may not remove people. Single devices that are not signed in any more may go as long as the person keeps another one, and old devices of somebody who is added again in the same commit,
+* `welcome_for` does not name exactly the added devices, or `welcome` is missing or needless.
+
+Do not rely on it: check every commit yourself, as if the server did not.
+
 The server applies the change of members and the commit together or not at all. In the list of events, `membership` comes first, then `commit`, then `epoch_link`.
 
 To **remove** somebody, do the same with a commit that removes all their devices and `"role": null`. Removing only the person from the list would leave them with the key.
@@ -1016,7 +1026,8 @@ At most 1000 people fit into an encrypted channel. Many people at once cost no m
 The server cannot change a group. So whenever a client with an open channel sees a difference, it makes a commit:
 
 * **Remove** devices of people who are no longer in the member list, and own devices that are no longer in `GET /v1/devices`. Everybody in the group does this, before writing at the latest.
-* **Never add** somebody only because the server lists them. That would let a dishonest server put a listener into the group. Add only people whom the own user added, or for whom a member wrote an `invite`. Check that the member who wrote it was allowed to add people.
+* **Never add** somebody only because the server lists them. That would let a dishonest server put a listener into the group. Add only people whom the own user added, or for whom a member wrote an `invite`. It counts only if it came as `encrypted`, from a member who may add people, and in an epoch that is not older than the last time this person came or went.
+* **Remember** the [people of each group](#who-belongs-in-a-group), and add nobody while a stranger is in it.
 
 Several clients may try at the same time. One wins; the others get `stale_epoch`, catch up and usually find nothing left to do. A short random pause before tidying saves work.
 
@@ -1030,6 +1041,24 @@ A new device of somebody who is in the group already does not have to wait for a
 
 Others accept an external commit only if a device **with the same user and the same identity key** is in the group already. Your client must check the same when it applies one. This is what keeps a dishonest server from joining.
 
+When you join, members may have key packages that have expired since. Do not refuse a group for that: nobody has to renew their key while they are in it.
+
+#### Who belongs in a group
+
+The server hands out the group, so it could hand out another one. Keep on the device, for each encrypted channel: its level, its people with their identity keys, and the newest epoch you saw. Keep them after a restart and [after a restored backup](#after-a-restored-backup).
+
+* When you apply a commit, its author decides: people added by somebody you know become known. People who are removed are forgotten.
+* When you join with `group_info`, the device that signed it vouches for the others, if you know its person and the epoch is not older than the newest you saw. Otherwise, everybody you do not know is a **stranger**.
+* When you join the very first time, take the people as they are, and show who can read.
+* If you have a group, a `welcome` may replace it only if you know everybody in the new one.
+* While there is a stranger, or somebody with [another identity key](#identity-and-devices) than the one you know, **send nothing**: no message, no file, no link. Say who it is, and let your user decide.
+* If the channel has another `level` or `hub` than you remember, send nothing either, and keep treating it as encrypted.
+* If people can read who are not in the list of members, show them.
+
+#### Setting up the encryption anew
+
+If nobody can follow a group any more, somebody with the right to change the settings (in a direct chat, anybody) can replace it. Make a new group of the same channel, count its epoch up until it is higher than the one of the server (by 1000 at most), add everybody you know, and send the result as in [Changing members](#changing-members), with `"renew": true`, an empty `commit`, the `base_epoch` of the server and without `members` and `link`. An event `membership` with `renewed` follows. Keep all earlier keys.
+
 If that is not the case, because the person is new or started with new keys, the device has to wait until a member adds it.
 
 #### Staying up to date
@@ -1041,7 +1070,8 @@ Go through the events of a channel in the order of `seq`. For each `commit`:
 | you have no group and your device is in `welcome_for` | join with `welcome` |
 | `epoch` is one more than yours | check and apply it |
 | `epoch` is not higher than yours | skip it |
-| `commit` is empty, or `epoch` is further ahead | you missed something: [join on your own](#joining-on-your-own) |
+| `commit` is empty, or `epoch` is further ahead | with your device in `welcome_for`, the encryption was set up anew: join with `welcome`, if you [know everybody](#who-belongs-in-a-group). Otherwise you missed something: [join on your own](#joining-on-your-own) |
+| it cannot be applied | the same. If `group_info` is damaged, too, keep your group and your keys, say that the encryption is damaged, and send nothing |
 
 After every new epoch, compute the epoch key, store it on the device and put it into the vault. The server empties commits after 90 days. Who was away for longer joins on their own.
 
@@ -1072,6 +1102,8 @@ To read, check in this order, and show the message as not trustworthy if somethi
 4. The identity key is the one you know.
 5. The content is within the [limits](#content).
 
+In an encrypted channel, an event of the kind `message` is **never genuine**, whatever it contains. Show it as not trustworthy, and let edits and reactions in it have no effect.
+
 If the key is missing, show that the message cannot be read (yet), not an empty one. Look for the key in the vault and in the [links](#the-past), and try again after every new epoch.
 
 ### The past
@@ -1084,7 +1116,9 @@ link of epoch n = seal(epoch_key(n), ["link", channel_id, u64(n)], epoch_key(n �
 
 Put it into `link` of the commit. `GET /v1/channels/{id}/links` → `[{"epoch", "sealed"}]` gives all of them. Go back from the oldest key you have, link by link.
 
-Somebody who joins on their own does not know the previous key and sends no link. Any member who has both keys adds it later with the event `{"kind": "epoch_link", "id": "…", "epoch": 4, "sealed": "…"}`.
+Somebody who joins on their own does not know the previous key and sends no link. Any member who has both keys adds it later with the event `{"kind": "epoch_link", "id": "…", "epoch": 4, "sealed": "…"}`. The server takes one for each person and epoch and five in all, and answers `conflict` after that.
+
+**A link can be wrong**, since any member can write one. Keep all links of an epoch, and keep the keys from them apart from those you computed yourself. Try them, but believe one, and put it into the vault, only once a genuine message opens with it. If you have both keys and no link is right, add a right one.
 
 In **confidential** channels, never create links and ignore existing ones.
 
@@ -1102,7 +1136,7 @@ sealed      = seal(archive_key, [channel_id, u64(epoch)], epoch_key)
 | `GET /v1/vault` | `[{"channel", "epoch", "sealed"}]`, everything |
 | `PUT /v1/vault` | The same form, up to 1000 entries. Existing entries stay as they are |
 
-Entries that do not open belong to an account key from before. Skip them.
+Entries that do not open belong to an account key from before. Skip them. If messages of an epoch do not open with the key from the vault, try the links as well.
 
 ### Files in encrypted channels
 
@@ -1133,8 +1167,8 @@ HPKE (RFC 9180) in base mode with the algorithms of the cipher suite. The result
 
 If `restored` in the [sync](#following-the-news) is not what it was, the server went back to an earlier state. It may not know the newest messages and epochs any more. Then:
 
-1. Forget all MLS groups and all events.
-2. Keep the epoch keys up to `restored_epoch` of each channel, and delete newer ones: those epochs will be created again with other keys.
+1. Forget all MLS groups and all events. Keep the levels, the people and their identity keys: a dishonest server can claim that it was restored.
+2. Keep all epoch keys. Epochs after `restored_epoch` will be created again with other keys, so an epoch can have several. Try each of them.
 3. Load the vault again and store missing keys in it.
 4. Upload new key packages with `replace: true`.
 5. Join the groups on your own.

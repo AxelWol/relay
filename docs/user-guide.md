@@ -82,6 +82,8 @@ The sign beside the title tells you:
 
 Messages between people are always letters. The level of a channel can never be changed.
 
+**If Relay warns you** above the text field that somebody can read here whom nobody you know has added, nothing is sent until you have checked it. Ask by phone. If the person belongs here, choose *They belong here*. If not, tell your administrator. If the encryption of a channel is damaged, an administrator of the channel can set it up anew. Earlier messages stay readable.
+
 ## Pictures, videos and PDF files
 
 *Add file*, or paste a picture. Please describe pictures for people who cannot see them.

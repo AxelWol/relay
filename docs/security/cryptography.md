@@ -65,15 +65,19 @@ A signed-in device still has the account key. There the code only permits a new 
 ## Devices and people
 
 Each account has an identity key. It signs a certificate for each device. A client accepts a device in a group only with a valid certificate.
-Clients remember the first identity key they see for a person. If it changes, each message shows a warning, and the person cannot be added
-anywhere until somebody confirms the new key. Two people can compare a safety number of 60 digits to rule out a false first key.
+Clients remember the first identity key they see for a person. If it changes, each message shows a warning, and this client neither adds the person anywhere
+nor writes in encrypted conversations that the person can read, until its user confirms the new key. Another member may have added the person with the new key before. Two people can compare a safety number of 60 digits to rule out a false first key.
 
 ## Groups
 
-A change of members and the change of keys are one step. The server accepts it only for the current epoch, otherwise it answers `stale_epoch`.
+A change of members and the change of keys are one step. The server accepts it only for the current epoch, otherwise it answers `stale_epoch`. It knows no key, but checks with the
+public part of the group that others can follow the change, who made it, and whether that person had the right to. Clients do not rely on this.
 
 * **Add:** only if a member with the right asked for it, in an encrypted request or by their own device. A new entry in the server's member list alone
-  has no effect.
+  has no effect, nor has a request that is readable or older than the last time that person came or went.
+* **Remember:** each device keeps, for each encrypted channel, the level and the people with their identity keys. Who comes in through a change that a known person made is known, too.
+  Everybody else is a stranger: clients name them and send nothing until somebody confirms. This memory survives restarts and a server that says it was restored.
+* **Set up anew:** if a group is damaged, an administrator of the channel (in direct chats, anybody) makes a new one. Its epochs go on counting, and clients move there only if they know everybody in it.
 * **Groups of the server** (such as *Nursing*) are only a proposal: the server says who is missing, and an administrator of the channel confirms on their device.
 * **Remove:** clients follow the server's list at once. This direction is safe.
 * **Join without being added:** MLS allows it (*external commit*). Clients accept it only from a device whose owner is in the group already. That is how a second device gets
@@ -93,7 +97,8 @@ In *protected* channels each change of epoch stores the previous epoch key encry
 For each message, key and nonce are derived from the epoch key and a new random salt, so no nonce can repeat. The commitment binds the ciphertext to one key; plain GCM would
 let a sender craft one message that reads differently for different people. Channel, message id, sender and epoch are authenticated, so the server cannot move a message elsewhere.
 
-The signature is inside, so the server does not see it. Every member can check who wrote something. A member cannot write in the name of another.
+The signature is inside, so the server does not see it. Every member can check who wrote something. A member cannot write in the name of another. In encrypted channels, clients
+do not show messages that came without encryption. Order, time and completeness are not protected: for these, clients rely on the server.
 
 ## Files
 

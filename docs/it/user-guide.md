@@ -82,6 +82,8 @@ Il segno accanto al titolo te lo dice:
 
 I messaggi tra persone sono sempre lettere. Il livello di un canale non può mai essere cambiato.
 
+**Se Relay ti avvisa** sopra il campo di testo che può leggere qualcuno che nessuna persona che conosci ha aggiunto, non viene inviato nulla finché non hai verificato. Chiedi per telefono. Se la persona deve stare qui, scegli *Devono stare qui*. Altrimenti avvisa il tuo amministratore. Se la cifratura di un canale è danneggiata, un amministratore del canale può configurarla di nuovo. I messaggi precedenti restano leggibili.
+
 ## Immagini, video e file PDF
 
 *Aggiungi file*, oppure incolla un'immagine. Descrivi le immagini, per favore, per le persone che non possono vederle.

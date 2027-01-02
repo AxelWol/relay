@@ -82,6 +82,8 @@ Powie ci to znak obok tytułu:
 
 Wiadomości między osobami są zawsze listami. Poziomu kanału nigdy nie można zmienić.
 
+**Jeśli Relay ostrzega** nad polem tekstowym, że może tu czytać ktoś, kogo nie dodał nikt, kogo znasz, nic nie jest wysyłane, dopóki tego nie sprawdzisz. Zapytaj przez telefon. Jeśli to miejsce tej osoby, wybierz *To ich miejsce*. Jeśli nie, powiadom administratora. Gdy szyfrowanie kanału jest uszkodzone, administrator kanału może skonfigurować je od nowa. Wcześniejsze wiadomości pozostają czytelne.
+
 ## Obrazy, filmy i pliki PDF
 
 *Dodaj plik* albo wklej obraz. Opisuj obrazy dla osób, które nie mogą ich zobaczyć.
