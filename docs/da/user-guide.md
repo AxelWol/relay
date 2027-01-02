@@ -84,6 +84,12 @@ Beskeder mellem mennesker er altid breve. En kanals niveau kan aldrig ændres.
 
 **Hvis Relay advarer dig** over tekstfeltet om, at nogen kan læse med, som ingen, du kender, har tilføjet, bliver intet sendt, før du har undersøgt det. Spørg i telefonen. Hører personen til her, så vælg *De hører til her*. Hvis ikke, så sig det til din administrator. Er krypteringen af en kanal beskadiget, kan en administrator af kanalen sætte den op på ny. Tidligere beskeder kan stadig læses.
 
+**Ser alle det samme?** Hver besked i et brev siger, underskrevet af afsenderen, hvad afsenderen havde set før. Passer det ikke sammen, markerer Relay stedet og advarer dig over tekstfeltet: noget mangler, rækkefølgen er ændret, eller andre ser en anden samtale. Intet bliver spærret. Åbn detaljerne, vælg *Ser alle det samme?*, og sammenlign nummeret med de andre over telefonen. Er det forskelligt, så sig det til din administrator. Vælg derefter *Jeg har kontrolleret det*; markeringen i samtalen bliver. At den allernyeste besked mangler, opdages først, når nogen skriver igen.
+
+Er en besked væk, siger Relay hvorfor: hvem der slettede den, at den er udløbet, eller at ingen har underskrevet sletningen. Det sidste kan også komme fra en ældre version af appen. Siger afsenderens ur noget andet end serveren, vises begge tider.
+
+**Nøgler kun på enhederne:** Når du opretter et *Forseglet brev*, kan du vælge *Behold kun nøglerne på enhederne*. En ny enhed viser så intet fra før, og den, der mister alle enheder, kan ikke længere læse beskederne. Det kræver, at alle i kanalen har en opdateret app.
+
 ## Billeder, videoer og PDF-filer
 
 *Tilføj fil*, eller indsæt et billede. Beskriv gerne billeder for dem, der ikke kan se dem.

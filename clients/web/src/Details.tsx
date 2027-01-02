@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { t } from './i18n';
+import { t, when } from './i18n';
 import { act, core, open, useRelay } from './relay';
 import { Place } from './Arrange';
 import { Avatar } from './Avatar';
@@ -41,6 +41,7 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
       <header><h2 ref={head} tabIndex={-1} className="grow">{t('details.title')}</h2><CloseButton onClick={onClose} /></header>
       <p><LevelText level={c.info.level} /></p>
       <p>{t(`level.${c.info.level}_text`)}</p>
+      {c.info.keys_stay && <p>{t('details.keys_stay')}</p>}
       {c.other_servers.length > 0 && <p>{t('details.servers', { servers: c.other_servers.join(', ') })}</p>}
       <h3>{t('details.people')} ({c.info.member_count})</h3>
       {c.info.member_count > 20 && <Field label={t('details.find')} value={q} onChange={(v) => { setQ(v); setMany(50); }} />}
@@ -69,11 +70,28 @@ export function Details({ c, onClose, onPerson }: { c: ChannelView; onClose: () 
       <Place c={c} />
       <div className="box more-box">
         <Notices c={c} />
+        {c.info.level !== 'open' && <Compare key={`${c.id}`} c={c} />}
         {c.can.settings && <Edit c={c} />}
         {c.can.settings && c.info.level === 'open' && <Webhook c={c} />}
       </div>
       {channel && <button onClick={async () => { if (await ask(t('details.leave_ask'), t('details.leave'))) void task.run(async () => { await core.remove_member(c.id, me); await open(undefined); await act(Promise.resolve()); }); }}>{t('details.leave')}</button>}
     </aside>
+  );
+}
+
+/** A number that is the same for everybody who sees the same conversation. */
+function Compare({ c }: { c: ChannelView }) {
+  const { timeline } = useRelay();
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState<{ number: string; at: string } | null>();
+  // Follows the conversation while it is open.
+  useEffect(() => { if (open) void core.comparison(c.id).then(setNow, () => setNow(null)); }, [open, c.id, timeline]);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{t('details.compare')}</summary>
+      <p>{t('details.compare_text')}</p>
+      {now && <><p className="code" role="group" aria-label={t('details.compare_number')}>{now.number}</p><p className="hint">{t('details.compare_at', { time: when(now.at) })}</p></>}
+    </details>
   );
 }
 

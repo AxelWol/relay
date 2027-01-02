@@ -50,6 +50,8 @@ pub enum What {
     Member(MemberChange),
     Update(UpdateChannel),
     Delete(EventId),
+    /// The same with the signed statement of whoever deletes it. Older servers know only `Delete`.
+    Retract { target: EventId, proof: EncryptedPayload },
     GroupInfo,
     /// Deletes the whole channel.
     Erase,

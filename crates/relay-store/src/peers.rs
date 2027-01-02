@@ -114,9 +114,9 @@ impl Store {
             }
             have = k.try_get("last_seq")?;
         } else {
-            sqlx::query("INSERT INTO channels (id,hub,kind,name,topic,visibility,level,federated,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8,$9)")
+            sqlx::query("INSERT INTO channels (id,hub,kind,name,topic,visibility,level,federated,created_by,created_at,keys_stay) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10)")
                 .bind(ch.id.0).bind(from).bind(ch.kind.as_str()).bind(clean_name(&ch.name).unwrap_or_default()).bind(ch.topic.chars().take(500).collect::<String>())
-                .bind(ch.visibility.as_str()).bind(ch.level.as_str()).bind(ch.created_by.to_string()).bind(ch.created_at).execute(&mut *tx).await?;
+                .bind(ch.visibility.as_str()).bind(ch.level.as_str()).bind(ch.created_by.to_string()).bind(ch.created_at).bind(ch.keys_stay && ch.level == SecurityLevel::Confidential).execute(&mut *tx).await?;
         }
         for e in &p.events {
             if e.channel != ch.id || (ch.level.is_e2ee() && e.kind == EventKind::Message) {

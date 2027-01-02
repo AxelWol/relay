@@ -141,7 +141,13 @@ pub async fn dispatch(app: &Shared, a: &Actor, channel: ChannelId, what: What) -
         What::Send(SendEvent::Message { id, content: Content::Text { attachments, .. } }) => Some((*id, attachments.iter().map(|a| a.blob).collect())),
         _ => None,
     };
-    let v = app.fed.act(&peer, &Act { user: a.addr.clone(), device: a.device, channel, what }).await?;
+    let plain = if let What::Retract { target, .. } = &what { Some(What::Delete(*target)) } else { None };
+    let act = |what| Act { user: a.addr.clone(), device: a.device, channel, what };
+    let v = match (app.fed.act(&peer, &act(what)).await, plain) {
+        // An older server does not know signed deletions. The message goes all the same.
+        (Err(relay_federation::FedError::Refused(e)), Some(plain)) if e.code == ErrorCode::BadRequest => app.fed.act(&peer, &act(plain)).await?,
+        (r, _) => r?,
+    };
     if let Some((id, blobs)) = files {
         app.store.attach_blobs(channel, id, a, &blobs).await?;
     }
@@ -178,8 +184,9 @@ async fn perform(app: &Shared, a: &Actor, channel: ChannelId, what: What) -> Ans
             value(serde_json::to_value(ch))
         }
         What::Update(u) => value(serde_json::to_value(app.store.update_channel(channel, &u, a).await?)),
-        What::Delete(id) => {
-            let e = app.store.delete_event(channel, id, a).await?;
+        What::Delete(_) | What::Retract { .. } => {
+            let (id, proof) = match &what { What::Retract { target, proof } => (*target, Some(proof)), What::Delete(id) => (*id, None), _ => unreachable!() };
+            let e = app.store.delete_event(channel, id, proof, a).await?;
             let app = app.clone();
             tokio::spawn(async move { jobs::clean(&app).await });
             value(serde_json::to_value(e))

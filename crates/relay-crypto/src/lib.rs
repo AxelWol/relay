@@ -10,6 +10,7 @@
 
 pub mod attachment;
 pub mod keyfile;
+pub mod log;
 pub mod primitives;
 pub mod recovery;
 pub mod totp;

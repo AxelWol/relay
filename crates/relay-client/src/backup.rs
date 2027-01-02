@@ -84,6 +84,7 @@ impl Client {
     pub async fn backup(&self, id: ChannelId, with_files: bool) -> Result<Backup> {
         { let st = &mut *self.st.lock().await; self.catch_up(st, id).await?; }
         while { let st = &mut *self.st.lock().await; self.older(st, id, 500).await? } {}
+        self.look_back(&mut *self.st.lock().await, id);
         let (info, title, all) = {
             let st = self.st.lock().await;
             let ch = st.chans.get(&id).ok_or(Error::Invalid("not_member", "you are not in this conversation"))?;

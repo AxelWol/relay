@@ -41,9 +41,10 @@ interface Calls {
   picture(user: string, avatar: string): { mime: string; data: Uint8Array };
   backup(channel: string, files: boolean): Backup;
   person(user: string): Person;
+  comparison(channel: string): { number: string; at: string } | null;
   devices(): Device[];
 }
-type Rest = 'poll' | 'load_thread' | 'set_avatar' | 'join' | 'delete_channel' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
+type Rest = 'poll' | 'settle_doubts' | 'load_thread' | 'set_avatar' | 'join' | 'delete_channel' | 'load_older' | 'mark_read' | 'typing' | 'delete' | 'report' | 'add_member' | 'remove_member' | 'set_role' | 'mark_verified' | 'accept_new_identity'
   | 'change_password' | 'change_password_by_mail' | 'set_mail_address' | 'new_key_file' | 'proof' | 'open_earlier_keys' | 'add_members' | 'readmit' | 'accept_readers' | 'renew_encryption' | 'new_recovery_code' | 'add_passkey' | 'disable_totp' | 'allow_org_recovery' | 'remove_device' | 'logout' | 'erase_account' | 'api';
 type Async<F> = F extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never;
 export type Core = { [K in keyof Calls]: Async<Calls[K]> } & { [K in Rest]: Async<RelayClient[K]> };

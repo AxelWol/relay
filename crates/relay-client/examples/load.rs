@@ -147,7 +147,7 @@ async fn fill(dir: PathBuf, urls: Vec<String>) -> Result<()> {
             let owner = &all[members[0]].c;
             let name = if i == 0 { "Everybody".into() } else { format!("{} {}", AREAS[i % 20], KINDS[i / 20]) };
             let r = CreateChannel {
-                team: None, kind: ChannelKind::Channel, name, topic: String::new(), level, federated, newcomers: false, members: vec![],
+                team: None, kind: ChannelKind::Channel, name, topic: String::new(), level, federated, newcomers: false, keys_stay: false, members: vec![],
                 visibility: if level == SecurityLevel::Open { Visibility::Public } else { Visibility::Private },
             };
             let id = owner.create_channel(r).await?;
@@ -174,7 +174,7 @@ async fn fill(dir: PathBuf, urls: Vec<String>) -> Result<()> {
 
     // Two people on different servers write to each other, end-to-end encrypted.
     let (a, b) = (&all[0].c, &all[PEOPLE].c);
-    let direct = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: true, newcomers: false, members: vec![b.me().await] };
+    let direct = CreateChannel { team: None, kind: ChannelKind::Direct, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected, federated: true, newcomers: false, keys_stay: false, members: vec![b.me().await] };
     let id = a.create_channel(direct).await?;
     a.send(id, Content::text("Hello, can you read this on your server?")).await?;
     let reads = async |c: &Client, text: &str| {

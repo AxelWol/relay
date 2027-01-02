@@ -4,7 +4,7 @@
 //! `RELAY_WRITE_VECTORS=1 cargo test -p relay-crypto --test api_vectors` writes it again. Do that
 //! only together with a new protocol version: the values are a promise to other clients.
 
-use relay_crypto::{Key, attachment, recovery::seal_for_org, group::Device, identity::{Account, safety_number, verify_certificate}, keyfile, message::*, primitives::{encode, hkdf, open, seal}, suite::Suite, vault::*};
+use relay_crypto::{Key, attachment, recovery::seal_for_org, group::Device, identity::{Account, safety_number, verify_certificate}, keyfile, log, message::*, primitives::{encode, hkdf, open, seal}, suite::Suite, vault::*};
 use relay_proto::*;
 use serde_json::{Value, json};
 
@@ -48,7 +48,7 @@ fn write() -> Value {
         let ben = Account::create(user("ben"), suite).unwrap();
         let device = Device::create(&account, DeviceId::new()).unwrap();
         let content = Content::Text { body: "Hello Ben".into(), reply_to: None, mentions: vec![ben.user.clone()], attachments: vec![] };
-        let m = seal_content(&device, &key(3), channel, 3, event, &content).unwrap();
+        let m = seal_content(&device, &key(3), channel, 3, event, &content, None).unwrap();
         let organisation = suite.hpke_keypair(&[8; 64]).unwrap();
         let public = B64(organisation.public.clone());
         json!({
@@ -78,11 +78,47 @@ fn write() -> Value {
         "preferences": { "version": 1, "plaintext": "{}", "sealed": b(&seal(&account_key, &[b"preferences", anna.to_string().as_bytes(), &1i64.to_be_bytes()], b"{}")) },
         "files": files,
         "suites": suites,
+        "log": write_log(),
     })
+}
+
+/// What was added with the signed log, without touching the values published before.
+fn write_log() -> Value {
+    let (channel, ids) = (ChannelId::new(), [EventId::new(), EventId::new(), EventId::new()]);
+    let start = log::start(channel, 4);
+    let mut hash = start;
+    let mut events = vec![];
+    for (i, (kind, what, more)) in [
+        ("member_add", vec![], json!({})),
+        ("encrypted", log::digest(3, b"ciphertext").to_vec(), json!({ "epoch": 3, "ciphertext": b(b"ciphertext") })),
+        ("deleted", ids[1].0.as_bytes().to_vec(), json!({ "target": ids[1] })),
+    ].into_iter().enumerate() {
+        let seq = 5 + i as i64;
+        hash = log::step(&hash, seq, ids[i], kind, &what);
+        let mut e = json!({ "seq": seq, "id": ids[i], "kind": kind, "what": b(&what), "hash": b(&hash) });
+        e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        events.push(e);
+    }
+    let suites: Vec<Value> = [CryptoProfile::HybridPq, CryptoProfile::BsiC1].into_iter().map(|p| {
+        let account = Account::create(user("anna"), Suite(p)).unwrap();
+        let device = Device::create(&account, DeviceId::new()).unwrap();
+        let (event, content) = (EventId::new(), Content::text("Hello Ben"));
+        let said = Log { n: 1, at: "2027-01-02T10:00:00Z".parse().unwrap(), seen: Mark { from: 4, seq: 7, hash: hash.to_vec().into() } };
+        let m = seal_content(&device, &key(3), channel, 3, event, &content, Some(&said)).unwrap();
+        let d = Deletion { target: event, digest: Some(log::digest(3, &m.ciphertext.0).to_vec().into()) };
+        json!({ "crypto_profile": p, "event": event, "epoch_key": b(&[3; 32]), "content": content, "log": said, "message": m, "deletion": d, "proof": seal_deletion(&device, &key(3), channel, 3, &d).unwrap() })
+    }).collect();
+    json!({ "channel": channel, "from": 4, "start": b(&start), "events": events, "number": log::number(&hash), "suites": suites })
 }
 
 #[test]
 fn the_published_test_vectors_still_fit() {
+    if std::env::var_os("RELAY_ADD_LOG_VECTORS").is_some() {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(FILE).unwrap()).unwrap();
+        assert!(v.get("log").is_none(), "already published");
+        v["log"] = write_log();
+        std::fs::write(FILE, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+    }
     if std::env::var_os("RELAY_WRITE_VECTORS").is_some() {
         std::fs::write(FILE, serde_json::to_string_pretty(&write()).unwrap() + "\n").unwrap();
     }
@@ -118,6 +154,16 @@ fn the_published_test_vectors_still_fit() {
         let plain = vec![b'x'; get(&f["size"])];
         assert_eq!(sha2::Sha256::digest(attachment::seal_file(&key(9), &plain)).to_vec(), bytes(&f["sealed_sha256"]));
     }
+    let l = &v["log"];
+    let (channel, mut hash) = (get(&l["channel"]), [0; 32]);
+    for (i, e) in l["events"].as_array().unwrap().iter().enumerate() {
+        if i == 0 { hash = log::start(channel, get(&l["from"])); assert_eq!(hash.to_vec(), bytes(&l["start"])); }
+        let what = match e.get("ciphertext") { Some(c) => log::digest(get(&e["epoch"]), &bytes(c)).to_vec(), None => bytes(&e["what"]) };
+        assert_eq!(what, bytes(&e["what"]));
+        hash = log::step(&hash, get(&e["seq"]), get(&e["id"]), e["kind"].as_str().unwrap(), &what);
+        assert_eq!(hash.to_vec(), bytes(&e["hash"]));
+    }
+    assert_eq!(log::number(&hash), l["number"].as_str().unwrap());
     for s in v["suites"].as_array().unwrap() {
         let suite = Suite(get(&s["crypto_profile"]));
         let account = Account::restore(anna.clone(), suite, account_key.clone(), &get(&s["identity_key"]), &get(&s["sealed_identity"])).unwrap();
@@ -125,8 +171,15 @@ fn the_published_test_vectors_still_fit() {
         let certificate: DeviceCertificate = get(&s["certificate"]);
         verify_certificate(suite, &certificate).unwrap();
         let m = &s["message"];
-        let (content, by) = open_content(suite, &key(3), get(&m["channel"]), get(&m["event"]), &EncryptedPayload { epoch: get(&m["epoch"]), ciphertext: get(&m["ciphertext"]) }).unwrap();
-        assert_eq!((serde_json::to_value(content).unwrap(), by), (m["content"].clone(), certificate));
+        let Opened { content, log, by } = open_content(suite, &key(3), get(&m["channel"]), get(&m["event"]), &EncryptedPayload { epoch: get(&m["epoch"]), ciphertext: get(&m["ciphertext"]) }).unwrap();
+        assert!(log.is_none(), "messages from before the log stay readable");
+        assert_eq!((serde_json::to_value(content).unwrap(), by), (m["content"].clone(), certificate.clone()));
+        // Added later. Only the message itself is random, so the rest is calculated again.
+        let m = &v["log"]["suites"].as_array().unwrap().iter().find(|x| x["crypto_profile"] == s["crypto_profile"]).unwrap();
+        let opened = open_content(suite, &key(3), get(&v["log"]["channel"]), get(&m["event"]), &get(&m["message"])).unwrap();
+        assert_eq!((serde_json::to_value(opened.content).unwrap(), serde_json::to_value(opened.log).unwrap()), (m["content"].clone(), m["log"].clone()));
+        let (d, by) = open_deletion(suite, &key(3), get(&v["log"]["channel"]), get(&m["event"]), &get(&m["proof"])).unwrap();
+        assert_eq!((serde_json::to_value(d).unwrap(), by), (m["deletion"].clone(), opened.by));
         let o = &s["org_recovery"];
         let info = encode(&[b"relay org recovery v1", anna.to_string().as_bytes()]);
         assert_eq!(suite.hpke_open(&bytes(&o["private_key"]), &info, &bytes(&o["sealed"])).unwrap().to_vec(), bytes(&v["account_key"]));

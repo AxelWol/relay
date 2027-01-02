@@ -84,6 +84,12 @@ Wiadomości między osobami są zawsze listami. Poziomu kanału nigdy nie można
 
 **Jeśli Relay ostrzega** nad polem tekstowym, że może tu czytać ktoś, kogo nie dodał nikt, kogo znasz, nic nie jest wysyłane, dopóki tego nie sprawdzisz. Zapytaj przez telefon. Jeśli to miejsce tej osoby, wybierz *To ich miejsce*. Jeśli nie, powiadom administratora. Gdy szyfrowanie kanału jest uszkodzone, administrator kanału może skonfigurować je od nowa. Wcześniejsze wiadomości pozostają czytelne.
 
+**Czy wszyscy widzą to samo?** Każda wiadomość w liście mówi, z podpisem nadawcy, co nadawca widział wcześniej. Jeśli coś się nie zgadza, Relay oznacza to miejsce i ostrzega nad polem tekstowym: czegoś brakuje, zmieniono kolejność albo inni widzą inną rozmowę. Nic nie jest blokowane. Otwórz szczegóły, wybierz *Czy wszyscy widzą to samo?* i porównaj numer z innymi przez telefon. Jeśli jest inny, powiadom administratora. Potem wybierz *Sprawdzone*; oznaczenie w rozmowie pozostaje. Brak najnowszej wiadomości widać dopiero wtedy, gdy ktoś znowu napisze.
+
+Gdy wiadomości już nie ma, Relay mówi dlaczego: kto ją usunął, że wygasła albo że nikt nie podpisał usunięcia. To ostatnie może też wynikać ze starszej wersji aplikacji. Jeśli zegar nadawcy wskazuje co innego niż serwer, widać oba czasy.
+
+**Klucze tylko na urządzeniach:** tworząc *List zalakowany*, możesz wybrać *Trzymaj klucze tylko na urządzeniach*. Nowe urządzenie nie pokaże wtedy niczego wcześniejszego, a kto straci wszystkie urządzenia, nie przeczyta już wiadomości. Wszyscy w kanale potrzebują do tego aktualnej aplikacji.
+
 ## Obrazy, filmy i pliki PDF
 
 *Dodaj plik* albo wklej obraz. Opisuj obrazy dla osób, które nie mogą ich zobaczyć.

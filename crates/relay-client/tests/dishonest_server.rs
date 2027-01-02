@@ -21,7 +21,7 @@ async fn login(s: &TestServer, name: &str) -> Client {
     Client::login(&s.url, disk(), Login { username: name.into(), secret: Secret::Password(PW.into()), totp: None, device_name: "Phone".into(), cookie: false }).await.unwrap()
 }
 fn channel(name: &str, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: String::new(), visibility: Visibility::Private, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
 }
 async fn sync(c: &Client) { for _ in 0..6 { if !matches!(c.poll(0).await, Ok(true)) { break } } }
 async fn shown(c: &Client, ch: ChannelId) -> Vec<MessageView> {

@@ -4,7 +4,7 @@ use relay_crypto::{
     CryptoError, Key,
     group::{Device, check_change, check_group},
     identity::Account,
-    message::{open_content, open_link, seal_content, seal_link},
+    message::{open_content, open_deletion, open_link, seal_content, seal_deletion, seal_link},
     suite::Suite,
 };
 use relay_proto::*;
@@ -137,10 +137,17 @@ fn messages_are_bound_to_sender_place_and_epoch() {
         let a = device(&anna);
         let s = Suite(p);
         let c = Content::text("Treffen um 9?");
-        let sealed = seal_content(&a, &key, ch, 3, id, &c).unwrap();
+        let sealed = seal_content(&a, &key, ch, 3, id, &c, None).unwrap();
         assert_eq!(sealed.ciphertext.0.len() % 256, 80, "length is padded");
-        let (got, cert) = open_content(s, &key, ch, id, &sealed).unwrap();
-        assert_eq!((got, cert.user), (c, anna.user.clone()));
+        let got = open_content(s, &key, ch, id, &sealed).unwrap();
+        assert_eq!((got.content, got.log, got.by.user), (c.clone(), None, anna.user.clone()));
+        let log = Log { n: 7, at: serde_json::from_str("\"2027-01-02T10:00:00Z\"").unwrap(), seen: Mark { from: 0, seq: 12, hash: vec![1; 32].into() } };
+        let got = open_content(s, &key, ch, id, &seal_content(&a, &key, ch, 3, id, &c, Some(&log)).unwrap()).unwrap();
+        assert_eq!((got.content, got.log), (c, Some(log)));
+        // A deletion is no message, and counts only for the message it names.
+        let gone = seal_deletion(&a, &key, ch, 3, &Deletion { target: id, digest: None }).unwrap();
+        assert_eq!(open_deletion(s, &key, ch, id, &gone).unwrap().1.user, anna.user);
+        assert!(open_content(s, &key, ch, id, &gone).is_err() && open_deletion(s, &key, ch, id, &sealed).is_err() && open_deletion(s, &key, ch, EventId::new(), &gone).is_err());
         assert!(open_content(s, &key, ChannelId::new(), id, &sealed).is_err());
         assert!(open_content(s, &key, ch, EventId::new(), &sealed).is_err());
         assert!(open_content(s, &key, ch, id, &EncryptedPayload { epoch: 4, ..sealed.clone() }).is_err());
@@ -156,7 +163,7 @@ fn a_member_cannot_write_in_another_members_name() {
     let (anna, eve) = (account("anna", p), account("eve", p));
     let mut e = device(&eve);
     e.certificate = device(&anna).certificate; // Eve knows the key and Anna's public certificate.
-    let sealed = seal_content(&e, &key, ch, 1, id, &Content::text("I quit")).unwrap();
+    let sealed = seal_content(&e, &key, ch, 1, id, &Content::text("I quit"), None).unwrap();
     assert!(matches!(open_content(Suite(p), &key, ch, id, &sealed), Err(CryptoError::Signature)));
 }
 

@@ -263,6 +263,9 @@ pub struct ChannelInfo {
     /// Open to people who signed up on their own.
     #[serde(default)]
     pub newcomers: bool,
+    /// Apps do not archive the keys: only devices that were there can read a message.
+    #[serde(default)]
+    pub keys_stay: bool,
     pub last_seq: i64,
     /// Current encryption epoch; `None` until the creator set up encryption.
     pub epoch: Option<u64>,

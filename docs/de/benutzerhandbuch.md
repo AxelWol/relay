@@ -84,6 +84,12 @@ Nachrichten zwischen Personen sind immer Briefe. Die Stufe eines Kanals lässt s
 
 **Wenn Relay Sie** über dem Textfeld **warnt**, dass jemand mitlesen kann, den niemand hinzugefügt hat, den Sie kennen, wird nichts gesendet, bis Sie es geprüft haben. Fragen Sie am Telefon nach. Gehört die Person hierher, wählen Sie *Sie gehören hierher*. Wenn nicht, informieren Sie Ihre Administration. Ist die Verschlüsselung eines Kanals beschädigt, kann sie neu einrichten, wer den Kanal verwaltet. Frühere Nachrichten bleiben lesbar.
 
+**Sehen alle dasselbe?** Jede Nachricht in einem Brief sagt, vom Absender unterschrieben, was er vorher gesehen hat. Passt das nicht zusammen, markiert Relay die Stelle und warnt Sie über dem Textfeld: Es fehlt etwas, die Reihenfolge wurde geändert, oder andere sehen eine andere Unterhaltung. Gesperrt wird nichts. Öffnen Sie die Details, wählen Sie *Sehen alle dasselbe?* und vergleichen Sie die Nummer am Telefon mit den anderen. Ist sie verschieden, informieren Sie Ihre Administration. Wählen Sie danach *Ich habe das geprüft*; die Markierung in der Unterhaltung bleibt. Dass die allerneueste Nachricht fehlt, fällt erst auf, wenn wieder jemand schreibt.
+
+Ist eine Nachricht weg, sagt Relay, warum: wer sie gelöscht hat, dass sie abgelaufen ist oder dass niemand die Löschung unterschrieben hat. Letzteres kann auch von einer älteren Version der App kommen. Sagt die Uhr des Absenders etwas anderes als der Server, stehen beide Zeiten da.
+
+**Schlüssel nur auf den Geräten:** Wenn Sie einen *Versiegelten Brief* anlegen, können Sie *Schlüssel nur auf den Geräten behalten* wählen. Ein neues Gerät zeigt dann nichts von vorher, und wer alle Geräte verliert, kann die Nachrichten nicht mehr lesen. Dafür brauchen alle im Kanal eine aktuelle App.
+
 ## Bilder, Videos und PDF-Dateien
 
 Fügen Sie eine Datei hinzu oder setzen Sie ein Bild aus der Zwischenablage ein. Bitte beschreiben Sie Bilder für Menschen, die sie nicht sehen können.

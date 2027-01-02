@@ -15,6 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 const MAX_CATEGORIES: usize = 50;
 /// More than anybody has groups. Teams that are gone leave their entry behind.
 const MAX_FOLDED: usize = 200;
+/// The server takes settings of 512 KiB.
+const MAX_CHANNELS: usize = 1500;
 /// Each try that fails means that another device got through.
 const TRIES: usize = 20;
 
@@ -36,9 +38,21 @@ pub struct Prefs {
     pub folded: Vec<String>,
     /// People whose safety number was compared, with the key it was compared for.
     pub verified: BTreeMap<UserAddr, B64>,
+    /// What encrypted conversations were like when a device of this person first saw them. So a
+    /// server cannot tell something else to the next device.
+    pub channels: BTreeMap<ChannelId, Promise>,
     /// Whatever a newer version of Relay keeps here stays untouched.
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+/// What never changes about an encrypted conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Promise {
+    pub level: SecurityLevel,
+    pub hub: String,
+    pub direct: bool,
+    #[serde(default)]
+    pub keys_stay: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Category {
@@ -66,6 +80,7 @@ pub enum Change {
     Newest { count: u8 },
     Fold { group: String, on: bool },
     Verified { user: UserAddr, key: B64, on: bool },
+    Channel { channel: ChannelId, is: Promise },
     /// After the server lost newer settings with an old backup.
     Everything { prefs: Box<Prefs> },
 }
@@ -111,6 +126,10 @@ impl Prefs {
                 self.folded.drain(..old);
             }
             Change::Verified { user, key, on } => if *on { self.verified.insert(user.clone(), key.clone()); } else { self.verified.remove(user); },
+            // Of two different ones the safer counts.
+            Change::Channel { channel, is } => if let Some(p) = self.channels.get_mut(channel) {
+                (p.level, p.keys_stay) = (p.level.max(is.level), p.keys_stay || is.keys_stay);
+            } else if self.channels.len() < MAX_CHANNELS { self.channels.insert(*channel, is.clone()); },
             Change::Everything { prefs } => *self = (**prefs).clone(),
         }
     }
@@ -155,6 +174,15 @@ impl State {
         self.prefs.now = p;
         self.show_verified();
     }
+    /// Tells the other devices of this person what this one knows about encrypted conversations.
+    fn promise(&mut self) {
+        for (id, k) in self.known.iter().filter(|(_, k)| k.level.is_e2ee()) {
+            let c = Change::Channel { channel: *id, is: Promise { level: k.level, hub: k.hub.clone(), direct: k.direct, keys_stay: k.keys_stay } };
+            let before = self.prefs.now.channels.get(id).cloned();
+            self.prefs.now.apply(&c);
+            if self.prefs.now.channels.get(id) != before.as_ref() { self.prefs.waiting.push(c); }
+        }
+    }
     /// Carries the marks over to the keys this device knows. A mark only counts for the key that
     /// was compared.
     fn show_verified(&mut self) {
@@ -187,6 +215,10 @@ impl Client {
     /// Fetches settings if another device changed them, and sends what is waiting here.
     pub(crate) async fn sync_prefs(&self, st: &mut State, version: i64) -> Result<()> {
         if st.prefs.version != Some(version) { self.load_prefs(st).await?; }
+        self.send_prefs(st).await
+    }
+    pub(crate) async fn send_promises(&self, st: &mut State) -> Result<()> {
+        st.promise();
         self.send_prefs(st).await
     }
     async fn load_prefs(&self, st: &mut State) -> Result<()> {

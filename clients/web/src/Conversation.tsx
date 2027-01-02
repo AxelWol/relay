@@ -8,7 +8,7 @@ import { Community } from './Cards';
 import { Composer } from './Composer';
 import { Details } from './Details';
 import { gather, Viewer } from './Media';
-import { MessageRow } from './Message';
+import { doubt, MessageRow } from './Message';
 import { AddPeople, PersonDialog } from './People';
 import { Thread } from './Thread';
 
@@ -146,6 +146,7 @@ export function Conversation() {
           const name = c.info.members.find((m) => m.user === u)?.display_name ?? u;
           return <div key={u} className="note warning"><p>{t('chat.new_keys', { name })}</p>{c.can.readmit && <button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.readmit(c.id, u))); }}>{t('chat.readmit', { name })}</button>}</div>;
         })}
+        {c.doubts.length > 0 && <div className="note warning"><div>{c.doubts.map((d) => <p key={`${d.kind} ${d.user}`}>{doubt(d)}.</p>)}<p>{t('chat.doubt_text')}</p></div><button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.settle_doubts(c.id))); }}>{t('chat.doubt_done')}</button></div>}
         {c.level_changed && <p className="note warning">{t('error.level_changed')}</p>}
         {c.strangers.length > 0 && <div className="note warning"><p>{t('chat.strangers', { names: named(c.strangers) })}</p><button aria-disabled={access.busy} onClick={() => { if (!access.busy) void access.run(() => act(core.accept_readers(c.id, c.strangers))); }}>{t('chat.strangers_accept')}</button></div>}
         {unlisted.length > 0 && <p className="note warning">{t('chat.unlisted', { names: named(unlisted) })}</p>}

@@ -363,6 +363,7 @@ impl Client {
                 }
             }
         }
+        if let Err(e @ Error::Offline(_)) = self.send_promises(st).await { self.save(st).await?; return Err(e); }
         self.save(st).await?;
         *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = (r.cursor, if ok { 0 } else { failed + 1 });
         Ok(true)

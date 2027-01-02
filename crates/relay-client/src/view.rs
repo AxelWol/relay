@@ -2,6 +2,7 @@
 
 use crate::prefs::Prefs;
 use crate::state::{Chan, Item, Pin, Problem, State};
+use crate::transcript::{self, DoubtKind, Gone};
 use chrono::{DateTime, Utc};
 use relay_proto::{policy::{self, Action}, *};
 use serde::Serialize;
@@ -50,6 +51,8 @@ pub struct ChannelView {
     pub changed: Vec<UserAddr>,
     /// The server says that the channel is less protected than this device remembers. Nothing is sent.
     pub level_changed: bool,
+    /// What does not fit together in this conversation and was not looked into yet.
+    pub doubts: Vec<DoubtView>,
     /// The encryption group on the server is damaged. New messages need new encryption.
     pub broken: bool,
     pub can: Can,
@@ -78,6 +81,20 @@ pub struct Can {
     pub readmit: bool,
     /// Set up damaged encryption anew.
     pub renew: bool,
+}
+/// A sign that not everybody sees the same conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DoubtView {
+    pub kind: DoubtKind,
+    /// Whose message shows it.
+    pub user: Option<String>,
+}
+/// Something two people can compare by phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Comparison {
+    pub number: String,
+    /// The newest event it covers.
+    pub at: DateTime<Utc>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Timeline {
@@ -111,6 +128,10 @@ pub struct MessageView {
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
     pub state: MessageState,
+    /// For a deleted message in an encrypted channel: why it is gone.
+    pub gone: Option<Gone>,
+    /// What the clock of the sender said, if the server says something else.
+    pub written: Option<DateTime<Utc>>,
     pub system: Option<System>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -141,6 +162,11 @@ pub enum System {
     Several { added: u32, removed: u32, group: Option<String> },
     NewKeys { user: String },
     Renewed,
+    /// Not everybody sees the same conversation, see [`DoubtKind`].
+    Missing { user: Option<String> },
+    Order { user: Option<String> },
+    Differs { user: Option<String> },
+    Changed,
 }
 /// Something to tell a person who is not looking at the conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -233,6 +259,11 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
     } else {
         (info.members.iter().map(|m| m.user.clone()).collect(), vec![])
     };
+    let mut doubts: Vec<DoubtView> = vec![];
+    for d in st.known.get(&id).into_iter().flat_map(|k| &k.doubts).filter(|d| !d.settled) {
+        let d = DoubtView { kind: d.kind, user: d.user.as_ref().map(|u| name(Some(ch), u)) };
+        if !doubts.contains(&d) { doubts.push(d) }
+    }
     let unlisted = if info.level.is_e2ee() { can_read.iter().filter(|u| info.role_of(u).is_none()).cloned().collect() } else { vec![] };
     Some(ChannelView {
         can, read_seq: ch.read_seq, notify: ch.notify, new_keys: new_keys(st, id, ch),
@@ -240,7 +271,7 @@ pub(crate) fn channel(st: &State, id: ChannelId, ch: &Chan) -> Option<ChannelVie
         archived: info.archived || (st.prefs.now.archived.contains(&id) && !calls),
         has_news: !news.is_empty(), news_at: news.last().map(|m| m.at), waiting: ch.waiting, bot: info.is_welcome(me.server()), community: info.is_community(me.server()), other_servers: other,
         typing: st.typing.iter().filter(|t| t.channel == id).map(|t| name(Some(ch), &t.user)).collect(),
-        can_read, strangers, unlisted, changed: if info.level.is_e2ee() { st.changed(id) } else { vec![] }, level_changed: ch.tampered, broken: ch.broken,
+        can_read, strangers, unlisted, changed: if info.level.is_e2ee() { st.changed(id) } else { vec![] }, level_changed: ch.tampered, doubts, broken: ch.broken,
         info,
     })
 }
@@ -257,9 +288,28 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         id: i.event.id, seq: i.event.seq, at: i.event.at, sender: i.event.sender.clone(), sender_name: name(info, &i.event.sender), sender_avatar: member(ch, &i.event.sender).and_then(|m| m.avatar.clone()),
         via: i.event.payload.get("via").and_then(|v| v.as_str()).filter(|_| i.event.kind == EventKind::Message).map(str::to_owned),
         bot: member(ch, &i.event.sender).is_some_and(|m| m.bot), mine: &i.event.sender == me,
-        body: String::new(), blocks: vec![], edited: false, reply_to: None, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, system: None,
+        body: String::new(), blocks: vec![], edited: false, reply_to: None, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: vec![], reactions: vec![], state: MessageState::Ok, gone: None, written: transcript::other_time(i), system: None,
     };
+    let id = ch.info.as_ref().map(|i| i.id);
+    let mut gone = id.map(|id| transcript::gone(st, id, ch)).unwrap_or_default();
+    let mut doubts = id.and_then(|id| st.known.get(&id)).map(|k| k.doubts.iter().filter(|d| d.seq >= ch.from).collect::<Vec<_>>()).unwrap_or_default().into_iter().peekable();
+    let doubt = |d: &transcript::Doubt, near: &Item| {
+        let user = d.user.as_ref().map(|u| name(info, u));
+        let system = Some(match d.kind { DoubtKind::Missing => System::Missing { user }, DoubtKind::Order => System::Order { user }, DoubtKind::Differs => System::Differs { user }, DoubtKind::Changed => System::Changed });
+        MessageView { id: EventId(uuid::Uuid::from_u128((d.seq as u128) << 64 | (d.kind as u128) << 32 | d.user.as_ref().map_or(0, |u| relay_crypto::log::checksum(u.to_string().as_bytes())[0] as u128))), seq: d.seq, system, written: None, ..blank(near) }
+    };
+    let mut ids = std::collections::HashSet::new();
+    // The newest step of each device about a message. An older one that comes later does not count.
+    let mut steps: HashMap<(DeviceId, EventId), (u64, DateTime<Utc>)> = HashMap::new();
     for i in ch.items.values() {
+        while let Some(d) = doubts.next_if(|d| d.seq <= i.event.seq) { out.push(doubt(d, i)); }
+        // The same message a second time.
+        if !ids.insert(i.event.id) { continue }
+        if let (Some(Content::Edit { target, .. } | Content::Reaction { target, .. }), Some(d), Some(l)) = (&i.content, i.device, &i.log) {
+            let last = steps.entry((d, *target)).or_insert((l.n, l.at));
+            if l.n < last.0 && l.at < last.1 { continue }
+            *last = (l.n, l.at);
+        }
         let mut m = blank(i);
         match (i.event.kind, &i.content, i.problem) {
             (EventKind::Message | EventKind::Encrypted, Some(c), p) => {
@@ -295,6 +345,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
                     continue;
                 }
                 m.state = MessageState::Deleted;
+                (m.gone, m.written) = (gone.remove(&m.id), None);
             }
             (EventKind::Membership, ..) => {
                 let Ok(p) = serde_json::from_value::<MembershipPayload>(i.event.payload.clone()) else { continue };
@@ -315,6 +366,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
         at.insert(m.id, out.len());
         out.push(m);
     }
+    if let Some(near) = ch.items.values().next_back() { for d in doubts { out.push(doubt(d, near)); } }
     for (target, by, body) in edits {
         // Nobody can put words into other people's mouths.
         if let Some(m) = at.get(&target).map(|i| &mut out[*i]) && m.sender == by && m.system.is_none() && !matches!(m.state, MessageState::Deleted) {
@@ -333,7 +385,7 @@ pub(crate) fn timeline(st: &State, ch: &Chan) -> Timeline {
             seq += 1;
             out.push(MessageView {
                 id: *id, seq, at: Utc::now(), sender: me.clone(), sender_name: st.user.display_name.clone(), sender_avatar: st.user.avatar.clone(), via: None, bot: false, mine: true, body: body.clone(), blocks: vec![], edited: false,
-                reply_to: *reply_to, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, system: None,
+                reply_to: *reply_to, thread: None, answers: 0, last_answer: None, mentions_me: false, attachments: attachments.clone(), reactions: vec![], state: MessageState::Sending, gone: None, written: None, system: None,
             });
         }
     }

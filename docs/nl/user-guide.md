@@ -84,6 +84,12 @@ Berichten tussen mensen zijn altijd brieven. Het niveau van een kanaal kan nooit
 
 **Als Relay je waarschuwt** boven het tekstveld dat iemand kan meelezen die door niemand die je kent is toegevoegd, wordt er niets verzonden tot je het hebt gecontroleerd. Vraag het telefonisch. Hoort de persoon hier thuis, kies dan *Ze horen hier thuis*. Zo niet, waarschuw dan je beheerder. Is de versleuteling van een kanaal beschadigd, dan kan een beheerder van het kanaal haar opnieuw instellen. Eerdere berichten blijven leesbaar.
 
+**Ziet iedereen hetzelfde?** Elk bericht in een brief zegt, ondertekend door de afzender, wat die daarvoor had gezien. Klopt dat niet, dan markeert Relay de plek en waarschuwt je boven het tekstveld: er ontbreekt iets, de volgorde is veranderd, of anderen zien een ander gesprek. Er wordt niets geblokkeerd. Open de details, kies *Ziet iedereen hetzelfde?* en vergelijk het nummer telefonisch met de anderen. Is het anders, waarschuw dan je beheerder. Kies daarna *Ik heb dit gecontroleerd*; de markering in het gesprek blijft. Dat het allernieuwste bericht ontbreekt, valt pas op als iemand weer schrijft.
+
+Is een bericht weg, dan zegt Relay waarom: wie het heeft verwijderd, dat het is verlopen, of dat niemand de verwijdering heeft ondertekend. Dat laatste kan ook door een oudere versie van de app komen. Zegt de klok van de afzender iets anders dan de server, dan worden beide tijden getoond.
+
+**Sleutels alleen op de apparaten:** als je een *Verzegelde brief* maakt, kun je *Sleutels alleen op de apparaten bewaren* kiezen. Een nieuw apparaat toont dan niets van vroeger, en wie alle apparaten verliest, kan de berichten niet meer lezen. Iedereen in het kanaal heeft daarvoor een bijgewerkte app nodig.
+
 ## Afbeeldingen, video's en pdf-bestanden
 
 *Bestand toevoegen*, of plak een afbeelding. Beschrijf afbeeldingen alsjeblieft voor mensen die ze niet kunnen zien.

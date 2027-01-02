@@ -46,7 +46,7 @@ fn channel_row(r: &PgRow) -> Result<ChannelInfo> {
         created_at: r.try_get("created_at")?,
         retention_days: r.try_get::<Option<i32>, _>("retention_days")?.map(|d| d as u32),
         archived: r.try_get("archived")?,
-        newcomers: r.try_get("newcomers")?,
+        newcomers: r.try_get("newcomers")?, keys_stay: r.try_get("keys_stay")?,
         last_seq: r.try_get("last_seq")?,
         epoch: r.try_get::<Option<i64>, _>("epoch")?.map(|e| e as u64),
         members: vec![],
@@ -176,10 +176,13 @@ impl Store {
         if r.newcomers && (r.visibility != Visibility::Public || r.level != SecurityLevel::Open) {
             return Err(StoreError::invalid("only public channels can be open to new members"));
         }
+        if r.keys_stay && r.level != SecurityLevel::Confidential {
+            return Err(StoreError::invalid("keys can stay on the devices only in sealed letters"));
+        }
         let id = ChannelId::new();
-        sqlx::query("INSERT INTO channels (id,hub,team_id,kind,name,topic,visibility,level,federated,created_by,newcomers,retention_days) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+        sqlx::query("INSERT INTO channels (id,hub,team_id,kind,name,topic,visibility,level,federated,created_by,newcomers,retention_days,keys_stay) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
             .bind(id.0).bind(&self.server).bind(r.team.map(|t| t.0)).bind(r.kind.as_str()).bind(name).bind(r.topic.chars().take(500).collect::<String>())
-            .bind(r.visibility.as_str()).bind(r.level.as_str()).bind(r.federated).bind(a.addr.to_string()).bind(r.newcomers).bind(self.settings().retention_days.map(|d| d as i32)).execute(&mut *tx).await?;
+            .bind(r.visibility.as_str()).bind(r.level.as_str()).bind(r.federated).bind(a.addr.to_string()).bind(r.newcomers).bind(self.settings().retention_days.map(|d| d as i32)).bind(r.keys_stay).execute(&mut *tx).await?;
         let role = if r.kind == ChannelKind::Direct { Role::Member } else { Role::Admin };
         self.upsert_member(&mut tx, id, &a.addr, role).await?;
         let ch = load(&mut tx, id, false, None).await?;
@@ -514,8 +517,9 @@ impl Store {
         Ok(ch)
     }
 
-    /// Erases a message and its files, and leaves a marker so that every copy follows.
-    pub async fn delete_event(&self, channel: ChannelId, target: EventId, a: &Actor) -> Result<Event> {
+    /// Erases a message and its files, and leaves a marker so that every copy follows. `proof`: in
+    /// encrypted channels, the signed statement of whoever deletes it. Only the members can read it.
+    pub async fn delete_event(&self, channel: ChannelId, target: EventId, proof: Option<&EncryptedPayload>, a: &Actor) -> Result<Event> {
         let mut tx = self.pool.begin().await?;
         let ch = self.locked(&mut tx, channel, a, Action::Read).await?;
         let r = sqlx::query("SELECT kind, sender FROM events WHERE channel_id = $1 AND id = $2").bind(channel.0).bind(target.0).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
@@ -525,8 +529,13 @@ impl Store {
         if r.try_get::<&str, _>("sender")? != a.addr.to_string() && !allowed(&ch, a.role, ch.role_of(&a.addr), Action::Moderate) {
             return Err(StoreError::Forbidden("only channel administrators can delete other people's messages"));
         }
+        let mut marker = json!({ "target": target });
+        if let Some(p) = proof.filter(|_| ch.level.is_e2ee()) {
+            if p.ciphertext.0.len() > MAX_EVENT_BYTES { return Err(StoreError::invalid("the proof is too long")); }
+            marker["proof"] = serde_json::to_value(p)?;
+        }
         erase_event(&mut tx, channel, target).await?;
-        let e = self.append(&mut tx, channel, a, EventId::new(), EventKind::Deleted, json!({ "target": target }), None).await?;
+        let e = self.append(&mut tx, channel, a, EventId::new(), EventKind::Deleted, marker, None).await?;
         tx.commit().await?;
         Ok(e)
     }
@@ -659,10 +668,11 @@ pub(crate) async fn apply_edit(c: &mut PgConnection, channel: ChannelId, target:
     Ok(true)
 }
 
-/// Removes content and files; keeps the position so that numbering has no gaps.
+/// Removes content and files; keeps the position so that numbering has no gaps, and the digest of an
+/// encrypted message.
 pub(crate) async fn erase_event(c: &mut PgConnection, channel: ChannelId, id: EventId) -> Result<()> {
     // An edit contains the text as well.
-    sqlx::query("UPDATE events SET kind = 'deleted', payload = jsonb_build_object('target', id), search = NULL, device_id = NULL WHERE channel_id = $1 AND (id = $2 OR kind = 'message' AND payload->>'type' = 'edit' AND payload->>'target' = $2::text)").bind(channel.0).bind(id.0).execute(&mut *c).await?;
+    sqlx::query("UPDATE events SET kind = 'deleted', payload = erased(id, kind, payload), search = NULL, device_id = NULL WHERE channel_id = $1 AND (id = $2 OR kind = 'message' AND payload->>'type' = 'edit' AND payload->>'target' = $2::text)").bind(channel.0).bind(id.0).execute(&mut *c).await?;
     sqlx::query("UPDATE cards SET published = false, event_id = NULL WHERE event_id = $1").bind(id.0).execute(&mut *c).await?;
     sqlx::query("DELETE FROM blobs WHERE channel_id = $1 AND event_id = $2").bind(channel.0).bind(id.0).execute(c).await?;
     Ok(())

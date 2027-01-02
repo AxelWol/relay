@@ -20,7 +20,7 @@ const PEOPLE: [(&str, &str, ServerRole); 4] = [
 const PASSWORD: &str = "korrekt pferd batterie";
 
 fn channel(name: &str, topic: &str, visibility: Visibility, level: SecurityLevel) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, newcomers: false, members: vec![] }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: name.into(), topic: topic.into(), visibility, level, federated: false, newcomers: false, keys_stay: false, members: vec![] }
 }
 fn pdf(text: &str) -> Vec<u8> {
     let body = format!("BT /F 24 Tf 40 320 Td ({text}) Tj ET");

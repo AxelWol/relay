@@ -1,8 +1,8 @@
 //! What a conversation is, who is in it, how long it is kept.
 
-use crate::{arrange::Place, cards::FaceButton, dom, face::Face, lists::*, people::*, settings::often, store::*, texts::{t, tv}, ui::*};
+use crate::{arrange::Place, cards::FaceButton, dom, face::Face, lists::*, people::*, settings::often, store::*, texts::{t, tv, when}, ui::*};
 use dioxus::prelude::*;
-use relay_client::view::ChannelView;
+use relay_client::view::{ChannelView, Comparison};
 use relay_proto::*;
 use serde_json::json;
 
@@ -48,6 +48,7 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
             }
             p { LevelText { level: level.clone() } }
             p { {t(&format!("level.{level}_text"))} }
+            if c.info.keys_stay { p { {t("details.keys_stay")} } }
             if !c.other_servers.is_empty() { p { {tv("details.servers", &[("servers", &c.other_servers.join(", "))])} } }
             h3 { {t("details.people")} " ({c.info.member_count})" }
             if c.info.member_count > 20 { Field { label: t("details.find"), value: q } }
@@ -86,10 +87,33 @@ pub fn Details(c: ChannelView, onclose: EventHandler<()>, onperson: EventHandler
             Place { c: c.clone() }
             div { class: "box more-box",
                 Notices { c: c.clone() }
+                if c.info.level != SecurityLevel::Open { Compare { key: "{ch}", ch } }
                 if c.can.settings { Edit { c: c.clone() } }
                 if c.can.settings && c.info.level == SecurityLevel::Open { Webhook { ch } }
             }
             if channel { button { onclick: move |_| ask(t("details.leave_ask"), t("details.leave"), leave), {t("details.leave")} } }
+        }
+    }
+}
+
+/// A number that is the same for everybody who sees the same conversation.
+#[component]
+fn Compare(ch: ChannelId) -> Element {
+    let mut open = use_signal(|| false);
+    let mut now = use_signal(|| None::<Comparison>);
+    // Follows the conversation while it is open.
+    use_effect(move || {
+        let _ = TIMELINE.read();
+        if open() { spawn(async move { if let Ok(c) = client() { now.set(c.comparison(ch).await); } }); }
+    });
+    rsx! {
+        details { ontoggle: move |_| open.toggle(),
+            summary { {t("details.compare")} }
+            p { {t("details.compare_text")} }
+            if let Some(n) = now() {
+                p { class: "code", role: "group", aria_label: t("details.compare_number"), "{n.number}" }
+                p { class: "hint", {tv("details.compare_at", &[("time", &when(n.at))])} }
+            }
         }
     }
 }

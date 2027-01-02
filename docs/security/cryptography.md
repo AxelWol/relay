@@ -98,12 +98,35 @@ For each message, key and nonce are derived from the epoch key and a new random 
 let a sender craft one message that reads differently for different people. Channel, message id, sender and epoch are authenticated, so the server cannot move a message elsewhere.
 
 The signature is inside, so the server does not see it. Every member can check who wrote something. A member cannot write in the name of another. In encrypted channels, clients
-do not show messages that came without encryption. Order, time and completeness are not protected: for these, clients rely on the server.
+do not show messages that came without encryption.
+
+### The same conversation for everybody
+
+The server puts messages in order and hands them out. So that it cannot leave out, move or swap any without being noticed, each message also contains, under the signature:
+
+| Field | Shows |
+|---|---|
+| Number of the message, counted by the device | Missing and moved messages of a device |
+| A running hash over all events the device had | Whether two people have the same events in the same order |
+| Time of the device | Another time than the server says, from 5 minutes on |
+| SHA-256 of each file | Files that somebody else in the channel, together with the server, has replaced |
+
+Clients calculate the same hash and compare it with every statement of the others and with what they saw themselves, also after a restart. They mark the place, warn, and block nothing. Two people can also compare a number of 20 digits for the newest 100 events by phone.
+
+* **Deleted and expired** messages leave the SHA-256 of their ciphertext behind, so the hash stays complete. Whoever deletes signs for it. Clients say if nobody has signed, and if a message is gone that has not expired.
+* **Who comes in later** takes the first statement of a member as it is and compares from there on.
+* **Group changes** are part of the hash by position and id. Their content is checked by MLS and by comparing the people.
+* **Not noticed:** the newest messages are held back, until somebody writes again. If the server keeps two halves of a channel apart for good, only the number by phone shows it.
+* **Not covered:** messages of older clients, and *postcards*: nothing in them is signed, so the operator could change the comparison as well.
+
+### New keys
+
+Each change of the group brings a new key. Without one, the next device that writes renews the key after 7 days or 500 events. Who steals the keys of a device can then read no longer than that, unless they also have its private keys or the account key.
 
 ## Files
 
 Each file has its own random key, which is part of the message. It is encrypted in chunks; number and end mark are part of each nonce, so
-missing, swapped or cut chunks are noticed.
+missing, swapped or cut chunks are noticed. The message also has a checksum of the whole file.
 
 ## On the device
 
@@ -131,10 +154,11 @@ account key with the public key, and can withdraw this at any time: then the ser
 ## What this does not give you
 
 1. **No forward secrecy for the archive.** Whoever gets the account key can read all that the person can read.
+   For a *Sealed letter*, whoever creates it can choose that keys stay on the devices. Then nothing of it is in the archive. Clients from before this choice do not know it and archive all the same.
    After a new start by e-mail, a member who lets the person in gives them the past of *Letter* conversations again. So check by phone before.
 2. **Weak passwords can be guessed** by somebody who has the database and the master key, such as the operator.
 3. **A dishonest server can deliver a changed web client.** Installed apps do not have this problem.
 4. **The first key of a person is trusted** until safety numbers are compared. There is no key transparency.
 5. **Metadata is visible** to the server: who, where, when, how much, names of channels.
 6. **Signatures remain provable** within the group. Relay offers no deniability.
-7. **The server can hold back messages**, but not alter them or change the author.
+7. **The server can hold back messages.** Clients notice it once a later message arrives. It cannot alter them or change the author.

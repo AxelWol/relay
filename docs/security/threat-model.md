@@ -67,7 +67,7 @@ chained with hashes and protected against changes.
 | Attack | Measure |
 |---|---|
 | Forged or repeated request | Signature with receiver, time, random number, body; memory of seen requests |
-| Dishonest hub | In *Postcard* channels it can forge, change and hold back messages, also in the name of people from other servers. In encrypted channels it can hold back messages, show them in another order or with another time, and delete them, but neither read, change nor invent any. Create important shared channels as *Letter* |
+| Dishonest hub | In *Postcard* channels it can forge, change and hold back messages, also in the name of people from other servers. In encrypted channels it can neither read, change nor invent messages. If it leaves some out, deletes or moves them, or gives them another time, [clients notice](cryptography.md#the-same-conversation-for-everybody). Create important shared channels as *Letter* |
 | Unknown server | Refused; administrators connect servers with a fingerprint |
 | Server speaks for people of others | The address must belong to the signing server |
 | Server asks for foreign channels | It gets only channels in which its people are members |
@@ -105,13 +105,16 @@ read open channels, and change the server or the web client.
 | Add a silent listener | Clients add only people whom a member with the right to do so added or invited in an encrypted message. They compare everybody in the group with what they remember. If there is somebody whom nobody they know has added, they name that person and send nothing until somebody confirms. |
 | Replace the whole group by another one | The same: the people in it are compared. Keys and messages from before stay. |
 | Say that the server was restored from a backup | Clients join again, but forget neither levels, people nor keys. |
-| Turn a protected channel into an open one | Clients remember the level, also after a restart, and stop with a warning. A device that just signed in knows it from the keys in the archive, if there are any. |
+| Turn a protected channel into an open one | Clients remember the level, also after a restart, and stop with a warning. A device that just signed in knows it from the settings of the person, which the server cannot read. |
 | Show a wrong list of members, or a wrong line about who was added | Clients show who can really read, if that is more than the list says. |
 | Trick a device that just signed in | **Partly works.** It remembers nothing yet, so it takes the people in the group as they are. It does show who can read. |
 | Present a false key for somebody new | **Works** until safety numbers are compared. |
 | Guess passwords | **Works for weak passwords**, slowly. |
 | Deliver a changed web client | **Works.** Use installed apps if that is a risk for you. |
-| Hold back or delete messages, change their order or time | **Works**, and clients do not warn. What is written in them cannot be altered. |
+| Hold back or delete messages, change their order or time, show one twice | Clients notice, mark the place and warn. What is written in them cannot be altered. **Works** for the newest messages, until somebody writes again. |
+| Show different people different conversations | Clients notice as soon as somebody from the other part writes. A number compared by phone shows it at once. |
+| Replace a file, together with somebody in the channel who knows its key | The checksum in the message does not fit, and the file does not open. |
+| Hide from a new device that there are settings | **Works**: it looks like an account without settings. Keys in the archive still prove that a channel is encrypted. |
 | Lock people out | **Works.** No encryption can force a server to deliver. |
 
 ## A member as an attacker
@@ -146,7 +149,7 @@ with each change and each week. Known notices without a fix concern abandoned or
 1. No external audit.
 2. The web client depends on an honest server.
 3. First contact without key transparency.
-4. No forward secrecy in the archive.
+4. No forward secrecy in the archive, except for a *Sealed letter* whose keys stay on the devices.
 5. Metadata on the server.
 6. Hybrid suite from a draft.
 7. No protection against a compromised device. No program can offer that.

@@ -1,4 +1,4 @@
-use crate::{Error, Result, prefs::{Change, Synced}};
+use crate::{Error, Result, prefs::{Change, Synced}, transcript::{Doubt, Seen, Turn}};
 use chrono::{DateTime, Utc};
 use relay_crypto::{Key, group::Device, identity::Account, suite::Suite, vault};
 use relay_proto::*;
@@ -55,6 +55,23 @@ pub struct Known {
     /// Devices that were removed from the group.
     #[serde(default)]
     pub gone: BTreeSet<DeviceId>,
+    /// The conversation up to the newest message, as running hashes.
+    #[serde(default)]
+    pub seen: Vec<Seen>,
+    /// The first position that the running hashes cover.
+    #[serde(default)]
+    pub checked_from: Option<i64>,
+    /// Number of the last message of this device that arrived.
+    #[serde(default)]
+    pub sent: u64,
+    /// What does not fit together in this conversation.
+    #[serde(default)]
+    pub doubts: Vec<Doubt>,
+    #[serde(default)]
+    pub turned: Option<Turn>,
+    /// Keys of this channel are not archived.
+    #[serde(default)]
+    pub keys_stay: bool,
 }
 
 /// A key for the messages of one epoch.
@@ -105,6 +122,14 @@ pub struct Item {
     pub event: Event,
     pub content: Option<Content>,
     pub problem: Option<Problem>,
+    /// What the sender knew. Missing in messages of older clients.
+    pub log: Option<Log>,
+    /// The device that wrote it, proved by its signature.
+    pub device: Option<DeviceId>,
+    /// Of an encrypted message, also after it was erased.
+    pub digest: Option<relay_crypto::log::Hash>,
+    /// At the marker of a deletion: who signed for it.
+    pub deleted_by: Option<UserAddr>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,7 +246,11 @@ impl State {
         let was_sure = at.is_some_and(|i| v.remove(i).sure);
         let to = if best { 0 } else { v.iter().take_while(|h| h.sure).count() };
         v.insert(to, Held { key: k.clone(), sure: true });
-        if !was_sure { self.to_vault.push(vault::seal_epoch_key(&self.account.key, c, epoch, &k)); }
+        if !was_sure && !self.stays(c) { self.to_vault.push(vault::seal_epoch_key(&self.account.key, c, epoch, &k)); }
+    }
+    /// Whether the keys of a channel stay on the devices that were there.
+    fn stays(&self, c: ChannelId) -> bool {
+        self.known.get(&c).is_some_and(|k| k.keys_stay)
     }
     /// A key from the archive.
     pub fn recall(&mut self, c: ChannelId, epoch: u64, k: Key) {
@@ -236,7 +265,7 @@ impl State {
     /// How a channel is encrypted as far as this device knows. Keys prove that it is.
     pub fn encrypted(&self, c: ChannelId) -> Option<SecurityLevel> {
         let has_keys = || self.keys.get(&c).is_some_and(|m| m.values().flatten().any(|h| h.sure)) || self.device.epoch(c).is_some();
-        self.known.get(&c).map(|k| k.level).or_else(|| has_keys().then_some(SecurityLevel::Protected))
+        self.known.get(&c).map(|k| k.level).or_else(|| self.prefs.now.channels.get(&c).map(|p| p.level)).or_else(|| has_keys().then_some(SecurityLevel::Protected))
     }
     /// Compares what the server says about a channel with what this device remembers, and keeps the
     /// safer of both. Returns whether the server contradicts.
@@ -248,8 +277,13 @@ impl State {
         }
         let level = before.map_or(i.level, |l| l.max(i.level));
         let direct = i.kind == ChannelKind::Direct;
-        let k = self.known.entry(i.id).or_insert_with(|| Known { level, hub: i.hub.clone(), direct, epoch: 0, since: 0, people: BTreeMap::new(), settled: BTreeMap::new(), strangers: BTreeMap::new(), gone: BTreeSet::new() });
+        // What another device of this person knows counts as well.
+        let p = self.prefs.now.channels.get(&i.id);
+        let k = self.known.entry(i.id).or_insert_with(|| Known { level, hub: p.map_or_else(|| i.hub.clone(), |p| p.hub.clone()), direct: p.map_or(direct, |p| p.direct), epoch: 0, since: 0, people: BTreeMap::new(), settled: BTreeMap::new(), strangers: BTreeMap::new(), gone: BTreeSet::new(), seen: vec![], checked_from: None, sent: 0, doubts: vec![], turned: None, keys_stay: false });
         let differs = i.level < k.level || i.hub != k.hub || direct != k.direct;
+        // Once chosen, this stays: a server must not get the keys into the archive later.
+        k.keys_stay |= i.keys_stay || p.is_some_and(|p| p.keys_stay);
+        i.keys_stay = k.keys_stay;
         k.level = level;
         (i.level, i.hub, i.kind) = (level, k.hub.clone(), if k.direct { ChannelKind::Direct } else { ChannelKind::Channel });
         differs
@@ -387,6 +421,8 @@ impl State {
         }
         self.chans.clear();
         self.crypto_seq.clear();
+        // Later messages get numbers again that this device has seen already.
+        for k in self.known.values_mut() { (k.seen, k.sent, k.turned) = (vec![], 0, None); }
         self.notified = Notified::default();
         // The same for settings: this device brings back what it knows.
         if self.prefs.version.take().is_some() {
@@ -395,7 +431,7 @@ impl State {
         // The archive on the server may lack keys, too. Those of later epochs belong to what the
         // server has lost; the same numbers will get new keys.
         let last: HashMap<ChannelId, u64> = channels.iter().filter_map(|c| Some((c.id, c.restored_epoch?))).collect();
-        self.to_vault = self.keys.iter().flat_map(|(c, m)| m.iter().filter(|(e, _)| last.get(c).is_some_and(|l| *e <= l)).filter_map(|(e, _)| Some(vault::seal_epoch_key(&self.account.key, *c, *e, self.key(*c, *e)?)))).collect();
+        self.to_vault = self.keys.iter().flat_map(|(c, m)| m.iter().filter(|(e, _)| !self.stays(*c) && last.get(c).is_some_and(|l| *e <= l)).filter_map(|(e, _)| Some(vault::seal_epoch_key(&self.account.key, *c, *e, self.key(*c, *e)?)))).collect();
         Ok(())
     }
     /// Remembers the key of the current epoch. Not while somebody unknown has it, too.
@@ -460,6 +496,9 @@ impl State {
 
     /// Reads an event as far as the available keys allow.
     pub fn read(&mut self, e: Event) -> Item {
+        use relay_crypto::message::Opened;
+        let mut i = Item { digest: None, event: e, content: None, problem: None, log: None, device: None, deleted_by: None };
+        let e = &i.event;
         let (mut content, mut problem) = (None, None);
         match e.kind {
             // In an encrypted channel, nobody but the server can have written something readable.
@@ -467,17 +506,20 @@ impl State {
             EventKind::Message => content = serde_json::from_value(e.payload.clone()).ok(),
             EventKind::Encrypted => {
                 let p = serde_json::from_value::<EncryptedPayload>(e.payload.clone()).ok();
+                i.digest = p.as_ref().map(|p| relay_crypto::log::digest(p.epoch, &p.ciphertext.0));
                 let keys: Vec<Key> = p.as_ref().map(|p| self.held(e.channel, p.epoch).iter().map(|h| h.key.clone()).collect()).unwrap_or_default();
                 let opened = p.as_ref().and_then(|p| keys.iter().find_map(|k| relay_crypto::message::open_content(self.account.suite, k, e.channel, e.id, p).ok().map(|o| (p.epoch, k.clone(), o))));
                 match (p, opened) {
-                    (Some(_), Some((epoch, k, (c, cert)))) => match () {
-                        () if cert.user == e.sender && Some(cert.device) == e.device => {
+                    (Some(_), Some((epoch, k, Opened { content: c, log, by: cert }))) => match () {
+                        // The server need not say which device it was. What it says must be right.
+                        () if cert.user == e.sender && e.device.is_none_or(|d| d == cert.device) => {
                             // A signed message proves the key that opens it. Keys this device was sure
                             // about before still come first: a member could write with a wrong one.
                             self.learn(e.channel, epoch, k, false);
                             if !self.pin(&cert.user, &cert.identity_key) && !self.pins[&cert.user].was(&cert.identity_key, e.at) {
                                 problem = Some(Problem::IdentityChanged);
                             }
+                            (i.log, i.device) = (log, Some(cert.device));
                             content = Some(c);
                         }
                         () => problem = Some(Problem::Forged),
@@ -487,15 +529,29 @@ impl State {
                     (None, _) => problem = Some(Problem::Forged),
                 }
             }
+            EventKind::Deleted if self.encrypted(e.channel).is_some() => {
+                i.digest = e.payload.get("digest").and_then(|d| serde_json::from_value::<B64>(d.clone()).ok()).and_then(|d| d.0.try_into().ok());
+                let target = e.payload.get("target").and_then(|t| serde_json::from_value::<EventId>(t.clone()).ok());
+                if let Some((t, p)) = target.zip(e.payload.get("proof").and_then(|p| serde_json::from_value::<EncryptedPayload>(p.clone()).ok())) {
+                    let opened = self.held(e.channel, p.epoch).iter().find_map(|h| relay_crypto::message::open_deletion(self.account.suite, &h.key, e.channel, t, &p).ok());
+                    match opened {
+                        Some((_, cert)) if cert.user == e.sender && self.pins.get(&cert.user).is_none_or(|k| k.key == cert.identity_key || k.was(&cert.identity_key, e.at)) => i.deleted_by = Some(cert.user),
+                        Some(_) => {}
+                        None if self.key(e.channel, p.epoch).is_none() => problem = Some(Problem::NoKey),
+                        None => {}
+                    }
+                }
+            }
             _ => {}
         }
-        Item { event: e, content, problem }
+        (i.content, i.problem) = (content, problem);
+        i
     }
     /// Tries again to read what could not be read before, or came with an unknown key. A message that
     /// looked forged may only have met a wrong key.
     pub fn retry_locked(&mut self, c: ChannelId) {
         let Some(ch) = self.chans.get(&c) else { return };
-        let locked: Vec<Event> = ch.items.values().filter(|i| i.problem.is_some() && i.event.kind == EventKind::Encrypted).map(|i| i.event.clone()).collect();
+        let locked: Vec<Event> = ch.items.values().filter(|i| i.problem.is_some() && matches!(i.event.kind, EventKind::Encrypted | EventKind::Deleted)).map(|i| i.event.clone()).collect();
         for e in locked {
             let i = self.read(e);
             self.insert(i);

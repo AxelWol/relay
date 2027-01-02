@@ -84,6 +84,12 @@ Les messages entre personnes sont toujours des lettres. Le niveau d'un canal ne 
 
 **Si Relay vous avertit** au-dessus du champ de texte que quelqu'un peut lire ici alors que personne de votre connaissance ne l'a ajouté, rien n'est envoyé tant que vous n'avez pas vérifié. Demandez par téléphone. Si la personne a sa place ici, choisissez *Elles ont leur place ici*. Sinon, prévenez votre administrateur. Si le chiffrement d'un canal est endommagé, un administrateur du canal peut le rétablir. Les messages précédents restent lisibles.
 
+**Tout le monde voit-il la même chose ?** Chaque message d'une lettre indique, avec la signature de son auteur, ce que celui-ci avait vu auparavant. Si cela ne concorde pas, Relay marque l'endroit et vous avertit au-dessus du champ de texte : il manque quelque chose, l'ordre a été modifié, ou d'autres voient une conversation différente. Rien n'est bloqué. Ouvrez les détails, choisissez *Tout le monde voit-il la même chose ?* et comparez le numéro avec les autres par téléphone. S'il est différent, prévenez votre administrateur. Choisissez ensuite *J'ai vérifié* ; la marque dans la conversation reste. L'absence du tout dernier message ne se remarque que lorsque quelqu'un écrit de nouveau.
+
+Si un message a disparu, Relay dit pourquoi : qui l'a supprimé, qu'il a expiré, ou que personne n'a signé la suppression. Ce dernier cas peut aussi venir d'une version plus ancienne de l'application. Si l'horloge de l'expéditeur indique autre chose que le serveur, les deux heures sont affichées.
+
+**Clés uniquement sur les appareils :** en créant une *Lettre cachetée*, vous pouvez choisir *Garder les clés uniquement sur les appareils*. Un nouvel appareil n'affiche alors rien d'antérieur, et qui perd tous ses appareils ne peut plus lire les messages. Tout le monde dans le canal doit pour cela avoir une application à jour.
+
 ## Images, vidéos et fichiers PDF
 
 *Ajouter un fichier*, ou collez une image. Décrivez les images, s'il vous plaît, pour les personnes qui ne peuvent pas les voir.

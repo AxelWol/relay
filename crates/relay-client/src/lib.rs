@@ -14,6 +14,7 @@ pub mod http;
 pub mod prefs;
 pub mod state;
 pub mod storage;
+pub mod transcript;
 pub mod view;
 mod zip;
 #[cfg(target_arch = "wasm32")]

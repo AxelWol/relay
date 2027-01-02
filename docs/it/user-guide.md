@@ -84,6 +84,12 @@ I messaggi tra persone sono sempre lettere. Il livello di un canale non può mai
 
 **Se Relay ti avvisa** sopra il campo di testo che può leggere qualcuno che nessuna persona che conosci ha aggiunto, non viene inviato nulla finché non hai verificato. Chiedi per telefono. Se la persona deve stare qui, scegli *Devono stare qui*. Altrimenti avvisa il tuo amministratore. Se la cifratura di un canale è danneggiata, un amministratore del canale può configurarla di nuovo. I messaggi precedenti restano leggibili.
 
+**Vedono tutti la stessa cosa?** Ogni messaggio di una lettera dice, firmato da chi lo invia, che cosa aveva visto prima. Se non combacia, Relay segna il punto e ti avvisa sopra il campo di testo: manca qualcosa, l'ordine è stato cambiato, o altri vedono una conversazione diversa. Non viene bloccato nulla. Apri i dettagli, scegli *Vedono tutti la stessa cosa?* e confronta il numero con gli altri per telefono. Se è diverso, avvisa il tuo amministratore. Poi scegli *Ho controllato*; il segno nella conversazione resta. Che manchi il messaggio più recente si nota solo quando qualcuno scrive di nuovo.
+
+Se un messaggio non c'è più, Relay dice perché: chi lo ha eliminato, che è scaduto, o che nessuno ha firmato l'eliminazione. L'ultimo caso può dipendere anche da una versione precedente dell'app. Se l'orologio del mittente dice altro rispetto al server, vengono mostrate entrambe le ore.
+
+**Chiavi solo sui dispositivi:** quando crei una *Lettera sigillata* puoi scegliere *Tenere le chiavi solo sui dispositivi*. Un nuovo dispositivo non mostra quindi nulla di precedente, e chi perde tutti i dispositivi non può più leggere i messaggi. Per questo tutti nel canale devono avere un'app aggiornata.
+
 ## Immagini, video e file PDF
 
 *Aggiungi file*, oppure incolla un'immagine. Descrivi le immagini, per favore, per le persone che non possono vederle.

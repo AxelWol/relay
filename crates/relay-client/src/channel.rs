@@ -7,9 +7,11 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const PAGE: i64 = 100;
+pub(crate) const PAGE: i64 = 100;
 /// A device that missed more than this joins anew instead of replaying everything.
 const FAR_BEHIND: i64 = 2000;
+/// At the start, this many are loaded at most to compare them with what was seen last time.
+const COMPARE: i64 = 500;
 const TRIES: usize = 8;
 
 impl Client {
@@ -66,6 +68,8 @@ impl Client {
         if seen.is_some_and(|s| info.last_seq - s <= FAR_BEHIND) {
             after = seen.unwrap_or(0);
         } else {
+            // What this device saw last time is compared with what the server says now.
+            if seen.is_none() && let Some(m) = st.known.get(&id).and_then(|k| k.seen.iter().filter(|s| s.own && info.last_seq - s.mark.seq <= COMPARE).map(|s| s.mark.seq).min()) { after = after.min(m); }
             ch.items.clear();
         }
         if !ch.loaded || ch.items.is_empty() {
@@ -136,6 +140,7 @@ impl Client {
             }
         }
         st.crypto_seq.insert(id, after.max(applied));
+        let commits: Vec<_> = fresh.iter().filter(|e| e.kind == EventKind::Commit).filter_map(|e| Some((e.payload.get("epoch")?.as_u64()?, e.seq, e.at))).collect();
         self.take_in(st, id, fresh);
         self.meet(st, id).await;
         // Keys that just arrived may open earlier messages.
@@ -148,6 +153,10 @@ impl Client {
             st.retry_locked(id);
             let ch = st.chans.entry(id).or_default();
             ch.locked = ch.items.values().filter(|i| i.problem == Some(crate::state::Problem::NoKey)).count();
+        }
+        if e2ee {
+            st.note_turn(id, &commits);
+            st.compare_log(id, info.last_seq);
         }
         if e2ee && st.device.epoch(id).is_some() && let Err(e @ Error::Offline(_)) = self.tidy(st, id).await {
             return Err(e); // Anything else is said when somebody writes.
@@ -177,8 +186,7 @@ impl Client {
                 for i in st.chans.entry(id).or_default().items.values_mut().filter(|i| i.event.id == target) {
                     i.event.kind = EventKind::Deleted;
                     i.event.payload = json!({ "target": target });
-                    i.content = None;
-                    i.problem = None;
+                    (i.content, i.problem, i.log) = (None, None, None);
                 }
             }
             let i = st.read(e);
@@ -335,6 +343,7 @@ impl Client {
                 st.device.confirm(id)?;
                 st.settle(id, &before, None)?;
                 st.learn_current(id)?;
+                st.note_turn(id, &[]);
                 self.save(st).await?;
                 Ok(true)
             }
@@ -453,9 +462,28 @@ impl Client {
         let st = self.st.lock().await;
         st.chans.get(&id).map_or(Timeline { messages: vec![], has_older: false }, |c| timeline(&st, c))
     }
+    /// A number for the newest events of an encrypted conversation. Whoever reads out the same one
+    /// sees the same. Comes with the time of the newest event.
+    pub async fn comparison(&self, id: ChannelId) -> Option<Comparison> {
+        let st = self.st.lock().await;
+        let (number, at) = crate::transcript::number(id, st.chans.get(&id).filter(|_| st.encrypted(id).is_some())?)?;
+        Some(Comparison { number, at })
+    }
+    /// The owner of this device has looked into what did not fit. The places stay marked.
+    pub async fn settle_doubts(&self, id: ChannelId) -> Result<()> {
+        let st = &mut *self.st.lock().await;
+        if let Some(k) = st.known.get_mut(&id) { k.doubts.iter_mut().for_each(|d| d.settled = true); }
+        self.save(st).await
+    }
     pub async fn load_older(&self, id: ChannelId) -> Result<()> {
         let st = &mut *self.st.lock().await;
-        self.older(st, id, PAGE).await.map(|_| ())
+        self.older(st, id, PAGE).await?;
+        self.look_back(st, id);
+        Ok(())
+    }
+    /// Earlier messages were loaded: they are compared as well.
+    pub(crate) fn look_back(&self, st: &mut State, id: ChannelId) {
+        st.compare_log(id, 0);
     }
     /// Loads as much as needed to show everything that belongs to a message and its answers.
     pub async fn load_thread(&self, id: ChannelId, message: EventId) -> Result<()> {
@@ -470,6 +498,7 @@ impl Client {
                 match by_id.get(&at) { Some(Some(up)) => at = *up, _ => break }
             }
             if by_id.contains_key(&at) || !self.older(st, id, PAGE).await? {
+                self.look_back(st, id);
                 return Ok(());
             }
         }
@@ -523,6 +552,7 @@ impl Client {
         let secret: Vec<ChannelId> = st.chans.iter().filter(|(id, c)| (archive || !away.contains(id)) && c.info.as_ref().is_some_and(|i| i.level.is_e2ee())).map(|(id, _)| *id).collect();
         for id in secret {
             while self.older(st, id, 500).await? {}
+            self.look_back(st, id);
             let (Some(ch), me) = (st.chans.get(&id), st.me()) else { continue };
             let channel_title = ch.info.as_ref().map(|i| title(i, me)).unwrap_or_default();
             for m in timeline(st, ch).messages {
@@ -566,6 +596,7 @@ impl Client {
             Content::Text { attachments, .. } => attachments.iter().map(|a| a.blob).collect(),
             _ => vec![],
         };
+        let mut renew = true;
         for _ in 0..TRIES {
             // First of all: with such a server there is no point in changing the group either.
             st.same_level(id)?;
@@ -583,11 +614,22 @@ impl Client {
                 continue;
             }
             st.may_send(id)?;
+            if std::mem::take(&mut renew) && st.key_is_old(id) {
+                match self.try_change(st, id, &[], &|_, _| false, vec![]).await {
+                    Ok(_) => { self.catch_up(st, id).await?; continue }
+                    Err(e @ Error::Offline(_)) => return Err(e),
+                    Err(_) => {} // The message is more important.
+                }
+            }
             let epoch = st.device.epoch(id).ok_or(Error::Waiting)?;
             let key = st.key(id, epoch).cloned().ok_or(Error::Waiting)?;
-            let payload = message::seal_content(&st.device, &key, id, epoch, event, &content)?;
+            let log = st.next_log(id);
+            let payload = message::seal_content(&st.device, &key, id, epoch, event, &content, log.as_ref())?;
             match self.http.call::<_, Value>(Method::POST, &path, &SendEvent::Encrypted { id: event, payload, blobs: Vec::clone(&blobs) }).await {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    if let Some(k) = st.known.get_mut(&id) { k.sent += 1; }
+                    return Ok(());
+                }
                 Err(e) if e.is(ErrorCode::StaleEpoch) => self.catch_up(st, id).await?,
                 Err(e) => return Err(e),
             }
@@ -595,8 +637,12 @@ impl Client {
         Err(Error::Offline("the channel is very busy".into()))
     }
     pub async fn delete(&self, id: ChannelId, event: EventId) -> Result<()> {
-        self.http.call::<_, Value>(Method::DELETE, &format!("/v1/channels/{id}/events/{event}"), &Value::Null).await?;
         let st = &mut *self.st.lock().await;
+        // Who deletes signs for it. Without a key, others see that nobody has.
+        let key = st.device.epoch(id).filter(|_| st.sound(id)).and_then(|e| Some((e, st.key(id, e)?)));
+        let digest = st.chans.get(&id).and_then(|c| c.items.values().find(|i| i.event.id == event)?.digest).map(|d| d.to_vec().into());
+        let proof = key.map(|(epoch, k)| message::seal_deletion(&st.device, k, id, epoch, &Deletion { target: event, digest })).transpose()?;
+        self.http.call::<_, Value>(Method::DELETE, &format!("/v1/channels/{id}/events/{event}"), &DeleteMessage { proof }).await?;
         self.catch_up(st, id).await
     }
     pub async fn typing(&self, id: ChannelId) -> Result<()> {
@@ -615,20 +661,26 @@ impl Client {
             return Err(Error::Invalid("file_too_large", "the file is too large"));
         }
         let key = level.is_e2ee().then(Key::generate);
+        let sha256 = Some(relay_crypto::log::checksum(&data).to_vec().into());
         let data = match &key {
             Some(k) => attachment::seal_file(k, &data),
             None => data,
         };
         let r: Value = self.http.upload(&format!("/v1/channels/{id}/files"), data).await?;
         let blob = r["blob"].as_str().and_then(|b| b.parse().ok()).ok_or_else(|| Error::Offline("unexpected answer".into()))?;
-        Ok(Attachment { blob, server, name: name.into(), mime: mime.into(), size, key: key.map(|k| k.as_bytes().as_slice().into()), alt: alt.filter(|a| !a.trim().is_empty()) })
+        Ok(Attachment { blob, server, name: name.into(), mime: mime.into(), size, key: key.map(|k| k.as_bytes().as_slice().into()), sha256, alt: alt.filter(|a| !a.trim().is_empty()) })
     }
     pub async fn download(&self, id: ChannelId, a: &Attachment) -> Result<Vec<u8>> {
         let b = self.http.bytes(&format!("/v1/files/{}?channel={id}&server={}", a.blob, escape(&a.server)), a.size as usize).await?;
-        Ok(match &a.key {
+        let b = match &a.key {
             Some(k) => attachment::open_file(&Key::from_slice(&k.0)?, &b)?,
             None => b,
-        })
+        };
+        // Everybody in the channel knows the key, so it does not prove who made the file.
+        if a.sha256.as_ref().is_some_and(|s| s.0 != relay_crypto::log::checksum(&b)) {
+            return Err(Error::Invalid("file_changed", "this is not the file that was sent"));
+        }
+        Ok(b)
     }
 
     // ---- Channels and members ----
@@ -651,7 +703,7 @@ impl Client {
         let id = info.id;
         // What was asked for counts, not what the server makes of it.
         let same = (info.kind, info.level, info.visibility, info.federated) == (r.kind, r.level, r.visibility, r.federated)
-            && info.hub == st.server.server && &info.created_by == st.me() && st.encrypted(id).is_none() && !st.chans.contains_key(&id);
+            && info.keys_stay == r.keys_stay && info.hub == st.server.server && &info.created_by == st.me() && st.encrypted(id).is_none() && !st.chans.contains_key(&id);
         if !same || st.compare(&mut info) {
             return Err(Error::Invalid("level_changed", "the server created another channel than the one asked for"));
         }

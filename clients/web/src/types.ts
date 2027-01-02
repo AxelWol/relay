@@ -22,6 +22,8 @@ export interface ServerInfo {
 export interface ChannelInfo {
   id: string; hub: string; team: string | null; kind: 'channel' | 'direct'; name: string; topic: string; visibility: Visibility; level: Level;
   federated: boolean; retention_days: number | null; archived: boolean; newcomers: boolean;
+  /** Devices do not archive the keys. */
+  keys_stay: boolean;
   /** In large open channels only a part; `member_count` tells how many there are. */
   members: Member[]; member_count: number;
 }
@@ -45,9 +47,12 @@ export interface ChannelView {
   changed: string[];
   /** The server says that the channel is less protected than this device remembers. */
   level_changed: boolean;
+  /** Signs that not everybody sees the same conversation, until somebody has looked into them. */
+  doubts: { kind: Doubt; user: string | null }[];
   /** The encryption has to be set up anew. */
   broken: boolean;
 }
+export type Doubt = 'missing' | 'order' | 'differs' | 'changed';
 /** A conversation with people or with the welcome bot. Everything else is a channel. */
 export const isChat = (c: ChannelView) => c.info.kind === 'direct' || c.bot;
 export interface Snapshot { me: UserInfo; server: ServerInfo; channels: ChannelView[]; notify: DefaultNotify; prefs: Prefs; newest: string[] }
@@ -68,13 +73,18 @@ export interface Span { style: 'text' | 'code' | 'link' | 'mention'; bold: boole
 export type Block = { kind: 'text'; spans: Span[] } | { kind: 'heading'; size: number; depth: number; spans: Span[] } | { kind: 'list'; start: number | null; items: Span[][] } | { kind: 'code'; text: string };
 export type System =
   | { kind: 'added' | 'removed'; user: string } | { kind: 'joined' | 'left' } | { kind: 'role'; user: string; role: Role } | { kind: 'settings'; name: string }
-  | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string } | { kind: 'renewed' };
+  | { kind: 'several'; added: number; removed: number; group: string | null } | { kind: 'new_keys'; user: string } | { kind: 'renewed' | 'changed' }
+  | { kind: 'missing' | 'order' | 'differs'; user: string | null };
 export interface Message {
   id: string; seq: number; at: string; sender: string; sender_name: string; sender_avatar: string | null; via: string | null; bot: boolean; mine: boolean; body: string; blocks: Block[];
   edited: boolean; reply_to: string | null;
   /** First message of the thread this one belongs to. */
   thread: string | null; answers: number; last_answer: string | null; mentions_me: boolean; attachments: Attachment[]; reactions: Reaction[];
   state: 'ok' | 'sending' | 'deleted' | 'no_key' | 'forged' | 'identity_changed'; system: System | null;
+  /** Why a deleted message of an encrypted conversation is gone. */
+  gone: { kind: 'deleted' | 'expired' | 'unsigned' } | { kind: 'by'; user: string } | null;
+  /** What the clock of the sender said, if the server says something else. */
+  written: string | null;
 }
 export interface Timeline { messages: Message[]; has_older: boolean }
 export interface SearchResult { channel: string; channel_title: string; archived: boolean; id: string; at: string; sender_name: string; body: string }
@@ -88,7 +98,7 @@ export type Content =
   | { type: 'text'; body: string; reply_to?: string; mentions?: string[]; attachments?: Attachment[] }
   | { type: 'edit'; target: string; body: string } | { type: 'reaction'; target: string; emoji: string; remove: boolean };
 export interface NewChannel {
-  kind: 'channel' | 'direct'; team: string | null; name: string; topic: string; visibility: Visibility; level: Level; federated: boolean; members: string[]; newcomers?: boolean;
+  kind: 'channel' | 'direct'; team: string | null; name: string; topic: string; visibility: Visibility; level: Level; federated: boolean; members: string[]; newcomers?: boolean; keys_stay?: boolean;
 }
 
 // ---- Administration ----

@@ -83,7 +83,7 @@ An administrator can **close** a channel for everybody. **Putting away** is pers
 
 ### Personal settings on all devices
 
-Favourites, categories, folded groups, archive, colours, language and compared safety numbers are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
+Favourites, categories, folded groups, archive, colours, language, compared safety numbers and the levels of encrypted channels are one sealed block per person, encrypted with the account key. The server stores it and a version number, and cannot read it. A device sends small steps (*add this favourite*) and not the whole block: if another device was faster, it takes the newer block and repeats its steps. So nothing gets lost when two devices change something at once.
 
 ### Pictures of people
 
@@ -132,6 +132,10 @@ needs no special case.
 
 Every channel numbers its events without gaps. A client that was away asks for everything after the last
 number it knows.
+
+In encrypted channels, clients do not simply trust this order. Every message says, signed, what its sender had
+seen, and every client [compares](security/cryptography.md#the-same-conversation-for-everybody). The code is in
+`relay-crypto/src/log.rs` (the hash) and `relay-client/src/transcript.rs` (the comparison).
 
 ## Federation
 
@@ -197,7 +201,7 @@ See [plugins](plugins.md).
 
 PostgreSQL holds accounts, channels, events and sealed keys; files are in a folder. Everything is kept until
 somebody deletes it, unless a channel has a storage period. Deleting removes text, keys and files and leaves
-only a marker. Open channels are searched by the server, encrypted ones on the device.
+only a marker, in encrypted channels with the SHA-256 of the ciphertext. Open channels are searched by the server, encrypted ones on the device.
 
 A **backup** is one encrypted stream of all tables and files, made within one database transaction, so it is consistent while people write. Restoring happens in one transaction too: it succeeds completely or changes nothing.
 

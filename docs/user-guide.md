@@ -84,6 +84,12 @@ Messages between people are always letters. The level of a channel can never be 
 
 **If Relay warns you** above the text field that somebody can read here whom nobody you know has added, nothing is sent until you have checked it. Ask by phone. If the person belongs here, choose *They belong here*. If not, tell your administrator. If the encryption of a channel is damaged, an administrator of the channel can set it up anew. Earlier messages stay readable.
 
+**Does everybody see the same?** Each message in a letter says, signed by its sender, what they had seen before. If that does not fit, Relay marks the place and warns you above the text field: something is missing, the order was changed, or others see a different conversation. Nothing is blocked. Open the details, choose *Does everybody see the same?* and compare the number with the others by phone. If it differs, tell your administrator. Then choose *I have checked this*; the mark in the conversation stays. The very newest message can only be missed once somebody writes again.
+
+If a message is gone, Relay says why: who deleted it, that it has expired, or that nobody has signed the deletion. The last one can also come from an older version of the app. If the clock of the sender says something else than the server, both times are shown.
+
+**Keys only on the devices:** when you create a *Sealed letter*, you can choose *Keep the keys only on the devices*. A new device then shows nothing from before, and whoever loses all devices cannot read the messages any more. Everybody in the channel needs a current app for that.
+
 ## Pictures, videos and PDF files
 
 *Add file*, or paste a picture. Please describe pictures for people who cannot see them.

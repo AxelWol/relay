@@ -174,6 +174,7 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let mut vis = use_signal(|| Visibility::Private);
     let mut fed = use_signal(|| false);
     let mut fresh = use_signal(|| false);
+    let mut stay = use_signal(|| false);
     let task = use_task();
     let in_team = !team.read().is_empty();
     let visibility = if level() != SecurityLevel::Open || (vis() == Visibility::Team && !in_team) { Visibility::Private } else { vis() };
@@ -181,7 +182,7 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
     let go = move |()| task.run(async move {
         let r = CreateChannel {
             kind: ChannelKind::Channel, team: team.peek().parse().ok(), name: val(name), topic: val(topic), visibility, level: *level.peek(),
-            federated: *fed.peek() && can_fed, members: vec![], newcomers: *fresh.peek() && visibility == Visibility::Public,
+            federated: *fed.peek() && can_fed, members: vec![], newcomers: *fresh.peek() && visibility == Visibility::Public, keys_stay: *stay.peek() && *level.peek() == SecurityLevel::Confidential,
         };
         let id = client()?.create_channel(r).await?;
         onclose.call(());
@@ -209,7 +210,8 @@ fn NewChannel(teams: Vec<TeamInfo>, onclose: Later) -> Element {
                         p { class: "hint", {t("channel.level_fixed")} }
                     }
                 }
-                if level() != SecurityLevel::Confidential { Boxed {
+                if level() == SecurityLevel::Confidential { Boxed { Check { label: t("channel.keys_stay"), hint: t("channel.keys_stay_hint"), checked: stay(), onchange: move |v| stay.set(v) } } }
+                else { Boxed {
                 if level() == SecurityLevel::Open { div { Choice { label: t("channel.who"), value: visibility, onchange: move |v| vis.set(v), options: who } } }
                 if can_fed { Check { label: t("channel.federated"), hint: t("channel.federated_hint"), checked: fed(), onchange: move |v| fed.set(v) } }
                 // Last: what appears only now must not push another box away from under the pointer.

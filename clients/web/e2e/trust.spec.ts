@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { type BrowserContext, expect, type Page } from '@playwright/test';
 import { a11y, device, entry, newChannel, person, test, write } from './help';
 
 /* The server lies to Anna. The app must say so in words, next to the text field. */
@@ -94,4 +94,94 @@ test('the member list hides somebody, and the level is wrong', async ({ browser 
   await expect(note(ben.page, 'without being on the member list')).toContainText(`@${anna.user}:`);
   await write(anna.page, 'Ich bin noch da');
   anna.check(); ben.check();
+});
+
+type Event = { seq: number; id: string; kind: string; at: string; payload: Record<string, unknown> };
+/** Changes the messages that the server sends to this page. */
+const retell = (context: BrowserContext, change: (e: Event[]) => Event[]) => context.route(/\/v1\/channels\/[^/]+\/events\?/, async (r) => {
+  const answer = await r.fetch();
+  await r.fulfill({ response: answer, json: change((await answer.json()) as Event[]) });
+});
+
+test('a message is held back, and the conversation number tells', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  await newChannel(anna.page, 'Vorstand');
+  await add(anna.page, ben.user);
+  await write(anna.page, 'Erstens');
+  await entry(ben.page, /Vorstand/).click();
+  await expect(ben.page.getByText('Erstens').last()).toBeVisible();
+  const number = async (p: Page) => {
+    await p.getByRole('button', { name: /Details$/ }).click();
+    const d = p.getByRole('complementary', { name: 'About this conversation' });
+    await d.getByText('Does everybody see the same?').click();
+    const n = d.getByRole('group', { name: 'Conversation number' });
+    await expect(n).toHaveText(/^\d{5} \d{5} \d{5} \d{5}$/);
+    const text = await n.textContent();
+    return { text, d };
+  };
+  const [a, b] = [await number(anna.page), await number(ben.page)];
+  expect(a.text).toBe(b.text);
+  await a11y(ben.page, 'conversation number');
+  for (const x of [a, b]) { await x.d.getByRole('button', { name: 'Close' }).first().click(); await expect(x.d).toHaveCount(0); }
+
+  // Ben never gets the second message.
+  let held = 0;
+  await retell(ben.context, (list) => list.filter((e) => { if (e.kind === 'encrypted' && !held) held = e.seq; return e.seq !== held; }));
+  await write(anna.page, 'Zweitens: nichts zahlen');
+  await write(anna.page, 'Drittens');
+  await expect(ben.page.getByText('Drittens').last()).toBeVisible();
+  const warning = note(ben.page, 'A message from Anna is missing here');
+  await expect(warning).toContainText('Compare the conversation number');
+  await expect(ben.page.locator('li.system.doubt')).toHaveText('A message from Anna is missing here');
+  await a11y(ben.page, 'missing message');
+  await warning.getByRole('button', { name: 'I have checked this' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(ben.page.locator('li.system.doubt'), 'the place stays marked').toHaveCount(1);
+  // Anna hears that Ben sees something else.
+  await write(ben.page, 'Gut, zwei Punkte');
+  await expect(note(anna.page, 'Ben sees a different conversation up to here')).toBeVisible();
+  anna.check(); ben.check();
+});
+
+test('a message that was sent at another time, and one that nobody deleted', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [anna, ben] = await Promise.all([person(browser, 'Anna'), person(browser, 'Ben')]);
+  await newChannel(anna.page, 'Vorstand');
+  await add(anna.page, ben.user);
+  await write(anna.page, 'Hallo Ben');
+  await entry(ben.page, /Vorstand/).click();
+  await expect(ben.page.getByText('Hallo Ben').last()).toBeVisible();
+  let first = '';
+  await retell(ben.context, (list) => list.map((e) => {
+    if (e.kind !== 'encrypted') return e;
+    first ||= e.id;
+    return e.id === first ? { ...e, kind: 'deleted', payload: { target: e.id } } : { ...e, at: new Date(Date.parse(e.at) - 3 * 86_400_000).toISOString() };
+  }));
+  await write(anna.page, 'Wird entfernt');
+  await write(anna.page, 'Ich stimme zu');
+  await expect(ben.page.getByText('This message was removed. Nobody has signed the deletion.')).toBeVisible();
+  await expect(ben.page.getByRole('listitem').filter({ hasText: 'Ich stimme zu' }).last()).toContainText(/By the sender's clock: .*20\d\d/);
+  anna.check(); ben.check();
+});
+
+test('a sealed letter whose keys stay on the devices', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const anna = await person(browser, 'Anna');
+  await anna.page.getByRole('button', { name: 'New channel' }).click();
+  const d = anna.page.getByRole('dialog', { name: 'New channel' });
+  await d.getByLabel('Name', { exact: true }).fill('Nur hier');
+  await expect(d.getByLabel('Keep the keys only on the devices')).toHaveCount(0);
+  await d.getByRole('radio', { name: /^Sealed letter/ }).check();
+  await d.getByLabel('Keep the keys only on the devices').check();
+  await a11y(anna.page, 'keys stay');
+  await d.getByRole('button', { name: 'Create channel' }).click();
+  await write(anna.page, 'Bleibt auf diesem Gerät');
+  await anna.page.getByRole('button', { name: /Details$/ }).click();
+  await expect(anna.page.getByText('The keys stay on the devices.')).toBeVisible();
+  const second = await device(browser, anna.user);
+  await entry(second.page, /Nur hier/).click();
+  await expect(second.page.getByText('Written before you joined, or the key has not arrived yet')).toBeVisible();
+  await expect(second.page.getByText('Bleibt auf diesem Gerät')).toHaveCount(0);
+  anna.check(); second.check();
 });

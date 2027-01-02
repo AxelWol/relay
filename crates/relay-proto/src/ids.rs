@@ -9,8 +9,8 @@ macro_rules! id {
         #[serde(transparent)]
         pub struct $name(pub Uuid);
         impl $name {
-            /// Time-ordered random identifier.
-            pub fn new() -> Self { Self(Uuid::now_v7()) }
+            /// A random identifier. It says nothing about when it was made.
+            pub fn new() -> Self { Self(Uuid::new_v4()) }
         }
         impl Default for $name { fn default() -> Self { Self::new() } }
         impl fmt::Display for $name {

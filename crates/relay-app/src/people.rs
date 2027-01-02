@@ -48,7 +48,7 @@ pub async fn write_to(members: Vec<UserAddr>, ready: Later) -> Result<()> {
     let own = SNAPSHOT.peek().as_ref().map(|s| s.server.server.clone()).unwrap_or_default();
     let id = client()?.create_channel(CreateChannel {
         kind: ChannelKind::Direct, team: None, name: String::new(), topic: String::new(), visibility: Visibility::Private, level: SecurityLevel::Protected,
-        federated: members.iter().any(|u| u.server() != own), members, newcomers: false,
+        federated: members.iter().any(|u| u.server() != own), members, newcomers: false, keys_stay: false,
     }).await?;
     ready.call(());
     open(Some(id)).await;

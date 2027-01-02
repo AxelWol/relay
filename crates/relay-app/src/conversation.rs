@@ -1,8 +1,8 @@
 //! Messages of the open conversation and the field to write in.
 
-use crate::{cards::{Community, FaceButton}, details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
+use crate::{cards::{Community, FaceButton}, details::Details, dom, face::Face, media::{INLINE, Item, Kind, Thumb, Viewer, gather}, people::*, platform, store::*, texts::{date_time, day, local_day, size, t, time, tn, tv, when}, ui::*, write::{Command, EmojiPicker, Help, Toolbar, search}};
 use dioxus::{html::FileData, prelude::*};
-use relay_client::{Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, MessageState, MessageView, System}};
+use relay_client::{transcript::{DoubtKind, Gone}, Error, prefs::Change, format::{Block, Span, Style}, view::{ChannelView, DoubtView, MessageState, MessageView, System}};
 use relay_proto::*;
 
 const QUICK: [&str; 6] = ["👍", "❤️", "😄", "🎉", "👀", "✅"];
@@ -89,6 +89,18 @@ struct Actions { reply: EventHandler<MessageView>, edit: Later<MessageView>, per
     /// Opens the thread of a message. Not given inside a thread.
     thread: Option<EventHandler<EventId>> }
 
+/// One sentence about a place where not everybody sees the same.
+fn doubt(d: &DoubtView) -> String {
+    tv(&format!("sys.{}{}", word(d.kind), if d.user.is_some() { "_by" } else { "" }), &[("user", &d.user.as_deref().unwrap_or_default())])
+}
+fn doubt_of(s: &System) -> Option<DoubtView> {
+    let (kind, user) = match s {
+        System::Missing { user } => (DoubtKind::Missing, user), System::Order { user } => (DoubtKind::Order, user), System::Differs { user } => (DoubtKind::Differs, user),
+        System::Changed => (DoubtKind::Changed, &None), _ => return None,
+    };
+    Some(DoubtView { kind, user: user.clone() })
+}
+
 #[component]
 fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(String, String)>, on: Actions) -> Element {
     let mut open = use_signal(|| false);
@@ -106,10 +118,11 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
             let text = tv(if by_group { "sys.several_group" } else { "sys.several" }, &[("by", &by), ("group", &group.as_deref().unwrap_or_default()), ("added", added), ("removed", removed)]);
             return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
         }
+        if let Some(d) = doubt_of(s) { return rsx! { li { id: "{pre}-{id}", class: "system doubt", {doubt(&d)} } } }
         let (kind, user, role) = match s {
             System::Added { user } => ("added", user.clone(), String::new()), System::Joined => ("joined", String::new(), String::new()),
             System::Removed { user } => ("removed", user.clone(), String::new()), System::Left => ("left", String::new(), String::new()),
-            System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::NewKeys { user } => ("new_keys", user.clone(), String::new()), System::Renewed => ("renewed", String::new(), String::new()), System::Settings { .. } | System::Several { .. } => ("settings", String::new(), String::new()),
+            System::Role { user, role } => ("role", user.clone(), t(&format!("role.{}", word(*role)))), System::NewKeys { user } => ("new_keys", user.clone(), String::new()), System::Renewed => ("renewed", String::new(), String::new()), System::Settings { .. } | System::Several { .. } | System::Missing { .. } | System::Order { .. } | System::Differs { .. } | System::Changed => ("settings", String::new(), String::new()),
         };
         let text = tv(&format!("sys.{kind}"), &[("by", &by), ("user", &user), ("role", &role)]);
         return rsx! { li { id: "{pre}-{id}", class: "system", "{text} " time { datetime: "{iso}", {time(m.at)} } } };
@@ -121,7 +134,10 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
     }) };
     let names = |users: &[UserAddr]| users.iter().map(|u| c.info.members.iter().find(|x| x.user == *u).map_or_else(|| short(u), |x| x.display_name.clone())).collect::<Vec<_>>().join(", ");
     let readable = matches!(m.state, MessageState::Ok | MessageState::IdentityChanged);
-    let status = match m.state { MessageState::Deleted => Some("msg.deleted"), MessageState::NoKey => Some("msg.no_key"), MessageState::Forged => Some("msg.forged"), _ => None };
+    let status = match m.state {
+        MessageState::Deleted => Some(match &m.gone { Some(Gone::By { user }) => tv("msg.deleted_by", &[("name", user)]), Some(Gone::Expired) => t("msg.expired"), Some(Gone::Unsigned) => t("msg.unsigned"), _ => t("msg.deleted") }),
+        MessageState::NoKey => Some(t("msg.no_key")), MessageState::Forged => Some(t("msg.forged")), _ => None,
+    };
     let who = Someone { user: m.sender.clone(), name: by.clone() };
     let actions = tv("msg.actions", &[("name", &by)]);
     let class = format!("message{}{}{}", if m.mentions_me { " for-me" } else { "" }, if fresh { " fresh" } else { "" }, if head { " head" } else { "" });
@@ -138,6 +154,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                     if fresh { span { class: "tag new", {t("chat.new_mark")} } }
                 }
             } else { span { class: "sr", "{by}, " {time(m.at)} if fresh { ", " {t("chat.new_mark")} } } }
+            if let Some(w) = m.written { p { class: "quiet small", {tv("msg.written", &[("time", &date_time(w))])} } }
             if m.state == MessageState::IdentityChanged {
                 p { class: "warning", {tv("msg.identity", &[("name", &by)])} " " button { onclick: move |_| on.person.call(who.clone()), {t("msg.check")} } }
             }
@@ -149,7 +166,7 @@ fn Row(c: ChannelView, m: MessageView, head: bool, fresh: bool, answer: Option<(
                     }
                 }
             }
-            if let Some(s) = status { p { class: "quiet", em { {t(s)} } } }
+            if let Some(s) = status { p { class: "quiet", em { "{s}" } } }
             else if !m.body.is_empty() { div { class: "body", Text { blocks: m.blocks.clone() } if m.edited { span { class: "quiet small", " (" {t("msg.edited")} ")" } } } }
             if readable && !m.attachments.is_empty() {
                 div { class: "file-row", for (i, a) in m.attachments.iter().cloned().enumerate() { File { key: "{a.blob}", channel, a, onopen: move |()| on.media.call(format!("{id}/{i}")) } } }
@@ -342,6 +359,12 @@ pub fn Conversation() -> Element {
                     if c.can.readmit {
                         button { aria_disabled: "{access.busy}", onclick: { let u = u.clone(); move |_| { let u = u.clone(); access.run(async move { client()?.readmit(ch, &u).await?; refresh().await; Ok(()) }) } }, {tv("chat.readmit", &[("name", &named(&u))])} }
                     }
+                }
+            }
+            if !c.doubts.is_empty() {
+                div { class: "note warning",
+                    div { for (i, d) in c.doubts.iter().enumerate() { p { key: "{i}", {doubt(d)} "." } } p { {t("chat.doubt_text")} } }
+                    button { aria_disabled: "{access.busy}", onclick: move |_| access.run(async move { client()?.settle_doubts(ch).await?; refresh().await; Ok(()) }), {t("chat.doubt_done")} }
                 }
             }
             if c.level_changed { p { class: "note warning", {t("error.level_changed")} } }

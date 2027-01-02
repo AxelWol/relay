@@ -180,12 +180,12 @@ async fn deletion_erasure_and_retention() {
     s.change_member(ch.id, &add(&ben, Role::Member), &actor(&anna)).await.unwrap();
     let blob = BlobId::new();
     s.add_blob(blob, ch.id, &ben.info.user, 10).await.unwrap();
-    let att = Attachment { blob, server: "a.test".into(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, key: None, alt: None };
+    let att = Attachment { blob, server: "a.test".into(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, sha256: None, key: None, alt: None };
     let m = SendEvent::Message { id: EventId::new(), content: Content::Text { body: "geheimwort".into(), reply_to: None, mentions: vec![], attachments: vec![att] } };
     s.send(ch.id, &m, &actor(&ben)).await.unwrap();
     let mine = s.send(ch.id, &message("von anna"), &actor(&anna)).await.unwrap();
-    assert!(s.delete_event(ch.id, mine.id, &actor(&ben)).await.is_err());
-    s.delete_event(ch.id, m.id(), &actor(&anna)).await.unwrap();
+    assert!(s.delete_event(ch.id, mine.id, None, &actor(&ben)).await.is_err());
+    s.delete_event(ch.id, m.id(), None, &actor(&anna)).await.unwrap();
     let all = serde_json::to_string(&s.events(ch.id, 0, None, 100).await.unwrap()).unwrap();
     assert!(!all.contains("geheimwort") && !all.contains("plan.pdf"), "deleted content is really gone");
     assert_eq!(s.blob_trash().await.unwrap(), vec![blob], "the file is queued for deletion");
@@ -375,7 +375,7 @@ async fn mirrored_channels() {
     // Deleting reaches the copy.
     let e = a.store.send(ch.id, &message("löschmich"), &actor(&anna)).await.unwrap();
     sync().await;
-    a.store.delete_event(ch.id, e.id, &actor(&anna)).await.unwrap();
+    a.store.delete_event(ch.id, e.id, None, &actor(&anna)).await.unwrap();
     sync().await;
     assert!(!serde_json::to_string(&b.store.events(ch.id, 0, None, 100).await.unwrap()).unwrap().contains("löschmich"));
 
@@ -386,4 +386,38 @@ async fn mirrored_channels() {
     assert!(a.store.pushes("b.test").await.unwrap().is_empty(), "former members' servers get nothing more");
     a.close().await;
     b.close().await;
+}
+
+/// Whatever erases an encrypted message leaves its digest, so that others can go on comparing.
+#[tokio::test]
+async fn erased_messages_leave_their_digest() {
+    use sha2::{Digest, Sha256};
+    let db = TestDb::new("a.test").await;
+    let s = &db.store;
+    let (anna, ben) = (db.user("anna", ServerRole::Member).await, db.user("ben", ServerRole::Member).await);
+    let ch = s.create_channel(&channel(SecurityLevel::Protected, Visibility::Private), &actor(&anna)).await.unwrap();
+    sqlx::query("INSERT INTO channel_members (channel_id,member,server,display_name,role,own_role) VALUES ($1,$2,'a.test','Ben','member','member')").bind(ch.id.0).bind(ben.info.user.to_string()).execute(&s.pool).await.unwrap();
+    let mut ids = vec![];
+    for (n, who) in [(1, &anna), (2, &anna), (3, &ben), (4, &anna)] {
+        let id = EventId::new();
+        sqlx::query("WITH c AS (UPDATE channels SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq) INSERT INTO events (channel_id,seq,id,kind,sender,at,payload) SELECT $1, last_seq, $2, 'encrypted', $3, now() - make_interval(days => $4), $5 FROM c")
+            .bind(ch.id.0).bind(id.0).bind(who.info.user.to_string()).bind(if n == 2 { 40 } else { 0 }).bind(serde_json::json!({ "epoch": 7, "ciphertext": B64(vec![n as u8; 50]) })).execute(&s.pool).await.unwrap();
+        ids.push(id);
+    }
+    // By somebody, by expiry, and with the account.
+    let proof = EncryptedPayload { epoch: 7, ciphertext: B64(vec![9; 40]) };
+    s.delete_event(ch.id, ids[0], Some(&proof), &actor(&anna)).await.unwrap();
+    sqlx::query("UPDATE channels SET retention_days = 30 WHERE id = $1").bind(ch.id.0).execute(&s.pool).await.unwrap();
+    s.cleanup(365).await.unwrap();
+    s.erase_user("ben", true).await.unwrap();
+    let all = s.events(ch.id, 0, None, 100).await.unwrap();
+    for (n, id) in ids.iter().enumerate() {
+        let e = all.iter().find(|e| e.id == *id).unwrap();
+        if n == 3 { assert_eq!(e.kind, EventKind::Encrypted); continue }
+        let digest: [u8; 32] = Sha256::new().chain_update(7u64.to_be_bytes()).chain_update(vec![n as u8 + 1; 50]).finalize().into();
+        assert_eq!((e.kind, &e.payload), (EventKind::Deleted, &serde_json::json!({ "target": id, "digest": B64(digest.to_vec()) })), "{n}");
+    }
+    let marker = all.iter().find(|e| e.payload["target"] == ids[0].to_string() && e.id != ids[0]).unwrap();
+    assert_eq!(serde_json::from_value::<EncryptedPayload>(marker.payload["proof"].clone()).unwrap(), proof);
+    db.close().await;
 }

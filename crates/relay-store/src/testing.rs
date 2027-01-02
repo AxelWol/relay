@@ -74,7 +74,7 @@ pub fn actor(u: &User) -> Actor {
     Actor { addr: u.info.user.clone(), role: u.info.role, device: None }
 }
 pub fn channel(level: SecurityLevel, visibility: Visibility) -> CreateChannel {
-    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false }
+    CreateChannel { team: None, kind: ChannelKind::Channel, name: "Test".into(), topic: String::new(), visibility, level, federated: false, members: vec![], newcomers: false, keys_stay: false }
 }
 pub fn message(text: &str) -> SendEvent {
     SendEvent::Message { id: EventId::new(), content: Content::text(text) }

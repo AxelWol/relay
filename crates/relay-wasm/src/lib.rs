@@ -97,6 +97,12 @@ impl RelayClient {
     pub async fn timeline(&self, channel: String) -> Js {
         out(&self.0.timeline(id(&channel)?).await)
     }
+    pub async fn comparison(&self, channel: String) -> Js {
+        out(&self.0.comparison(id(&channel)?).await)
+    }
+    pub async fn settle_doubts(&self, channel: String) -> Js<()> {
+        self.0.settle_doubts(id(&channel)?).await.map_err(err)
+    }
     pub async fn load_older(&self, channel: String) -> Js<()> {
         self.0.load_older(id(&channel)?).await.map_err(err)
     }

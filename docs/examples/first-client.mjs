@@ -104,11 +104,6 @@ export function safetyNumber([userA, keyA], [userB, keyB]) {
 
 // ---- Requests ----
 
-export function uuid7() {
-  const b = Buffer.concat([u64(Date.now()).subarray(2), c.randomBytes(10)]);
-  b[6] = (b[6] & 15) | 0x70; b[8] = (b[8] & 63) | 0x80;
-  return b.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-}
 export class Refused extends Error {
   constructor(e) { super(`${e.code}: ${e.message}`); this.code = e.code; }
 }
@@ -140,7 +135,7 @@ export class Client {
   address(username) { return `@${username.toLowerCase()}:${this.server.server}`; }
   newDevice(name) {
     this.deviceKey = newKeyPair(this.profile);
-    const id = uuid7();
+    const id = c.randomUUID();
     return { id, name, certificate: certify(this.profile, this.user, this.identity, id, this.deviceKey) };
   }
   /** Returns the recovery code, which the person must write down. */
@@ -176,7 +171,7 @@ export class Client {
     await this.call('POST', '/v1/devices', this.device);
   }
   async send(channel, content) {
-    const event = { kind: 'message', id: uuid7(), content };
+    const event = { kind: 'message', id: c.randomUUID(), content };
     for (let pause = 1000; ; pause *= 2) {
       // The same id again after a lost connection: the server keeps the message only once.
       try { return await this.call('POST', `/v1/channels/${channel}/events`, event); } catch (e) {

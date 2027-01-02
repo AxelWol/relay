@@ -11,7 +11,9 @@ the account key. Whoever gets the account key can read everything the person cou
 
 **Decision:** keep it, and say so. A team chat whose history vanishes with a phone is not used, and people then
 fall back to e-mail. Those who need more use a storage period or the level *Sealed letter*, where
-at least new members get no past. *Remaining weakness:* no forward secrecy for the archive.
+at least new members get no past.
+
+**Changed after the security review:** whoever creates a *Sealed letter* can choose that its keys stay on the devices. Nothing of it is in the archive then. *Remaining weakness:* no forward secrecy for everything else.
 
 ## 2. The password protects everything. People choose bad passwords
 

@@ -1,10 +1,10 @@
 import { Fragment, memo, useEffect, useState } from 'react';
 import { Avatar } from './Avatar';
 import { FaceButton } from './Cards';
-import { errorText, size, t, time, when } from './i18n';
+import { dateTime, errorText, size, t, time, when } from './i18n';
 import { blobUrl, kindOf, saveFile, Thumb } from './Media';
 import { act, core } from './relay';
-import { type Attachment, type Block, type ChannelView, INLINE, type Message, type Span } from './types';
+import { type Attachment, type Block, type ChannelView, type Doubt, INLINE, type Message, type Span } from './types';
 import { Dialog, Field, Form, Check, Problem, useAsk, useTask } from './ui';
 import { short } from './People';
 import { EmojiPicker } from './Write';
@@ -60,6 +60,9 @@ export interface Row { c: ChannelView; m: Message; head: boolean; fresh: boolean
   /** Opens the thread of a message. Not given inside a thread. */
   onThread?: (id: string) => void }
 
+/** One sentence about a place where not everybody sees the same. */
+export const doubt = (d: { kind: Doubt; user: string | null }) => t(`sys.${d.kind}${d.user ? '_by' : ''}`, { user: d.user ?? '' });
+
 export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, onReply, onEdit, onPerson, onJump, onMedia, onThread }: Row) {
   // The same message can be on the screen twice.
   const pre = onThread ? 'm' : 't';
@@ -72,12 +75,14 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
   if (m.system) {
     const s = m.system;
     if (s.kind === 'several' && s.group) return <li id={`${pre}-${m.id}`} className="system">{t('sys.several_group', { group: s.group, added: s.added, removed: s.removed })} <time dateTime={m.at}>{time(m.at)}</time></li>;
-    const vars = { by, added: 'added' in s ? s.added : 0, removed: 'removed' in s ? s.removed : 0, user: 'user' in s ? s.user : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
+    if (s.kind === 'missing' || s.kind === 'order' || s.kind === 'differs' || s.kind === 'changed') return <li id={`${pre}-${m.id}`} className="system doubt">{doubt({ kind: s.kind, user: 'user' in s ? s.user : null })}</li>;
+    const vars = { by, added: 'added' in s ? s.added : 0, removed: 'removed' in s ? s.removed : 0, user: 'user' in s ? s.user ?? '' : '', role: 'role' in s ? t(`role.${s.role}`) : '' };
     return <li id={`${pre}-${m.id}`} className="system">{t(`sys.${s.kind}`, vars)} <time dateTime={m.at}>{time(m.at)}</time></li>;
   }
   const readable = m.state === 'ok' || m.state === 'identity_changed';
   const react = (emoji: string, remove: boolean) => { setOpen(false); void task.run(() => act(core.send(c.id, { type: 'reaction', target: m.id, emoji, remove }))); };
   const names = (users: string[]) => users.map((u) => c.info.members.find((x) => x.user === u)?.display_name ?? short(u)).join(', ');
+  const gone = m.gone?.kind === 'by' ? t('msg.deleted_by', { name: m.gone.user }) : t(({ expired: 'msg.expired', unsigned: 'msg.unsigned' } as Record<string, string>)[m.gone?.kind ?? ''] ?? 'msg.deleted');
   const status = { deleted: 'msg.deleted', no_key: 'msg.no_key', forged: 'msg.forged' }[m.state as string];
   return (
     <li id={`${pre}-${m.id}`} className={`message${m.mentions_me ? ' for-me' : ''}${fresh ? ' fresh' : ''}${head ? ' head' : ''}`} tabIndex={-1}>
@@ -93,11 +98,12 @@ export const MessageRow = memo(function MessageRow({ c, m, head, fresh, answer, 
           </p>
         )
         : <span className="sr">{by}, {time(m.at)}{fresh && `, ${t('chat.new_mark')}`}</span>}
+      {m.written && <p className="quiet small">{t('msg.written', { time: dateTime(m.written) })}</p>}
       {m.state === 'identity_changed' && <p className="warning">{t('msg.identity', { name: by })} <button onClick={() => onPerson(m.sender, by)}>{t('msg.check')}</button></p>}
       {m.reply_to && readable && (answer || onThread) && (
         <button className="quote" onClick={() => onJump(m.reply_to ?? '')}>{answer ? <><strong>{answer.sender_name}</strong> {answer.body.slice(0, 120) || t('msg.file')}</> : t('msg.reply_gone')}</button>
       )}
-      {status ? <p className="quiet"><em>{t(status)}</em></p> : m.body && <div className="body"><Text blocks={m.blocks} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
+      {status ? <p className="quiet"><em>{m.state === 'deleted' ? gone : t(status)}</em></p> : m.body && <div className="body"><Text blocks={m.blocks} />{m.edited && <span className="quiet small"> ({t('msg.edited')})</span>}</div>}
       {readable && m.attachments.length > 0 && <div className="file-row">{m.attachments.map((a, i) => <File key={a.blob} channel={c.id} a={a} onOpen={() => onMedia(`${m.id}/${i}`)} />)}</div>}
       {m.reactions.length > 0 && (
         <ul className="reactions">

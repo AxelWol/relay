@@ -25,7 +25,7 @@ Slack and similar services can read what you write. Matrix cannot, but asks peop
 | **Letter** | Members only | yes | yes, as visible members | if you allow it |
 | **Sealed letter** | Members only | no | no | never |
 
-The level of a channel can never be changed. If a server claims another one, the apps remember the right level, warn you and send nothing. Direct chats are always letters.
+The level of a channel can never be changed. If a server claims another one, the apps remember the right level, warn you and send nothing. Direct chats are always letters. In letters the apps also notice if the server leaves out, moves or swaps messages, or shows others something else.
 
 ![Creating a channel. The three levels are explained in one sentence each.](docs/images/levels.png)
 

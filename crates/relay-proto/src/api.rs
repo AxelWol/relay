@@ -277,6 +277,14 @@ pub struct DeviceSetup {
     pub certificate: DeviceCertificate,
 }
 
+/// Body of a request to delete a message. Optional: without it, others see that nobody signed for it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeleteMessage {
+    /// A sealed [`crate::Deletion`]. In encrypted channels only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<EncryptedPayload>,
+}
+
 /// Statement by the account's identity key that a device belongs to the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCertificate {
@@ -382,6 +390,10 @@ pub struct CreateChannel {
     /// Lets people in who signed up on their own. Public channels only.
     #[serde(default)]
     pub newcomers: bool,
+    /// Apps do not archive the keys: only devices that were there can read a message. Sealed letters
+    /// only.
+    #[serde(default)]
+    pub keys_stay: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

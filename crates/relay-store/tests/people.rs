@@ -459,7 +459,7 @@ async fn cards_and_the_channel_that_collects_them() {
     // Deleting the message withdraws the card, by whatever way it happens.
     s.save_card(&ben, &card("Plans roads", "", &[]), true).await.unwrap();
     let e = s.events(ch, 0, None, 100).await.unwrap().into_iter().rfind(|e| e.sender == ben.info.user).unwrap();
-    s.delete_event(ch, e.id, &actor(&ben)).await.unwrap();
+    s.delete_event(ch, e.id, None, &actor(&ben)).await.unwrap();
     assert!(s.my_card(ben.id).await.unwrap().is_some_and(|c| !c.published));
 
     // Switched off, everything is hidden. Switched on again, it is back.
@@ -483,7 +483,7 @@ async fn deleting_a_message_erases_its_edits() {
     let c = s.create_channel(&channel(SecurityLevel::Open, Visibility::Public), &actor(&anna)).await.unwrap();
     let e = s.send(c.id, &message("first"), &actor(&anna)).await.unwrap();
     for body in ["second", "third"] { s.send(c.id, &SendEvent::Message { id: EventId::new(), content: Content::Edit { target: e.id, body: body.into() } }, &actor(&anna)).await.unwrap(); }
-    s.delete_event(c.id, e.id, &actor(&anna)).await.unwrap();
+    s.delete_event(c.id, e.id, None, &actor(&anna)).await.unwrap();
     assert!(s.events(c.id, 0, None, 100).await.unwrap().iter().all(|e| e.payload.get("body").is_none()));
     db.close().await;
 }

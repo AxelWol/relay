@@ -84,6 +84,12 @@ Los mensajes entre personas son siempre cartas. El nivel de un canal no se puede
 
 **Si Relay te avisa** encima del campo de texto de que puede leer alguien a quien no ha añadido nadie que conozcas, no se envía nada hasta que lo compruebes. Pregunta por teléfono. Si la persona debe estar aquí, elige *Deben estar aquí*. Si no, avisa a tu administrador. Si el cifrado de un canal está dañado, un administrador del canal puede configurarlo de nuevo. Los mensajes anteriores siguen siendo legibles.
 
+**¿Ven todos lo mismo?** Cada mensaje de una carta dice, firmado por quien lo envía, qué había visto antes. Si no encaja, Relay marca el lugar y te avisa encima del campo de texto: falta algo, se ha cambiado el orden u otros ven una conversación distinta. No se bloquea nada. Abre los detalles, elige *¿Ven todos lo mismo?* y compara el número con los demás por teléfono. Si es distinto, avisa a tu administrador. Después elige *Ya lo he comprobado*; la marca en la conversación se queda. Que falte el mensaje más reciente solo se nota cuando alguien vuelve a escribir.
+
+Si un mensaje ha desaparecido, Relay dice por qué: quién lo ha eliminado, que ha caducado o que nadie ha firmado la eliminación. Lo último también puede venir de una versión anterior de la aplicación. Si el reloj del remitente dice algo distinto que el servidor, se muestran las dos horas.
+
+**Claves solo en los dispositivos:** al crear una *Carta lacrada* puedes elegir *Guardar las claves solo en los dispositivos*. Un dispositivo nuevo no muestra entonces nada anterior, y quien pierda todos sus dispositivos ya no podrá leer los mensajes. Para ello, todos en el canal necesitan una aplicación actualizada.
+
 ## Imágenes, vídeos y archivos PDF
 
 *Añadir archivo*, o pega una imagen. Describe las imágenes, por favor, para las personas que no pueden verlas.

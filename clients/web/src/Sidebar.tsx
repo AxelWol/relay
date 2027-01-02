@@ -181,11 +181,12 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
   const [vis, setVis] = useState<Visibility>('private');
   const [fed, setFed] = useState(false);
   const [fresh, setFresh] = useState(false);
+  const [stay, setStay] = useState(false);
   const task = useTask();
   const visibility: Visibility = level !== 'open' ? 'private' : vis === 'team' && !team ? 'private' : vis;
   const canFed = level !== 'confidential' && visibility !== 'team';
   const go = async () => {
-    const id = await act(core.create_channel({ kind: 'channel', team: team || null, name, topic, visibility, level, federated: fed && canFed, members: [], newcomers: fresh && visibility === 'public' }));
+    const id = await act(core.create_channel({ kind: 'channel', team: team || null, name, topic, visibility, level, federated: fed && canFed, members: [], newcomers: fresh && visibility === 'public', keys_stay: stay && level === 'confidential' }));
     onClose();
     await open(id);
   };
@@ -202,6 +203,7 @@ function NewChannelDialog({ teams, onClose }: { teams: TeamInfo[]; onClose: () =
             <p className="hint">{t('channel.level_fixed')}</p>
           </div>
         </Box>
+        {level === 'confidential' && <Box><Check label={t('channel.keys_stay')} hint={t('channel.keys_stay_hint')} checked={stay} onChange={setStay} /></Box>}
         {level !== 'confidential' && <Box>
         {level === 'open' && (
           <Choice label={t('channel.who')} value={visibility} onChange={setVis} options={[

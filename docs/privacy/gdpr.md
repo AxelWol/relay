@@ -55,7 +55,7 @@ No phone numbers, no log of requests. An e-mail address is never required.
 Relay keeps messages until somebody deletes them, as requested by many organisations. That is a technical default and not a legal basis. The European data protection authorities looked closely at erasure in
 [their joint review of 2025](https://www.edpb.europa.eu/system/files/2026-02/edpb_cef-report_2025_right-to-erasure_en.pdf), including missing rules for periods and backups. We suggest a period for each kind of channel, in writing.
 
-**What erasing does.** Text, keys and files are removed from database and disk, and a marker without content remains so that all devices and other servers erase their copies too. Erasing an account
+**What erasing does.** Text, keys and files are removed from database and disk, and a marker without content remains (in encrypted channels with a checksum of the ciphertext, from which nothing can be read) so that all devices and other servers erase their copies too. Erasing an account
 removes the profile and keys, erases messages and files, and replaces the name everywhere. With `--keep-messages` the messages stay under a pseudonym, for example if the law requires you to keep them.
 
 **What it cannot do.**

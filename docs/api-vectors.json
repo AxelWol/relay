@@ -81,6 +81,100 @@
     "previous": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
     "sealed": "xE1Yh1LvT+LoZKORJLXj/sLd2ifmgUGBDu8lHwZgh20c3F051IWKHWxV+zXvMygqqdYT9vyZ/H7zZN+9RVCwzuoxSkb5ptcHJwNysu4YF2FyAyqkMfJLgmp9w6zlYbmvOF0wC82qTQnEy20GsLg61g"
   },
+  "log": {
+    "channel": "2c76a194-1163-4684-86ec-0faebb2d1cf3",
+    "events": [
+      {
+        "hash": "syNFlbfe5IApUQeTZZq234Ie5iS4PU1KDdzFuiN7YuE",
+        "id": "d361d34b-d007-446c-b9de-bb2c12d903b8",
+        "kind": "member_add",
+        "seq": 5,
+        "what": ""
+      },
+      {
+        "ciphertext": "Y2lwaGVydGV4dA",
+        "epoch": 3,
+        "hash": "lSO5hnGaVaPOvZbyYHNrB/rIYv5AGe9lB57ISG5GMQU",
+        "id": "9cf4dcc9-d540-446f-8b92-541a162b499d",
+        "kind": "encrypted",
+        "seq": 6,
+        "what": "peUs0yLuqE1wr0OVT/6xuU9y7A9IsEyqQTmPAQR5qig"
+      },
+      {
+        "hash": "YqCGZ00AxMW50zHaVa+2dWtq1zXhCT90d2EGS25gcoI",
+        "id": "32d66b10-89f4-400e-aa8b-5f82e5dcf589",
+        "kind": "deleted",
+        "seq": 7,
+        "target": "9cf4dcc9-d540-446f-8b92-541a162b499d",
+        "what": "nPTcydVARG+LklQaFitJnQ"
+      }
+    ],
+    "from": 4,
+    "number": "65170 86466 95058 11255",
+    "start": "Xu8uWvDedKlxXULLr/A8MnlMjW2LKSIl3ML3DcI3650",
+    "suites": [
+      {
+        "content": {
+          "body": "Hello Ben",
+          "type": "text"
+        },
+        "crypto_profile": "hybrid-pq",
+        "deletion": {
+          "digest": "IaHWC4Zz3eM9eWn+68Az2psjG8xQzirHcMH4b8lq7yk",
+          "target": "c3cf56aa-a1cb-43a5-8739-6d3f8821c1a4"
+        },
+        "epoch_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "event": "c3cf56aa-a1cb-43a5-8739-6d3f8821c1a4",
+        "log": {
+          "at": "2027-01-02T10:00:00Z",
+          "n": 1,
+          "seen": {
+            "from": 4,
+            "hash": "YqCGZ00AxMW50zHaVa+2dWtq1zXhCT90d2EGS25gcoI",
+            "seq": 7
+          }
+        },
+        "message": {
+          "ciphertext": "iucConwwYuk4kDQXN405Ec+7COcGvwmKGPutHurv2SwHyneelouUJifDsQz37AXOSVZoFnYizey2D0fC2RwN+Ph8xaP1xz/bF7mfxU4ZwWl7d389ZC7Z0IaEY/5qJRFMOW3Hh5A99BkOziCl89NVatklxmi8/iOOAywHdhslw8D6b3qEP4AqWCUqRSIHFdJ08BU90ypeV2SHz5amayAjHeMg4tqnpCKLx24+zER8F5aUmc60Ag1kIaCTTCSs7IfLY/dW1WthXKpjriD7IMx5GgeGv5r+tafVaTQCNRrAo3JzpifaxXbp8ST5NXQOPVkLpwrlpLipJHzEW0m1Hoz3LkPUYF1VKZzFGGS3RSGlPVPqzHQKTW57YplJmxtfygQTRkwtdA55d6YHJZZkcrpn0uGJQkXgRPLQW/HihCp10Px+HUkc30+fD5dkPl61Sz8M5bFsh10q9uztWTLFs2n+SyE6ydAGj7jSFKGnKL12GrMYX8njrZf61OTe5HTI2bWySYCtlg/JQhShPsacUc0aXQTmOcFjlpSnya+e+2YgmmfEJBNwr26uuwfCnw6wUuZ1lNO7QcW8XcquEVBFag+LpeKnHtqdf+UoJQBRkTTC7UzFKGJiRztOW1M2AsdSlWI5ReYThTOxulrMlodv1YTVm4WWgJ4KkPM6LcakjTZJCeUyjWm0Z4yI2OOA1pr/0XPViQIoKE00VqExwCv725pIKq+9O7yeUmW69e8IghSb1M+Y0HBpL6v+vpFjxp0gSAjInm4lFK6yBEDu5EkPwj01uZK3LgehtAnL0KIBRqOmZBiC4cqHm9oSiZ+2x+2JXxFacvcx41IIBZYwnYouep/Zyip+skrnjDgejye7cSVOp3yF4aTUMn3aafunyYPZHag5rsB24XpCIYehs/K8ezoQh0bYrUxnMpL7wEfZV/3zQoVHJLXNlVMSIpwBo5p+QGqyUE3YDAb1CeA3puSQ0XFgMqAudrbtQ0URH0XyLqO094OpSJIhyDOwzERVZDxnKH2zlnaQ5bbHojYblzuNtyIdGoWdwCpuRDPb9/rZgtFFpb8UP9bBYmpe4EhywQ5GW99qERu0gT1brt5abELL8Sf1P9L3w5VJQWPd2+EJGIhqxs4",
+          "epoch": 3
+        },
+        "proof": {
+          "ciphertext": "aRxwl9w9sY5c7YO6THr6w7AxPVxaTkaZ3AG21Y/FcAGrGxgCEYJH1jLMSBiFGFXcTWBxtPfCDRsHK+0cJ/Jke4fT0I0l/K9ggmlQSGPOlppEgzM+tsSWfMkYRyGCMqhCQ4E++AnYAB2N8PFxZMzOjvbs7hP45poKPTYGtvGLrhUw6AVU/N7a4DD/mDnnJxUG8y0zdzgfv8jZS2UhQlF+gnU0WSOCTNJ+DGVJCJAcxzV2OnWrW3l7OiIYfQ2eBLjfZW071oQ9VxOtrGYSVghklQq6YXwDP6cMWPKhR1aXYoWUIFOUwTqYLwUsXJ/HUxdwt1d7cJ4FyDd+A310ZNr9wj3C/h9O35D84K/h4j/KJuy01Lslib8YZrnu1x8MzfVd5iUHxcj2j0HnN9GLdmdTk+FhPOR7XPnmExUntGE858w6a5+s54d0heu+0//PV/p4KpW6iME8DuqkxeyrE5dn2J1wiDomCQh6TLr/rCyQSK8HHPCy/R4qIA3VHasuA3l3WmkuumV86xd9VIj+uBMIbY7wS3IvBzYh9G8SAP1MI+5GhpqHS2ExumETKWGSB71iUrjp4H5krgShbImrNUykRYdKzLxODi5MDaDyjHdm+mao7v+Yes+OMRMPxStwSB9NVdHwRjnCz61V8DXT/q0G2zBNuknwadJH2LM01SgRg6WOOPGL+mkeTQdPhCZLYK73jFrcAcDMuZ5Mdkdm/BE/0uR8rGW05tMPa9fnIZNNdMNOXg2pqemm1818hcDDcqhWSj2TzRo8FFQB8vvrqhSHW4LBcPkI8jKAZ4dBgAEqOj193sBVyOwGtL1c9MwBHlrqVns/S94QWKa+eWkFsx4Sp7ts1UYMS1De2aEGBVzV0FU1K7X11mFCQq2JAnfSwkXOzU0/ppOaNwRMK4MLdiL3Z7xAWee+aKYAg1QAyuyXw4wJk74hEI7dLN5rW9IaQ5NKpVQILuMuURL3vVR6hw1+1ZZYjj9KfqagcZriPdiIUuvGecNE6sx+SAwGWeXxVEM8uPIX9x1rhyRzwS99Bif2HNQThfjraYoSd8BPsSs3VAt1GzxgHcqGMQqEC3pcZOlQlLMevUVqjEGpT25Nt56xcCmX3xJ8CBv9J0jyigQgQGg",
+          "epoch": 3
+        }
+      },
+      {
+        "content": {
+          "body": "Hello Ben",
+          "type": "text"
+        },
+        "crypto_profile": "bsi-c1",
+        "deletion": {
+          "digest": "3GGO892EL8jwjMVSWfc5oqZjU5aKTjLL33fJZuQoaVw",
+          "target": "e40e037a-de18-4dce-a38c-c5c208b6cf39"
+        },
+        "epoch_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+        "event": "e40e037a-de18-4dce-a38c-c5c208b6cf39",
+        "log": {
+          "at": "2027-01-02T10:00:00Z",
+          "n": 1,
+          "seen": {
+            "from": 4,
+            "hash": "YqCGZ00AxMW50zHaVa+2dWtq1zXhCT90d2EGS25gcoI",
+            "seq": 7
+          }
+        },
+        "message": {
+          "ciphertext": "dPllGWZtejJwpNaDJxm/kgoe7wawHCBeSB2G2H8fr/oJgACEh72glN8QQy//NJoSdhoX669MCmpVH6WjVoc8a+StD65Mmbk78gESGBnyGWHxzFgM1D7Ffcd5Iuhu8WuB9hJVTEMgCAAlOYDvZja1OhVuE6Su9zyDbKvfoF7fUMeY10D8fnjetl1HPDIC/4Kgk5HvqZXzkb8i/Mb4aR0MQBzxb3900zEQRKgLh5uvslLJnzLVMfZlMX1aucNe9VCk5ln06EF5QPO6tYMDfOCORtv8fD4JnQuha9hNxKvZ6o5WFrDUmj12NtgTog3ZZvBIYhQ0BpG1I2iNYMSzdzJLgW9rtKWytDc7zeLXfl3gpPYoIBmLs73cPRKLkctjtD0IrPV/T8gkoDFXZFZPRkqXJVZ0wqJg7q8w5dxppDKybYNXg9ivLPNAgxrq3pvYfnsB8jyZf/MNK+kh1qz/9d2lD0vNG684ALPfcO6YdkBvQm47Wx+JUHCYvWlGAVHgTQkoSU18RL3JsDORBMkofKWTs5BNuL4E9QVY8aEVlwrEb3WoS4Z/M/72rq6ILtsd+TF5/J49hB2OP8ODVcIrOvRQTj58NE8jmaQEGoIpBA7fYBps3vSTrYydqJYkRHCYu4rTq5PZIC/iTt/IqYW5Cg19+W6s3A5QAiAhmJT9kWmGPYYv+DJ+5JlG7hQx1mC50mV/R0O3Doe/GOyfnyzkG0vSOFGopgHCdlIgSNgLFp1xiDfFFBfPSwCJmF8aEP6+C7QY5uusYyX6XSyRt1P2Ast6sdgDW3zI9rQyv/5MuOIWhOxWHKhc9XdxGDG+VepGQ5PAOLD3wfTaO+S6uYpXgG0X1QmMf49B+KhAZM1zT5uh1XaIMaoewchdUd4kSoRDTecSihB26Ycw4kPtP/MVo/SUtNxFGm8ur+PFARYXpxOTsk/Nd+unY0MSwd9U9h8aA1sZxbvZx4vkvZGVt1Hxv0bLqQ4jTNXV5xgxubh+9xZqRbR3a4q9DYPMiLB0y/Yd4pKltMJ+CNJfdZj794yDPpcrh6ofFvUBOPl0HHbRb1NVyR50azHnVZXkoV4zG6bF+VUymtSRnVRE+00Es3UustwuhkdtmUnfebO1ANZ/mhPZkfWQHX/S4lzuL3QL/OulrJ3vn3bnJG2FASPmOvBzzwWKyFB8b4cVu17GeeBKQypxG890bdcanfekmWXWJB09OozUSzvYIjfrrHxhigbIZGT55s91HPkxrj4SjN2PJHF1GL3L3pvHNjFW539YL4/q7EKa/4RilugV8bMD4mEo9jAdHYB2cJY3XNMZ6lmwZ8cyC+H0426HmJQ3O3f4eS2JNOPRvnp85+pQbClCgZlHRwDkKBJr6mvMCuyn0L90/EN937KtZoEhdtjb7D1Jz4k9xt/5PGQKyMyCirmyen8MGNsqcB9iTd8uIfHM9l4mljDxXNngHTQvBeCDj7Jf92A+8ocL",
+          "epoch": 3
+        },
+        "proof": {
+          "ciphertext": "deJSrn1NiQCL9m+/2EcD34l3qVn19rZUTu1QQbn8wcDW9V09lNjyxNFXwPBh0x8smNoZ0aopztRc8G04x/3w9vtchs1+1jJ2Q9xnU/aJ0BHpk1qgNfPVSDa3tJ/YzlGQRz6NVui1Arl7T2ZiFk6UFA+ge0mA+qavOd1b7LdbOMsTJPEPWdW8R3rVxRT05f6uTGIj2Pn9jNqa7t5EqDK9PjSxpJudhzGrw2XnBlgpxb4+rtHRBu4y/0/m2bLjpplPT5q7piwzRNlMB308lWr+FYki7fu0gthI5Gpsh5NHKAVdfrQT45bbOijbYcxyJrunWWoQ2trHFGCRc3ufXA1Q+YIU6GtvwUTEJbHT0VeNH2C9MOOuemkipCTb+Ywy4jnFFcoML/1Qoph+nSODiav0lzAndtCNq+aTOzI2KwlJKEPJOoGqBwMk8jHwuf/J8LdC7tRYxLghok/mvm2AjvXG9uUZ0IxV6ieBT5CqOfTyQ66IhGg5KYBwmyE/Qo1sIjWUnSbP37qx2fGO2KTowxranjCAuPNAUUsHrX8/i5ui8EWCDJKy8iWdU/XJ37oX7dfqLpQfF+aJhTA8WFXGdlnhswWGy1bvLvTJp6JYEjiDbqlryxaRF0J+vO1iHxAbYKkMccCox2c3M1Oh7TZTyrFT5uFtECztcpJEhfJYEHjSLrxMSp+wBqteHmRvbb19eEqtbs5pbkROyaAjQuNhzWzNnD6EIov1GtnCMQ7J3xGkeYXMq8sF0uM0KkHxBX3cewkVxQh8jWX91ovxYf26Wgc3+Y+c8OPkm1/p8ee4u9cu2v/12/suPRCaNFmZ1DuYdWu2n/9MiWca/87hZan+ZlEh0jtg7p0zntJs20ZQKrFCRg6OOPh3xjZxcOgs4btCzRAqzhp2Y/VOgFDWEP4T/80KeZw0ii4ngpLbaCjnqz/6zf0oLT5uhy3iuBsmOgUPbsNARorOe0QePvDdkMAmFNMCPq51ZnWxdhe2keZHKfN/Y/+jCUG30GlRpzSt0dIRrTB2EEI/laJKAlYP5CAhwPUu0JqDHbUeXLcymeDvXszMuMvZmCfzUv+t2nMc8IYr/qkM/VzRJdVYZfXbsyQTFvdthAmK8pgguaIV4gvPdvV3mM5ZzfeIIDuIH816VBrmpLM9k9TwxJimEi9NVM1PNrz7t5annlmKbggBKm1wpXiS8iPVBdPU0ogLi03Li2UrwtK4MtvwAzdvXsrGcIpImg98nSzWStRKgyo8MMOdR2AuwM8jDPb8Q1bz2mFV7kC3Adui27SBKxLNjcef9+pg4C2wmrKtd56998rqoF5JPfkiOIncXdo1oXucLdQnjRnbmGr1SRd6KBiSOAcha1MN/xOlHub2QTAeY6Be9AuynppGG1IDA9E1aPZVkyocgPpwOpkEyxt5sr6YtgVj7EUfvzurMYv7drmCrqqBeAr42OX8PCNK1JFX6og6M/7fnkfsYb57",
+          "epoch": 3
+        }
+      }
+    ]
+  },
   "passkey": {
     "credential": {
       "auth_key": "CFxbKQF1oP/GqjGYu0+/kxCO4TmuyRCtIGHGvGfAsvE",

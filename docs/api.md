@@ -119,7 +119,7 @@ A client that leaves encryption out must say so where people see it. It can list
 |---|---|
 | Bodies | JSON in UTF-8 with `content-type: application/json`, in both directions. Files are the exception |
 | Binary data | Base64 with the standard alphabet and **without** `=` at the end (`=` is accepted). In the tables: *bytes* |
-| Ids | UUID in lower case with hyphens. Whoever creates something chooses its id where this document says so. Use version 7 |
+| Ids | UUID in lower case with hyphens. Whoever creates something chooses its id where this document says so. Use version 4, which is random: version 7 tells everybody when the id was made |
 | People | `@name:server`, for example `@anna:chat.example.org`. Always lower case. The name has 2 to 32 characters: `a`–`z`, `0`–`9`, `.`, `_`, `-`; the first is a letter or digit. The server part can have a port |
 | Time | RFC 3339 in UTC, for example `2027-01-01T12:00:00Z`. Fractions of a second are possible |
 | Missing values | `null` and a missing field mean the same, except where `null` deletes something |
@@ -394,11 +394,12 @@ The server cannot read them. They are sealed with the account key and this conte
   "language": "en",
   "newest": false,
   "folded": ["…"],
-  "verified": { "@ben:chat.example.org": "identity key, base64" }
+  "verified": { "@ben:chat.example.org": "identity key, base64" },
+  "channels": { "channel id": { "level": "protected", "hub": "chat.example.org", "direct": false, "keys_stay": false } }
 }
 ```
 
-`verified` holds the people whose [safety number](#safety-number) was compared. **Keep every field that you do not know**, or you delete settings of other clients. At most 50 categories with names of up to 60 characters.
+`verified` holds the people whose [safety number](#safety-number) was compared. `channels` holds what never changes about each encrypted channel, so that a server cannot tell something else to the next device of the same person: [compare it](#who-belongs-in-a-group), and add channels that are missing. Of two different entries, the higher `level` and `"keys_stay": true` count. **Keep every field that you do not know**, or you delete settings of other clients. At most 50 categories with names of up to 60 characters.
 
 ## Following the news
 
@@ -503,6 +504,7 @@ In encrypted channels the server cannot let anybody in. `missing` then names the
 | `retention_days` | Messages are deleted after this time; `null`: never |
 | `archived` | Nobody can write |
 | `newcomers` | Newcomers can find and join it |
+| `keys_stay` | Only `confidential`: devices [do not put the keys into the vault](#the-vault). Fixed when the channel is created |
 | `last_seq` | Number of the last event |
 | `epoch` | Of the encryption; `null` until it was set up |
 | `members` | `[{"user", "display_name", "role", "bot", "guest", "avatar"}]` with the roles `reader`, `member`, `admin` |
@@ -516,7 +518,7 @@ In encrypted channels the server cannot let anybody in. `missing` then names the
 {
   "team": null, "kind": "channel", "name": "garden", "topic": "",
   "visibility": "private", "level": "protected",
-  "federated": false, "newcomers": false, "members": []
+  "federated": false, "newcomers": false, "keys_stay": false, "members": []
 }
 ```
 
@@ -526,6 +528,7 @@ The creator becomes its administrator. Rules:
 * `visibility: "team"` needs a `team` and excludes `federated`.
 * `confidential` excludes `federated`.
 * `newcomers` only for `public` and `open`.
+* `keys_stay` only for `confidential`. An older server ignores the field, so check it in the answer.
 * `kind: "direct"`: `private`, encrypted, no team, 1 to 9 others in `members` (without the person). Look for an existing conversation with the same people first and use that. Everybody in it has the role `member`.
 * Only members and administrators of the server create channels. Guests and newcomers cannot; bots cannot either.
 
@@ -594,7 +597,7 @@ Use these rules to hide what will not work, but expect refusals: the server deci
 | `epoch_link` | `{"epoch", "sealed"}`, see [The past](#the-past). Not shown to people |
 | `membership` | See below |
 | `channel_update` | `{"name", "topic", "retention_days", "archived", "newcomers", "federated"}`: the settings after the change |
-| `deleted` | `{"target": event id}`, see [Delete](#delete) |
+| `deleted` | `{"target": event id, "digest", "proof"}`, see [Delete](#delete) |
 
 `membership` has an `action`:
 
@@ -658,11 +661,12 @@ An attachment:
   "blob": "0194…", "server": "chat.example.org",
   "name": "plan.png", "mime": "image/png", "size": 48213,
   "key": "only in encrypted channels",
+  "sha256": "…",
   "alt": "Plan of the garden with a pond"
 }
 ```
 
-`name` up to 255, `mime` up to 127, `alt` up to 2000 bytes. `size` is that of the original file.
+`name` up to 255, `mime` up to 127, `alt` up to 2000 bytes. `size` is that of the original file, and so is `sha256`, its checksum of 32 bytes. Everybody in a channel knows the key of a file, so only the checksum in the signed message proves which file was meant. Compare it after loading, and do not hand out a file that differs. Older clients send none.
 
 #### Formatting
 
@@ -684,7 +688,20 @@ A client that shows the text as it is loses nothing.
 
 `DELETE /v1/channels/{id}/events/{event}` deletes an own message, or any as an administrator of the channel. The content disappears from the server for good, with its files.
 
-Two things happen. The message itself stays in its place with `kind: "deleted"` and its own id as `target`. And a new event `deleted` at the end names the message in `target`, so that clients that already have it notice. Remove the text from the device then. The same happens when the storage period is over.
+Two things happen. The message itself stays in its place with `kind: "deleted"` and its own id as `target`. And a new event `deleted` at the end names the message in `target`, so that clients that already have it notice. Remove the text from the device then. When the storage period is over, only the first of the two happens.
+
+In encrypted channels, two more fields keep the [conversation checkable](#the-same-conversation-for-everybody):
+
+* The erased message has a `digest`: `SHA-256(u64(epoch) ‖ ciphertext)` of what was there. Older servers leave none.
+* Whoever deletes signs for it. Send the body `{"proof": {"epoch", "ciphertext"}}` with the request. The server puts the `proof` into the event `deleted` at the end. It is made like a [message](#messages), with the `target` in place of the event id and another purpose:
+
+```text
+content   = {"target": event id, "digest": bytes} as JSON text
+signature = sign(device_private, "deletion", "deletion", channel_id, u64(epoch), target, content)
+ciphertext = seal(epoch_key, ["deletion", channel_id, u64(epoch), target], envelope)
+```
+
+Say why a message is gone: deleted by its author; deleted by somebody else, with the name; expired, if it is older than the `retention_days` the channel has or had; or removed without a signature. The last one comes from older clients, or from a server that deletes on its own.
 
 ## Files
 
@@ -1029,6 +1046,8 @@ The server cannot change a group. So whenever a client with an open channel sees
 * **Never add** somebody only because the server lists them. That would let a dishonest server put a listener into the group. Add only people whom the own user added, or for whom a member wrote an `invite`. It counts only if it came as `encrypted`, from a member who may add people, and in an epoch that is not older than the last time this person came or went.
 * **Remember** the [people of each group](#who-belongs-in-a-group), and add nobody while a stranger is in it.
 
+* **Renew** the key before writing, if the epoch is older than 7 days or 500 events: an empty commit, without adding or removing anybody. If that fails, write all the same.
+
 Several clients may try at the same time. One wins; the others get `stale_epoch`, catch up and usually find nothing left to do. A short random pause before tidying saves work.
 
 #### Joining on your own
@@ -1045,7 +1064,7 @@ When you join, members may have key packages that have expired since. Do not ref
 
 #### Who belongs in a group
 
-The server hands out the group, so it could hand out another one. Keep on the device, for each encrypted channel: its level, its people with their identity keys, and the newest epoch you saw. Keep them after a restart and [after a restored backup](#after-a-restored-backup).
+The server hands out the group, so it could hand out another one. Keep on the device, for each encrypted channel: its `level`, `hub`, `kind` and `keys_stay`, its people with their identity keys, and the newest epoch you saw. Keep them after a restart and [after a restored backup](#after-a-restored-backup).
 
 * When you apply a commit, its author decides: people added by somebody you know become known. People who are removed are forgotten.
 * When you join with `group_info`, the device that signed it vouches for the others, if you know its person and the epoch is not older than the newest you saw. Otherwise, everybody you do not know is a **stranger**.
@@ -1083,7 +1102,7 @@ If you are not in the group and nobody can add you at the moment, show the chann
 
 ```text
 context   = ["message", channel_id, u64(epoch), event_id]
-content   = the content as JSON text
+content   = the content as JSON text, with the field "log"
 signature = sign(device_private, "message", "message", channel_id, u64(epoch), event_id, content)
 envelope  = {"content": content, "certificate": certificate, "signature": signature}
             as JSON, then spaces until the length is a multiple of 256
@@ -1098,13 +1117,71 @@ To read, check in this order, and show the message as not trustworthy if somethi
 
 1. It opens with the key of `epoch`.
 2. The certificate is valid and the signature was made with its `device_key`.
-3. `certificate.user` is the `sender` of the event, and `certificate.device` its `device`.
+3. `certificate.user` is the `sender` of the event. If the event names a `device`, it is `certificate.device`. Be ready for events without it: a later server will not send it any more.
 4. The identity key is the one you know.
 5. The content is within the [limits](#content).
 
 In an encrypted channel, an event of the kind `message` is **never genuine**, whatever it contains. Show it as not trustworthy, and let edits and reactions in it have no effect.
 
 If the key is missing, show that the message cannot be read (yet), not an empty one. Look for the key in the vault and in the [links](#the-past), and try again after every new epoch.
+
+### The same conversation for everybody
+
+The server numbers the messages and hands them out. So that it cannot leave some out, move them or show different ones to different people, every encrypted message says what its sender had seen. Next to the fields of the [content](#content) there is a `log`, covered by the signature:
+
+```json
+{
+  "type": "text", "body": "Hello",
+  "log": { "n": 17, "at": "2027-01-02T12:00:00Z", "seen": { "from": 40, "seq": 118, "hash": "…" } }
+}
+```
+
+| Field | |
+|---|---|
+| `n` | Counts the messages of this device in this channel, without gaps. Raise it only when the server has accepted one. 1 begins anew, for example after a restored backup |
+| `at` | Time of the device |
+| `seen` | The running `hash` over all events after `from`, up to and including `seq`, the newest event the device has |
+
+Each step of the hash takes in one event:
+
+```text
+start(from) = SHA-256(encode("relay log v1", channel_id, u64(from)))
+step        = SHA-256(encode(hash before, u64(seq), event_id, kind, what))
+```
+
+| Event | `kind` | `what` |
+|---|---|---|
+| `encrypted`, also after it was erased | `encrypted` | the [digest](#delete), 32 bytes |
+| `deleted` at the end, for another event | `deleted` | id of the target, 16 bytes |
+| everything else | its kind | empty |
+| a position without an event | `missing` | empty. `event_id` is 16 zero bytes |
+
+The payload of other events is left out because the server may change it later: it empties old commits, for example. Groups are [checked on their own](#who-belongs-in-a-group).
+
+**To write,** continue the hash that you began. If you have none, begin with `from` = `seq` = the newest event. Calculate `log` again for each try.
+
+**To read,** compare:
+
+* `seq` of the events has no gaps, and no id comes twice. Count the second one of a pair for nothing.
+* `n` of each device goes up by one. If numbers are missing and there are not as many erased or unreadable messages of the same person between, something is missing. If one comes later than a higher one, the order was changed.
+* `seen.seq` is lower than the `seq` of the message.
+* `seen.hash` is the one you get for the same events. If you did not see them from the beginning, take the first statement as it is and continue from there. Never put the hash of somebody else in the place of your own, also not after a gap: then you would sign for something that you do not have. Different values of `from` are different hashes.
+* Your own hash from before still fits. Keep it after a restart, for the newest event you have.
+* `at` and the time of the server differ by less than 5 minutes. Otherwise show both.
+
+An edit that comes after a newer one of the same device, by `n` and `at`, does not count.
+
+If something does not fit, tell your user where and whose message shows it. Keep that until they have looked into it, and do not block anything. Messages without `log` are from older clients and say nothing. If an erased message has no `digest`, begin again after it.
+
+**A number to compare by phone** covers the newest 100 events you have:
+
+```text
+hash   = start(0), then a step for each of these events
+okm    = hkdf(salt = "", hash, "relay conversation number v1", 20)
+number = four groups: 5 bytes each as a big-endian number, modulo 100000, with 5 digits
+```
+
+What cannot be noticed: a server that holds back the newest messages, until somebody writes again.
 
 ### The past
 
@@ -1135,6 +1212,8 @@ sealed      = seal(archive_key, [channel_id, u64(epoch)], epoch_key)
 |---|---|
 | `GET /v1/vault` | `[{"channel", "epoch", "sealed"}]`, everything |
 | `PUT /v1/vault` | The same form, up to 1000 entries. Existing entries stay as they are |
+
+If the channel has `keys_stay`, put nothing into the vault. New devices of the person then read only what is written after they came in. Remember the field like the level: a server must not be able to switch it off.
 
 Entries that do not open belong to an account key from before. Skip them. If messages of an epoch do not open with the key from the vault, try the links as well.
 
@@ -1168,16 +1247,17 @@ HPKE (RFC 9180) in base mode with the algorithms of the cipher suite. The result
 If `restored` in the [sync](#following-the-news) is not what it was, the server went back to an earlier state. It may not know the newest messages and epochs any more. Then:
 
 1. Forget all MLS groups and all events. Keep the levels, the people and their identity keys: a dishonest server can claim that it was restored.
-2. Keep all epoch keys. Epochs after `restored_epoch` will be created again with other keys, so an epoch can have several. Try each of them.
-3. Load the vault again and store missing keys in it.
-4. Upload new key packages with `replace: true`.
-5. Join the groups on your own.
+2. Begin a new [running hash](#the-same-conversation-for-everybody) and count your messages from 1 again. Keep what you noted as not fitting.
+3. Keep all epoch keys. Epochs after `restored_epoch` will be created again with other keys, so an epoch can have several. Try each of them.
+4. Load the vault again and store missing keys in it.
+5. Upload new key packages with `replace: true`.
+6. Join the groups on your own.
 
 For a device that just signed in, the first value is only something to remember.
 
 ### Test vectors
 
-[api-vectors.json](api-vectors.json) has examples for all formulas outside MLS, with both cipher suites where that matters. For MLS itself, use the [test vectors of the working group](https://github.com/mlswg/mls-implementations). Binary data is in base64 without `=`. Results with random parts cannot be compared, only opened: if your code opens them and gets the plaintext, sealing with the same code will fit, too.
+[api-vectors.json](api-vectors.json) has examples for all formulas outside MLS, with both cipher suites where that matters. For MLS itself, use the [test vectors of the working group](https://github.com/mlswg/mls-implementations). Binary data is in base64 without `=`. `log` has the running hash with its steps, the number for the phone, a message with a `log` and a signed deletion. Results with random parts cannot be compared, only opened: if your code opens them and gets the plaintext, sealing with the same code will fit, too.
 
 A test of Relay reads the same file, so it always matches the code.
 
@@ -1262,7 +1342,8 @@ People trust the words *end-to-end encrypted* because every client keeps its par
 9. Links show their real address, and no preview is loaded without being asked: that would tell others who reads what.
 10. Deleted messages disappear from the device. When signing out, everything does.
 11. Recovery by the organisation is shown before somebody signs up.
-12. Bots have the role `bot`, and say what they do with messages.
+12. The [conversation is compared](#the-same-conversation-for-everybody), and what does not fit is shown.
+13. Bots have the role `bot`, and say what they do with messages.
 
 Found a weakness in Relay? Please tell us [confidentially](../SECURITY.md).
 

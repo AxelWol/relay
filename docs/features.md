@@ -41,6 +41,8 @@ the handling of keys, see [critique](critique.md#3-isnt-this-just-matrix-again).
 | Know what is new | A line before the first new message, a mark at each; notices on the computer or by e-mail, per conversation |
 | Start without instruction | Name, password, one code to write down |
 | Be sure who can read this | Three levels with plain names, always visible beside the title |
+| Know that everybody sees the same | Missing, moved and replaced messages are marked; a number to compare by phone; who deleted a message |
+| Leave no keys on the server | Choice for a *Sealed letter*: keys only on the devices |
 | Everything on every device | Signing in opens the whole history; read marks and personal settings stay the same everywhere |
 | Keep order | The latest unread at the top; favourites; categories of one's own; groups that fold; the number of unread messages at each conversation and each folded group; an archive that can be searched; a menu with all of it at each conversation |
 | Follow an answer | Threads beside the conversation |

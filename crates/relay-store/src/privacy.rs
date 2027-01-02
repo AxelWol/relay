@@ -98,7 +98,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let expired = "SELECT e.channel_id, e.id FROM events e JOIN channels c ON c.id = e.channel_id WHERE c.retention_days IS NOT NULL AND e.kind IN ('message','encrypted') AND e.at < now() - make_interval(days => c.retention_days)";
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM blobs b USING ({expired}) x WHERE b.channel_id = x.channel_id AND b.event_id = x.id"))).execute(&mut *tx).await?;
-        let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = jsonb_build_object('target', e.id), search = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
+        let expired_messages = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE events e SET kind = 'deleted', payload = erased(e.id, e.kind, e.payload), search = NULL, device_id = NULL FROM ({expired}) x WHERE e.channel_id = x.channel_id AND e.id = x.id"))).execute(&mut *tx).await?.rows_affected();
         let old_commits = sqlx::query("UPDATE events SET payload = jsonb_build_object('epoch', payload->'epoch', 'commit', '') WHERE kind = 'commit' AND at < now() - make_interval(days => $1) AND payload->>'commit' <> ''").bind(COMMIT_DAYS).execute(&mut *tx).await?.rows_affected();
         let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&mut *tx).await?.rows_affected();
         // A device belongs to one session. Without it, nobody can ever use the device again, but others

@@ -1,4 +1,5 @@
 use crate::*;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// What a person actually sends. Plain JSON in open channels, ciphertext everywhere else.
@@ -34,9 +35,40 @@ pub struct Attachment {
     /// File key; absent in open channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<B64>,
+    /// SHA-256 of the original file. In encrypted channels every recipient knows the key, so without
+    /// this one of them could swap the file together with a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<B64>,
     /// Text alternative for people who cannot see the image or hear the audio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+}
+
+/// What the sending device knew. Part of what is signed and encrypted, next to the [`Content`], as
+/// `log`. Lets everybody notice if messages are missing or others see something else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Log {
+    /// Counts the messages of one device in one channel. 1 begins a new series.
+    pub n: u64,
+    /// By the clock of the sender.
+    pub at: DateTime<Utc>,
+    pub seen: Mark,
+}
+/// How somebody saw a conversation: the running hash over the events after position `from` up to
+/// and including `seq`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub from: i64,
+    pub seq: i64,
+    pub hash: B64,
+}
+/// Signed and encrypted by whoever deletes a message in an encrypted channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deletion {
+    pub target: EventId,
+    /// Digest of the deleted message, so that the running hash goes on without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<B64>,
 }
 
 impl Content {

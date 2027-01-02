@@ -108,7 +108,7 @@ impl Store {
             None if open == Registration::Newcomer => (ServerRole::Newcomer, None, None),
             None => return Err(StoreError::Forbidden("an invitation is needed to join this server")),
         };
-        let id = Uuid::now_v7();
+        let id = Uuid::new_v4();
         let n = sqlx::query("INSERT INTO users (id,username,display_name,role,identity_key,sealed_identity,org_recovery) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (username) DO NOTHING")
             .bind(id).bind(addr.name()).bind(&name).bind(role.as_str()).bind(&r.identity_key.0).bind(&r.sealed_identity.0)
             .bind(r.org_recovery.as_ref().map(|b| &b.0)).execute(&mut *tx).await?.rows_affected();

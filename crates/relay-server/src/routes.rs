@@ -633,8 +633,11 @@ async fn send(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(e): Inp
     app.typing.lock().unwrap_or_else(|e| e.into_inner()).remove(&(c, a.addr.clone()));
     dispatch(&app, &a, c, What::Send(e)).await.map(Json)
 }
-async fn delete_event(State(app): S, auth: Auth, Path((c, e)): Path<(ChannelId, EventId)>) -> Answer<Json<Value>> {
-    dispatch(&app, &auth.actor(), c, What::Delete(e)).await.map(Json)
+async fn delete_event(State(app): S, auth: Auth, Path((c, e)): Path<(ChannelId, EventId)>, body: axum::body::Bytes) -> Answer<Json<Value>> {
+    // The body is optional, and some clients send `null`.
+    let proof = if body.is_empty() { None } else { serde_json::from_slice::<Option<DeleteMessage>>(&body).map_err(|_| fail(ErrorCode::BadRequest, "the body is not valid"))?.and_then(|b| b.proof) };
+    let what = match proof { Some(proof) => What::Retract { target: e, proof }, None => What::Delete(e) };
+    dispatch(&app, &auth.actor(), c, what).await.map(Json)
 }
 async fn commit(State(app): S, auth: Auth, Path(c): Path<ChannelId>, Input(p): Input<PostCommit>) -> Answer<Json<Value>> {
     dispatch(&app, &auth.actor(), c, What::Commit(p)).await.map(Json)
